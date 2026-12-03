@@ -8,14 +8,15 @@ services:
     restart: unless-stopped
 
     ports:
-      # 左=宿主机端口，右=容器内端口，默认都由 .env 里的 APP_PORT 一处决定
-      # 只想换浏览器访问的端口时，用 WEB_PUBLISH_PORT 单独覆盖左边
-      - "${WEB_PUBLISH_PORT:-${APP_PORT:-3001}}:${APP_PORT:-3001}"
+      # 左=宿主机端口，右=容器内端口，都取 .env 里的 PORT（本地后端与 Docker 统一）
+      # 本地 dev 正占着这个端口时，用 WEB_PUBLISH_PORT 给浏览器单独换个入口
+      - "${WEB_PUBLISH_PORT:-${PORT:-3001}}:${PORT:-3001}"
 
     environment:
       TZ: Asia/Shanghai
-      # 容器内监听端口：改了它，端口映射和健康检查都会跟着变
-      PORT: "${APP_PORT:-3001}"
+      # 容器内监听端口 = .env 的 PORT；改它，端口映射和健康检查都会跟着变
+      # 注意：compose 插值时 shell 里的同名环境变量优先于 .env 文件
+      PORT: "${PORT:-3001}"
       NODE_ENV: production
       APP_ENV: production
       # 下面这些留空就用镜像里/页面「系统设置」里的值；填了就优先用这里的
@@ -48,8 +49,9 @@ services:
 #   salary-data:
 
 # 环境变量：本目录放一个 .env（docker compose 自动读取），例如
-#   APP_PORT=3001              # 端口只改这一个地方：容器内外一起变
-#   WEB_PUBLISH_PORT=8080      # 可选：只想换浏览器访问的端口
+#   PORT=3001                  # 服务端口：本地 dev 和 Docker 统一用这一个
+#   WEB_PORT=8001              # 仅 npm run dev：浏览器开发入口端口
+#   WEB_PUBLISH_PORT=8080      # 可选：宿主机访问端口与 PORT 不同时才填
 #   WEB_PASSWORD=你的访问密码
 #   SMTP_USER=xxx@qq.com
 #   SMTP_PASS=邮箱授权码

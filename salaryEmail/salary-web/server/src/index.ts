@@ -678,7 +678,7 @@ if (st0.enabled)
   )
 
 app.listen(PORT, () => {
-  console.log(`工资条发送系统已启动: http://localhost:${PORT}`)
-  console.log(`运行环境: ${APP_ENV}（环境变量文件: ${loadedEnvFiles.join(' → ') || '无，用 server/data/settings.json 里的设置'}）`)
-  if (!authEnabled()) console.log('提示: 未设置 WEB_PASSWORD，当前无需登录即可访问')
+  console.log(`backend started: http://localhost:${PORT}`)
+  console.log(`env: ${APP_ENV}（file: ${loadedEnvFiles.join(' → ') || '无，用 server/data/settings.json 里的设置'}）`)
+  if (!authEnabled()) console.log('warning: no WEB_PASSWORD set, no login required')
 })

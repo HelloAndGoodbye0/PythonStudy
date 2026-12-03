@@ -47,9 +47,9 @@ docker compose down              # 停止并删除容器
 ```
 
 - 访问 `http://localhost:3001`
-- 端口只有 `.env` 一个来源：`APP_PORT=8080` → 容器内外一起变，访问 `http://localhost:8080`；只想换浏览器访问的端口则写 `WEB_PUBLISH_PORT=8080`（容器内不变）
-- 单容器同时提供后端接口与前端页面（生产模式下前端是后端托管的 `dist/`，没有 vite dev server，所以 `WEB_PORT=8001` 只对 `npm run dev` 有效）
-- 想改配置：在本目录建 `.env`（`docker compose` 会自动读取）——`APP_PORT`、`WEB_PUBLISH_PORT`、`WEB_PASSWORD`、`SMTP_HOST/PORT/SECURE/USER/PASS`；页面「系统设置」里改的仍然生效，`.env` 优先级更高
+- 端口统一用 `.env` 里的 `PORT`：本地 dev 的后端和 Docker 容器内外都是它；只想换浏览器访问的端口则写 `WEB_PUBLISH_PORT=8080`（容器内不变，用于和本地 dev 错开端口）
+- 单容器同时提供后端接口与前端页面（生产模式下前端是后端托管的 `dist/`，没有 vite dev server，所以 `WEB_PORT` 只对 `npm run dev` 有效）
+- 想改配置：在本目录建 `.env`（`docker compose` 会自动读取）——`PORT`、`WEB_PUBLISH_PORT`、`WEB_PASSWORD`、`SMTP_HOST/PORT/SECURE/USER/PASS`；页面「系统设置」里改的仍然生效，`.env` 优先级更高
 - 数据持久化：`./server/data` 挂进容器，`settings.json` / `db.json` 删容器不丢；换数据卷见 `docker-compose.yml` 注释
 - 定时发送：容器时区已固定为 `Asia/Shanghai`，配置存 `db.json`，只要容器 `restart: unless-stopped` 就会持续运行
 
