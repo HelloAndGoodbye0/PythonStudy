@@ -1,20 +1,14 @@
 import type { Employee } from '../../shared/types'
 
-const CSS = `
-body{margin:0;padding:16px;background:#f5f6f8;font-family:-apple-system,"Microsoft YaHei",Arial,sans-serif;color:#222;}
-.card{max-width:560px;margin:0 auto;background:#fff;border-radius:10px;padding:24px;box-shadow:0 2px 10px rgba(0,0,0,.06);}
-h2{margin:0 0 2px;font-size:18px;}
-.sub{color:#888;font-size:12px;margin-bottom:18px;}
-table{width:100%;border-collapse:collapse;font-size:14px;}
-td{padding:9px 10px;border-bottom:1px solid #f0f0f0;}
-td.k{color:#666;width:50%;}
-td.v{text-align:right;font-variant-numeric:tabular-nums;white-space:pre-wrap;word-break:break-all;}
-tr.bold td{font-weight:700;background:#fafbfc;}
-tr.group td{padding:14px 10px 6px;color:#333;font-weight:700;border-bottom:1px solid #e6e6e6;}
-.foot{margin-top:18px;color:#9a9a9a;font-size:12px;line-height:1.6;}
-`
+/**
+ * 邮件正文全部使用「内联样式 + table 布局」：
+ * Outlook / QQ 邮箱 / 网易 / 企业邮箱都会剥掉 <style> 标签或不支持 class 选择器，
+ * 只有写进 style 属性的样式在所有客户端都生效。
+ */
+const FONT = "-apple-system,'PingFang SC','Microsoft YaHei','Segoe UI',Arial,sans-serif"
 
-const FOOTER = '本邮件由系统自动发送，请勿回复。<br>如工资数据有疑问，请在收到邮件后 3 个工作日内联系人资部。'
+const FOOTER =
+  '本邮件由系统自动发送，请勿回复。<br>如对工资数据有疑问，请在收到邮件后 3 个工作日内联系人资部。'
 
 function esc(s: string) {
   return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string)
@@ -31,24 +25,80 @@ export function mainValue(e: Employee) {
   return hit?.value ?? ''
 }
 
+/** 明细行：普通行 / 分组标题行（bold 且无值）/ 合计强调行（bold） */
+function rowHtml(it: { key: string; value: string; bold: boolean }) {
+  if (it.bold && !it.value) {
+    return (
+      `<tr><td colspan="2" style="padding:16px 24px 6px;font-size:12px;font-weight:700;color:#64748b;` +
+      `letter-spacing:1px;background:#f8fafc;border-top:1px solid #e8eef5;">${esc(it.key)}</td></tr>`
+    )
+  }
+  if (it.bold) {
+    return (
+      `<tr>` +
+      `<td style="padding:12px 24px;font-size:13px;font-weight:700;color:#1e3a8a;background:#eff6ff;` +
+      `border-top:1px solid #bfdbfe;">${esc(it.key)}</td>` +
+      `<td style="padding:12px 24px;font-size:15px;font-weight:700;color:#1d4ed8;text-align:right;` +
+      `white-space:nowrap;background:#eff6ff;border-top:1px solid #bfdbfe;">${esc(it.value || '-')}</td>` +
+      `</tr>`
+    )
+  }
+  return (
+    `<tr>` +
+    `<td style="padding:10px 24px;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">${esc(it.key)}</td>` +
+    `<td style="padding:10px 24px;font-size:14px;color:#111827;text-align:right;white-space:nowrap;` +
+    `font-variant-numeric:tabular-nums;border-bottom:1px solid #f1f5f9;">${esc(it.value || '-')}</td>` +
+    `</tr>`
+  )
+}
+
 export function renderHtml(e: Employee, subject: string) {
-  // 主题里已经带了月份/表名（如「2026年10月 工资条」），副标题就不再重复
-  const sub = e.sheet && !subject.includes(e.sheet) ? `${e.sheet} · ${e.name}` : e.name
-  const rows = e.items
-    .map((it) => {
-      if (it.bold && !it.value) {
-        return `<tr class="group"><td colspan="2">${esc(it.key)}</td></tr>`
-      }
-      return `<tr class="${it.bold ? 'bold' : ''}"><td class="k">${esc(it.key)}</td><td class="v">${esc(it.value || '-')}</td></tr>`
-    })
-    .join('\n')
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head>
-<body><div class="card">
-  <h2>${esc(subject)}</h2>
-  <div class="sub">${esc(sub)}</div>
-  <table>\n${rows}\n</table>
-  <div class="foot">${FOOTER}</div>
-</div></body></html>`
+  // 头部已经展示主题；副行只补主题里没有的信息（表名/月份），避免重复
+  const sub = e.sheet && !subject.includes(e.sheet) ? esc(e.sheet) : ''
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>${esc(subject)}</title>
+</head>
+<body style="margin:0;padding:24px 12px;background:#eef2f7;font-family:${FONT};">
+<center>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;">
+  <tr>
+    <td style="background:#1d4ed8;padding:22px 24px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td style="font-size:17px;font-weight:700;color:#ffffff;letter-spacing:1px;">${esc(subject)}</td>
+        </tr>
+        ${sub ? `<tr><td style="padding-top:6px;font-size:12px;color:#bfdbfe;">${sub}</td></tr>` : ''}
+      </table>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:22px 24px 10px;">
+      <div style="font-size:22px;font-weight:700;color:#0f172a;">${esc(e.name)}</div>
+      <div style="margin-top:4px;font-size:12px;color:#94a3b8;">以下是您本期的工资明细</div>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        ${e.items.map(rowHtml).join('\n')}
+      </table>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:16px 24px 22px;border-top:1px solid #eef2f7;font-size:12px;color:#94a3b8;line-height:1.8;">
+      ${FOOTER}
+    </td>
+  </tr>
+</table>
+</center>
+</body>
+</html>`
 }
 
 export function renderText(e: Employee, subject: string) {
