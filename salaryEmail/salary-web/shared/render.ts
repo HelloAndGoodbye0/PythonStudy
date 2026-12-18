@@ -1,4 +1,4 @@
-import type { Employee, SlipStyle } from './types'
+import type { Employee, SlipStyle, SalaryItem } from './types'
 
 /**
  * 邮件正文全部使用「内联样式 + table 布局」：
@@ -8,7 +8,7 @@ import type { Employee, SlipStyle } from './types'
 const FONT = "-apple-system,'PingFang SC','Microsoft YaHei','Segoe UI',Arial,sans-serif"
 
 const FOOTER =
-  '本邮件由系统自动发送，请勿回复。<br>如对工资数据有疑问，请在收到邮件后 3 个工作日内联系人资部。'
+  '本邮件由系统自动发送，请勿回复。\n如对工资数据有疑问，请在收到邮件后 3 个工作日内联系人资部。'
 
 function esc(s: string) {
   return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string)
@@ -27,33 +27,6 @@ export function mainValue(e: Employee) {
   const hit =
     e.items.find((i) => i.key.includes('实发')) ?? [...e.items].reverse().find((i) => i.bold && i.value)
   return hit?.value ?? ''
-}
-
-/** 明细行：普通行 / 分组标题行（bold 且无值）/ 合计强调行（bold） */
-function rowHtml(color: string, it: { key: string; value: string; bold: boolean }) {
-  if (it.bold && !it.value) {
-    return (
-      `<tr><td colspan="2" style="padding:16px 24px 6px;font-size:12px;font-weight:700;color:#64748b;` +
-      `letter-spacing:1px;background:#f8fafc;border-top:1px solid #e8eef5;">${esc(it.key)}</td></tr>`
-    )
-  }
-  if (it.bold) {
-    return (
-      `<tr>` +
-      `<td style="padding:12px 24px;font-size:13px;font-weight:700;color:${color};background:#f4f7f9;` +
-      `border-top:1px solid #dce7eb;">${esc(it.key)}</td>` +
-      `<td style="padding:12px 24px;font-size:15px;font-weight:700;color:${color};text-align:right;` +
-      `white-space:nowrap;background:#f4f7f9;border-top:1px solid #dce7eb;">${esc(it.value || '-')}</td>` +
-      `</tr>`
-    )
-  }
-  return (
-    `<tr>` +
-    `<td style="padding:10px 24px;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">${esc(it.key)}</td>` +
-    `<td style="padding:10px 24px;font-size:14px;color:#111827;text-align:right;white-space:nowrap;` +
-    `font-variant-numeric:tabular-nums;border-bottom:1px solid #f1f5f9;">${esc(it.value || '-')}</td>` +
-    `</tr>`
-  )
 }
 
 export function validateStyle(s: SlipStyle) {
@@ -76,67 +49,106 @@ function visible(e: Employee, style?: SlipStyle) {
     e.items.find((it) => it.key.includes('实发')) ?? [...e.items].reverse().find((it) => it.bold && it.value)
   return e.items.filter((it) => it === primary || !style?.hidden.includes(it.key))
 }
+
+// 只整理金额的显示格式，不对原始金额四舍五入，也不转换工号等文本。
+function displayValue(it: SalaryItem) {
+  const raw = it.value.trim()
+  if (/备注|说明|编号|工号|天数|小时|月份|日期/.test(it.key)) return it.value
+  if (!/工资|奖金|津贴|补贴|全勤奖|保险|公积金|个税|所得税|扣款|合计|实发|社保|医保|加班费|提成|总计/.test(it.key)) return it.value
+  const match = /^([¥￥]?-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?$/.exec(raw)
+  if (!match) return it.value
+  const whole = match[2].replace(/,/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return match[1] + whole + '.' + (match[3] || '').padEnd(2, '0')
+}
+
+function layout(e: Employee, style?: SlipStyle) {
+  const items = visible(e, style)
+  const net = items.find(i => /^(实发总计|实发工资|实发合计|实发金额|实发)$/.test(i.key) && i.value) ?? items.find(i => i.key.includes('实发') && i.value)
+  const info: SalaryItem[] = [], notes: SalaryItem[] = []
+  const groups: {title:string; rows:SalaryItem[]}[] = []
+  const deductions = /^(养老保险|医疗保险|失业保险|住房公积金|社保|医保|失业|公积金|个税|个人所得税|请假扣款|其他扣款|扣款合计|已预支工资|补扣工资)$/
+  const hasIncome = items.some(i => /^(基本工资|岗位工资|应发合计|绩效奖金)$/.test(i.key))
+  let title = hasIncome ? '工资收入' : '工资明细'
+  for (const it of items) {
+    if (it === net) continue
+    if (/^(工号|员工编号|部门|所属部门|岗位|职位|员工工号)$/.test(it.key)) {
+      info.push(it)
+      continue
+    }
+    if (/^(备注|说明|附言)$/.test(it.key)) {
+      notes.push(it)
+      continue
+    }
+    if ((it.bold || it.key === "减") && !it.value) {
+      title = /^(减|扣款|扣减项)$/.test(it.key) ? '扣款明细' : it.key
+      continue
+    }
+    if (deductions.test(it.key) && (title === '工资收入' || title === '工资明细')) title = '扣款明细'
+    if (groups.at(-1)?.title !== title) groups.push({title,rows:[]})
+    groups[groups.length-1].rows.push(it)
+  }
+  return {net, info, notes, groups}
+}
+
+const table = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;table-layout:fixed;border-collapse:collapse">'
+const lines = (value:string) => esc(value).replace(/\r?\n/g, '<br>')
+
+function detailRow(it: SalaryItem, accent:string) {
+  const strong = it.bold || /合计|总计/.test(it.key)
+  const cell = 'padding:9px 6%;font-size:14px;line-height:21px;border-bottom:1px solid #edf1f4;'
+    + (strong ? `background:#f3f7f9;font-weight:700;color:${accent};` : '')
+  return `<tr>
+    <td style="color:#506175;${cell}padding-right:4px">${esc(it.key)}</td>
+    <td align="right" style="color:#192c40;${cell}padding-left:4px;font-variant-numeric:tabular-nums">${lines(displayValue(it))}</td>
+  </tr>`
+}
+
 export function renderHtml(e: Employee, subject: string, footer = FOOTER, style?: SlipStyle) {
-  // 头部已经展示主题；副行只补主题里没有的信息（表名/月份），避免重复
   if (style) validateStyle(style)
   const color = style?.color || '#008575'
-  const rgb = [1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16))
-  const light = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 155
-  const ink = light ? '#142e40' : '#ffffff'
-  const sub = e.sheet && !subject.includes(e.sheet) ? esc(e.sheet) : ''
-
+  const [r,g,b] = [1,3,5].map(i => (parseInt(color.slice(i,i+2),16)/255)**2.2)
+  const light = r*.2126+g*.7152+b*.0722 > .20
+  const ink = light ? '#061522' : '#ffffff'
+  const accent = light ? '#163347' : color
+  const {net,info,notes,groups} = layout(e,style)
+  const sub = e.sheet && !/^(明细|工资明细|Sheet\d+)$/i.test(e.sheet) && !subject.includes(e.sheet) ? e.sheet : ''
   return `<!DOCTYPE html>
 <html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>${esc(subject)}</title>
-</head>
-<body style="margin:0;padding:24px 12px;background:#eef2f7;font-family:${FONT};">
-<center>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;">
-  <tr>
-    <td style="background:${color};padding:22px 24px;">
-      ${style?.logo ? `<img alt="" src="${style.logo}" width="54" style="max-height:68px;object-fit:contain;margin-bottom:8px"/>` : ''}
-      ${style?.company ? `<div style="color:${ink};margin-bottom:8px">${esc(style.company)}</div>` : ''}
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-        <tr>
-          <td style="font-size:17px;font-weight:700;color:${ink};letter-spacing:1px;">${esc(subject)}</td>
-        </tr>
-        ${sub ? `<tr><td style="padding-top:6px;font-size:12px;color:${ink};">${sub}</td></tr>` : ''}
-      </table>
-    </td>
-  </tr>
-  <tr>
-    <td style="padding:22px 24px 10px;">
-      <div style="font-size:22px;font-weight:700;color:#0f172a;">${esc(e.name)}</div>
-      <div style="margin-top:4px;font-size:12px;color:#94a3b8;">以下是您本期的工资明细</div>
-    </td>
-  </tr>
-  <tr>
-    <td style="padding:0;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-        ${visible(e, style)
-          .map((it) => rowHtml(light ? '#142e40' : color, it))
-          .join('\n')}
-      </table>
-    </td>
-  </tr>
-  <tr>
-    <td style="padding:16px 24px 22px;border-top:1px solid #eef2f7;font-size:12px;color:#94a3b8;line-height:1.8;">
-      ${esc(footer).replace(/\n/g, '<br>')}
-    </td>
-  </tr>
-</table>
-</center>
-</body>
-</html>`
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(subject)}</title></head>
+<body style="margin:0;background:#edf2f6;font-family:${FONT};color:#172b3d">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">您的工资条已生成，请在安全环境下查看并核对明细。</div>
+${table}<tr><td align="center" style="padding:16px 8px;overflow-wrap:anywhere;word-break:break-word">
+<!--[if mso]><table role="presentation" width="580"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:580px;table-layout:fixed;border-radius:16px;overflow:hidden;text-align:left">
+<tr><td bgcolor="${color}" style="padding:22px 6% 26px;color:${ink};border-radius:16px 16px 0 0">
+  ${style?.logo ? `<img alt="" src="${style.logo}" width="48" style="display:block;margin-bottom:12px">` : ''}
+  ${style?.company ? `<div style="font-size:14px;margin-bottom:8px">${esc(style.company)}</div>` : ''}
+  <div style="font-weight:700;font-size:18px;line-height:1.5">${esc(subject)}</div>
+  ${sub ? `<div style="font-size:13px;margin-top:4px">${esc(sub)}</div>` : ''}
+
+</td></tr>
+<tr><td style="padding:18px 6%;border-bottom:1px solid #e3eaf0">
+  <strong style="font-size:17px">${esc(e.name)}</strong>
+  ${info.length ? `<div>${info.map(i=>`<span style="display:inline-block;margin:5px 12px 0 0;font-size:13px;color:#52657a">${esc(i.key)}&nbsp; ${esc(i.value)}</span>`).join('')}</div>` : ''}
+</td></tr>
+${groups.map(group=>`<tr><td style="padding:20px 6% 6px">
+  <div style="border-left:4px solid ${group.title==='扣款明细'?'#cc782e':color};padding-left:9px;font-weight:700;font-size:15px;line-height:18px">${esc(group.title)}</div>
+</td></tr><tr><td>${table}${group.rows.map(i=>detailRow(i,accent)).join('')}</table></td></tr>`).join('')}
+  ${net ? `<tr><td bgcolor="#EFF8F6" style="padding:16px 6%;background-color:#EFF8F6;border-top:1px solid #CDE5DF;color:#365F59"><div style="font-size:14px">${esc(net.key)}</div>
+  <div style="color:#105C51;font-size:30px;font-weight:700;line-height:1.35;font-family:Arial,${FONT}">${esc(displayValue(net))}</div></td></tr>` : ''}
+${notes.map(i=>`<tr><td style="padding:16px 6%;font-size:14px;line-height:1.7;color:#405269"><b>${esc(i.key)}</b><br>${lines(i.value)}</td></tr>`).join('')}
+<tr><td bgcolor="#f6f8fb" style="padding:16px 6%;font-size:12px;line-height:1.8;color:#566779;border-radius:0 0 16px 16px">
+<b>个人薪资信息，请妥善保管</b>${footer ? '<br>'+lines(footer) : ''}
+</td></tr></table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table></body></html>`
 }
 
 export function renderText(e: Employee, subject: string, footer = FOOTER, style?: SlipStyle) {
-  const lines = visible(e, style).map((it) =>
-    it.bold && !it.value ? `【${it.key}】` : `${it.key}: ${it.value || '-'}`,
-  )
-  return [style?.company || '', subject, e.name, '', ...lines, '', footer].join('\n')
+  const {net,info,notes,groups} = layout(e,style)
+  const row = (i:SalaryItem) => i.key + ': ' + displayValue(i)
+  return [style?.company,subject,e.name,...info.map(row),
+    ...groups.flatMap(g=>['\n【'+g.title+'】',...g.rows.map(row)]),
+    net && row(net),...notes.map(row),'\n个人薪资信息，请妥善保管',footer].filter(Boolean).join('\n')
 }

@@ -15,20 +15,24 @@ onMounted(async () => {
     error.value = '读取工资字段失败，请刷新'
   }
 })
-const keys = computed(() =>
-  fields.value.length ? fields.value : ['工号', '基本工资', '绩效奖金', '个税', '实发工资'],
-)
+const sample:Record<string,string> = {
+  工号:'TEST006', 部门:'客服部', 基本工资:'4800', 岗位工资:'750', 绩效奖金:'650',
+  全勤奖:'0', 加班补贴:'320', 应发合计:'6520', 减:'', 养老保险:'420',
+  医疗保险:'105', 失业保险:'26.25', 住房公积金:'350', 个人所得税:'18',
+  请假扣款:'125', 其他扣款:'50', 实发总计:'5425.75', 备注:'请假及餐费扣款',
+}
+const keys = computed(() => fields.value.length ? fields.value : Object.keys(sample))
 const preview = computed(() => {
   const demo = {
     id: 'sample',
-    sheet: '示例部门',
+    sheet: '明细',
     name: '示例员工',
     email: '',
     valid: true,
-    items: keys.value.map((key, i) => ({
+    items: keys.value.map((key) => ({
       key,
-      value: key.includes('实发') ? '8,500.00' : key === '工号' ? 'E001' : String([7000, 2000, 500][i % 3]),
-      bold: /合计|实发/.test(key),
+      value: sample[key] ?? (key.includes('实发') ? '5425.75' : '示例'),
+      bold: /合计|实发|^减$/.test(key),
     })),
   }
   const title = renderSubject(subject.value, demo.sheet, demo.name)
