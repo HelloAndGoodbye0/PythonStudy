@@ -3,3 +3,8 @@ dist/
 server/data/
 
 *.log
+
+.testrun/
+.env
+.env.*
+!.env.example

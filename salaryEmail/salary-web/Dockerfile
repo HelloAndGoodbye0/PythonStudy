@@ -32,7 +32,7 @@ COPY package.json tsconfig.json ./
 COPY server ./server
 COPY shared ./shared
 
-# 运行期数据：settings.json / db.json / .session-secret
+# 运行期数据：settings.json / salary.sqlite / .session-secret
 VOLUME ["/app/server/data"]
 
 # 仅作默认值文档；实际端口由运行时环境变量 PORT 决定（docker-compose 注入 .env 的 PORT）

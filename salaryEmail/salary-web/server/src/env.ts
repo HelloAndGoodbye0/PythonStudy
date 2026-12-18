@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import dotenv from 'dotenv'
 
+const shellEnv = { ...process.env }
 const abs = (f: string) => path.resolve(process.cwd(), f)
 
 // 先加载公共 .env（里面可能写着 APP_ENV）
@@ -25,7 +26,7 @@ export const APP_ENV = envName()
  * 命令行 / 系统里显式设置的变量优先级最高。
  */
 const files = ['.env', `.env.${APP_ENV}`, '.env.local']
-const shellEnv = { ...process.env }
+
 for (const f of files) if (fs.existsSync(abs(f))) dotenv.config({ path: abs(f), override: true })
 for (const [k, v] of Object.entries(shellEnv)) {
   if (v !== undefined && process.env[k] !== v) process.env[k] = v

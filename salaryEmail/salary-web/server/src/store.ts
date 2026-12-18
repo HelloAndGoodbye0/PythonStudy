@@ -1,7 +1,9 @@
+import { DatabaseSync } from 'node:sqlite'
+import { monthOf } from './check'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { DATA_DIR, DEFAULT_CONTACTS_FILE } from './config'
+import { DATA_DIR } from './config'
 import type {
   Contact,
   ContactInput,
@@ -21,7 +23,19 @@ export interface LastStatus {
   sheet: string
 }
 
+export interface Batch {
+  id: string
+  month: string
+  type: string
+  version: number
+  approved: boolean
+  revision: string
+  due?: string
+  fingerprint?: string
+}
+export const period = (b: Batch) => [b.month, b.type, b.version].join('/')
 interface DB {
+  batch: Batch | null
   employees: Employee[]
   logs: LogEntry[]
   contacts: Contact[]
@@ -53,6 +67,7 @@ export const DEFAULT_SCHEDULE: Schedule = {
 }
 
 const empty = (): DB => ({
+  batch: null,
   employees: [],
   logs: [],
   contacts: [],
@@ -80,33 +95,241 @@ function fixMojibake(s: string) {
   return Buffer.from(s, 'latin1').toString('utf8')
 }
 
-function load() {
-  fs.mkdirSync(DATA_DIR, { recursive: true })
-  if (fs.existsSync(DB_FILE)) {
-    try {
-      db = { ...empty(), ...JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) }
-      // 旧版本存进去的中文文件名是 latin1 乱码，读出来时顺手还原
-      if (db.source) db.source = fixMojibake(db.source)
-      if (db.contactsSource) db.contactsSource = fixMojibake(db.contactsSource)
-    } catch {
-      db = empty()
-    }
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
+const sql = new DatabaseSync(path.join(DATA_DIR, 'salary.sqlite'))
+// One application instance owns the mutable workspace and SMTP queue.
+sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
+  PRAGMA synchronous=FULL;
+  BEGIN EXCLUSIVE;
+  CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, month TEXT, kind TEXT, data TEXT);
+  CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, batch TEXT, period TEXT, data TEXT);
+  CREATE INDEX IF NOT EXISTS delivery_period ON deliveries(period);
+  CREATE INDEX IF NOT EXISTS delivery_batch ON deliveries(batch);
+  CREATE TABLE IF NOT EXISTS audit(time TEXT, actor TEXT, action TEXT, batch TEXT);
+  CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS runs(due TEXT PRIMARY KEY, batch TEXT, result TEXT);
+  COMMIT;`)
+function transaction<T>(fn: () => T) {
+  sql.exec('BEGIN IMMEDIATE')
+  try {
+    const result = fn()
+    sql.exec('COMMIT')
+    return result
+  } catch (e) {
+    sql.exec('ROLLBACK')
+    restore()
+    throw e
   }
 }
-
-function persist() {
-  fs.mkdirSync(DATA_DIR, { recursive: true })
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf-8')
+function restore() {
+  const row = sql.prepare('SELECT data FROM workspace WHERE id=1').get()
+  if (row) db = JSON.parse(String(row.data))
+  return !!row
 }
-
-load()
+let editing = false
+function persist() {
+  if (editing) return
+  transaction(() => {
+    sql.prepare('INSERT OR REPLACE INTO workspace VALUES(1,?)').run(JSON.stringify(db))
+    const b = db.batch
+    if (b)
+      sql
+        .prepare('INSERT OR REPLACE INTO batches VALUES(?,?,?,?)')
+        .run(
+          b.id,
+          b.month,
+          b.type,
+          JSON.stringify({ ...b, source: db.source, at: db.importedAt, employees: db.employees }),
+        )
+  })
+}
+function record(l: LogEntry) {
+  sql
+    .prepare('INSERT INTO deliveries VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+    .run(l.id, l.batchId, l.period || '', JSON.stringify(l))
+}
+function logs(where = '', arg?: string): LogEntry[] {
+  return sql
+    .prepare('SELECT data FROM deliveries ' + where + ' ORDER BY rowid DESC')
+    .all(...(arg === undefined ? [] : [arg]))
+    .map((r) => JSON.parse(String(r.data)))
+}
+function draft(source: string): Batch {
+  return {
+    id: crypto.randomUUID(),
+    revision: crypto.randomUUID(),
+    approved: false,
+    month: monthOf(source) || monthOf(db.employees[0]?.sheet || ''),
+    type: '月度工资',
+    version: 1,
+  }
+}
+if (!restore()) {
+  if (fs.existsSync(DB_FILE)) {
+    const old = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
+    if (!Array.isArray(old?.employees) || !Array.isArray(old.logs) || !Array.isArray(old.contacts))
+      throw Error('旧数据库格式异常，已停止迁移')
+    db = { ...empty(), ...old, schedule: null, batch: null }
+    if (db.source) db.source = fixMojibake(db.source)
+    if (db.contactsSource) db.contactsSource = fixMojibake(db.contactsSource)
+    if (db.employees.length) db.batch = draft(db.source || '')
+    transaction(() => {
+      for (const l of db.logs.reverse()) {
+        const m = monthOf(l.sheet)
+        record({ ...l, id: l.id || crypto.randomUUID(), period: m ? m + '/月度工资/1' : '' })
+      }
+      db.logs = []
+      sql.prepare('INSERT INTO workspace VALUES(1,?)').run(JSON.stringify(db))
+    })
+  }
+  persist()
+}
+transaction(() => {
+  for (const l of logs("WHERE json_extract(data,'$.status')='sending'"))
+    record({ ...l, status: 'unknown', error: '服务中断，请核对发件箱' })
+})
+function invalidate() {
+  // Keep the exact confirmed recipients and salary details immutable in history.
+  if (db.batch?.approved) db.batch = { ...db.batch, id: crypto.randomUUID() }
+  if (db.batch) Object.assign(db.batch, { approved: false, due: undefined, revision: crypto.randomUUID() })
+  db.schedule = { ...DEFAULT_SCHEDULE, ...db.schedule, enabled: false }
+}
+function backup() {
+  const dir = path.join(DATA_DIR, 'backups')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const file = path.join(dir, 'salary-' + new Date().toISOString().slice(0, 10) + '.sqlite')
+  if (!fs.existsSync(file)) {
+    const tmp = file + '.' + crypto.randomUUID()
+    sql.prepare('VACUUM INTO ?').run(tmp)
+    fs.renameSync(tmp, file)
+  }
+  for (const name of fs
+    .readdirSync(dir)
+    .filter((n) => /^salary-\d{4}-\d\d-\d\d\.sqlite$/.test(n))
+    .sort()
+    .slice(0, -14))
+    fs.unlinkSync(path.join(dir, name))
+  return path.basename(file)
+}
+backup()
+setInterval(() => {
+  try {
+    backup()
+  } catch (e) {
+    console.error('备份失败', e)
+  }
+}, 3600000).unref()
 
 export const store = {
+  get batch() {
+    return db.batch
+  },
+  invalidate() {
+    invalidate()
+    persist()
+  },
+  revise(fields: Partial<Batch>) {
+    if (!db.batch) throw Error('请先导入工资表')
+    invalidate()
+    Object.assign(db.batch, fields)
+    persist()
+  },
+  archive(id: string) {
+    const row = sql.prepare('SELECT data FROM batches WHERE id=?').get(id)
+    return row ? JSON.parse(String(row.data)) : null
+  },
+  saveReport(job:import('../../shared/types').JobStatus){
+    sql.prepare('INSERT OR REPLACE INTO reports VALUES(?,?)').run(job.id,JSON.stringify(job))
+  },
+  reports(){
+    return sql.prepare("SELECT json_remove(data,'$.results') AS data FROM reports ORDER BY rowid DESC LIMIT 100").all().map(r=>JSON.parse(String(r.data)))
+  },
+  report(id:string){
+    const row=sql.prepare('SELECT data FROM reports WHERE id=?').get(id)
+    return row?JSON.parse(String(row.data)):undefined
+  },
+  previous(month: string, type: string): {month:string;employees:Employee[]}|null {
+    const row = sql
+      .prepare(
+        `SELECT data FROM batches WHERE month<? AND kind=? AND json_extract(data,'$.approved')=1 ORDER BY month DESC,rowid DESC LIMIT 1`,
+      )
+      .get(month, type)
+    return row ? JSON.parse(String(row.data)) : null
+  },
+  history() {
+    return sql
+      .prepare(
+        `WITH ranked AS (
+          SELECT batch, json_extract(data,'$.status') AS result,
+            ROW_NUMBER() OVER (
+              PARTITION BY batch, CASE WHEN COALESCE(json_extract(data,'$.empNo'),'') <> ''
+                THEN 'no:' || json_extract(data,'$.empNo')
+                ELSE json_array(json_extract(data,'$.name'),json_extract(data,'$.email')) END
+              ORDER BY rowid DESC
+            ) AS sequence
+          FROM deliveries
+        ), totals AS (
+          SELECT batch, SUM(result='success') AS sent, SUM(result='failed') AS failed,
+            SUM(result='unknown') AS uncertain, SUM(result='sending') AS sending
+          FROM ranked WHERE sequence=1 GROUP BY batch
+        )
+        SELECT id,month,kind,json_extract(data,'$.version') AS version,
+          json_extract(data,'$.source') AS source,json_extract(data,'$.at') AS time,
+          json_array_length(data,'$.employees') AS count,json_extract(data,'$.approved') AS approved,
+          COALESCE(sent,0) AS sent, COALESCE(failed,0) AS failed,
+          COALESCE(uncertain,0) AS uncertain, COALESCE(sending,0) AS sending
+        FROM batches LEFT JOIN totals ON batch=batches.id
+        ORDER BY time DESC, batches.rowid DESC`,
+      )
+      .all()
+  },
+  audit(actor: string, action: string, batch = db.batch?.id || '') {
+    sql.prepare('INSERT INTO audit VALUES(?,?,?,?)').run(new Date().toISOString(), actor, action, batch)
+  },
+  audits() {
+    return sql.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500').all()
+  },
+  backup,
+  claim(due: string) {
+    return !!sql
+      .prepare('INSERT OR IGNORE INTO runs VALUES(?,?,?)')
+      .run(due, db.batch?.id || '', '执行中，异常中断请人工核对').changes
+  },
+  finish(due: string, result: string) {
+    sql.prepare('UPDATE runs SET result=? WHERE due=?').run(result, due)
+  },
+  record,
+  periodLogs(b: Batch) {
+    return logs('WHERE period=?', period(b))
+  },
+  batchLogs(id: string) {
+    return logs('WHERE batch=?', id)
+  },
+  changeContacts(fn: () => void) {
+    editing = true
+    try {
+      fn()
+      invalidate()
+    } catch (e) {
+      restore()
+      throw e
+    } finally {
+      editing = false
+    }
+    persist()
+  },
   get employees() {
     return db.employees
   },
+  recent() {
+    return sql
+      .prepare('SELECT data FROM deliveries ORDER BY rowid DESC LIMIT 1000')
+      .all()
+      .map((r) => JSON.parse(String(r.data)))
+  },
   get logs() {
-    return db.logs
+    return logs()
   },
   get contacts() {
     return db.contacts
@@ -132,13 +355,18 @@ export const store = {
   },
 
   setEmployees(list: Employee[], source: string) {
+    const fresh = list !== db.employees
     db.employees = list
+    if (fresh) db.batch = draft(source)
+    invalidate()
     db.source = source
-    db.importedAt = new Date().toISOString()
+    if (fresh) db.importedAt = new Date().toISOString()
     persist()
   },
 
   clearEmployees() {
+    invalidate()
+    db.batch = null
     db.employees = []
     db.source = null
     db.importedAt = null
@@ -199,23 +427,13 @@ export const store = {
     return db.employees.find((e) => e.id === id)
   },
 
-  addLogs(entries: Omit<LogEntry, 'id'>[]) {
-    const rows = entries.map((e) => ({ ...e, id: crypto.randomUUID() }))
-    db.logs = [...rows.reverse(), ...db.logs].slice(0, 5000)
-    persist()
-    return rows
-  },
-
-  /**
-   * 每个人最近一次发送结果。
-   * 按「工号 → 姓名+邮箱」两种键都能查到：重新导入（id 变了、表名改了）或重启后依然认得出。
-   */
   lastStatusMap(): Map<string, LastStatus> {
     const map = new Map<string, LastStatus>()
     const put = (key: string, v: LastStatus) => {
       if (key && !map.has(key)) map.set(key, v)
     }
-    for (const l of db.logs) {
+    if (!db.batch) return map
+    for (const l of logs('WHERE period=?', period(db.batch))) {
       const v: LastStatus = { status: l.status, error: l.error, time: l.time, sheet: l.sheet }
       put(statusKey(l), v)
       if (l.empNo) put(empNoKey(l.empNo), v)

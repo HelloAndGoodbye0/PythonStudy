@@ -3,9 +3,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import type { ScheduleState } from '../../shared/types'
 
+const props = defineProps<{ revision: string }>()
 const emit = defineEmits<{
   (e: 'error', v: string): void
   (e: 'done'): void
+  (e:'scheduled',v:string|null):void
 }>()
 
 const st = ref<ScheduleState | null>(null)
@@ -51,6 +53,7 @@ async function save() {
     const day = form.value.day === 'last' ? 'last' : Number(form.value.day)
     const r = await api.saveSchedule({
       enabled: form.value.enabled,
+      revision: props.revision,
       day,
       hour: Number(form.value.hour),
       minute: Number(form.value.minute),
@@ -58,11 +61,12 @@ async function save() {
       onError: form.value.onError as 'abort' | 'send',
     })
     st.value = r
+    emit('scheduled',r.nextRun)
     apply(r)
     if (!r.enabled) {
       tip('已保存：定时发送已关闭，到点不会再自动发送')
     } else {
-      const when = r.day === 'last' ? '每月最后一天' : `每月 ${r.day} 号`
+      const when = r.day === 'last' ? '下一次最后一天' : `下一次 ${r.day} 号`
       const hm = `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')}`
       const next = r.nextRun ? new Date(r.nextRun).toLocaleString('zh-CN') : '—'
       tip(`已保存并启用：${when} ${hm} 自动发送，下次运行 ${next}`)
@@ -84,10 +88,13 @@ function tip(text: string, ok = true) {
 
 /** 立即按当前配置跑一次（等价于定时任务到点） */
 async function runNow() {
+  if (!confirm('立即发送本批次所有未提交的工资条？现有预约将取消。')) return
   running.value = true
   try {
-    const r = await api.runSchedule()
+    const r = await api.runSchedule(props.revision)
     st.value = r
+    emit('scheduled',r.nextRun)
+    apply(r)
     emit('done')
     tip(r.result || '已触发一次发送', !/取消|失败/.test(r.result ?? ''))
     timer.value = window.setInterval(async () => {
@@ -122,7 +129,7 @@ const lastText = computed(() =>
         <input v-model="form.enabled" type="checkbox" />
         启用定时发送
       </label>
-      <span class="mini muted">每月</span>
+      <span class="mini muted">下一次</span>
       <select v-model="form.day" style="width: 120px">
         <option v-for="d in 31" :key="d" :value="String(d)">{{ d }} 号</option>
         <option value="last">最后一天</option>
@@ -138,18 +145,6 @@ const lastText = computed(() =>
       </button>
     </div>
 
-    <div class="toolbar">
-      <label class="check">
-        <input v-model="form.skipSent" type="checkbox" />
-        跳过已发送成功的人
-      </label>
-      <span class="mini muted">体检不通过时</span>
-      <select v-model="form.onError" style="width: 150px">
-        <option value="abort">取消发送（推荐）</option>
-        <option value="send">仍然发送</option>
-      </select>
-    </div>
-
     <p v-if="msg" class="mini" :class="msgOk ? 'res-ok' : 'res-err'">{{ msg }}</p>
 
     <p class="mini muted">
@@ -159,7 +154,8 @@ const lastText = computed(() =>
       上次结果：{{ st.lastResult }}
     </p>
     <p class="mini muted">
-      到点时自动把<b>当前工资表里所有人</b>发一遍（先跑一次体检）。服务必须保持运行：关掉窗口或关机就不会发；开机后若已超过计划时间 1 小时，会跳过这次不再补发。
+      仅执行一次，跳过已提交人员。更换批次或修改数据后预约失效。服务必须保持运行：关掉窗口或关机就不会发；开机后若已超过计划时间
+      1 小时，会跳过这次不再补发。
     </p>
   </div>
 </template>

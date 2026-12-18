@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import Icon from './Icon.vue'
 import { ref } from 'vue'
 import { api } from '../api'
 import type { ImportResult } from '../../shared/types'
 
-const props = defineProps<{ source: string | null }>()
+const props = defineProps<{ replaceMode?:boolean; source: string | null; importedAt:string|null }>()
 const emit = defineEmits<{
   (e: 'imported', v: ImportResult): void
   (e: 'cleared'): void
@@ -42,6 +43,8 @@ function apply(res: ImportResult) {
 }
 
 async function upload(file: File) {
+  if(loading.value) return
+  if(props.source&&!confirm('替换当前工资表将取消预约，原批次仍保留在历史中。继续导入吗？')) return
   loading.value = true
   try {
     apply(await api.importFile(file))
@@ -66,7 +69,7 @@ function onPick(e: Event) {
 }
 
 async function clearData() {
-  if (!confirm('确认清空已导入的工资数据？发送日志会保留。')) return
+  if (!confirm('确认移除当前工作表并取消预约？历史批次、工资明细和发送日志仍会保留。')) return
   await api.clear()
   headers.value = []
   warnings.value = []
@@ -75,28 +78,34 @@ async function clearData() {
 </script>
 
 <template>
-  <div class="card">
-    <h3>1. 导入工资表</h3>
-    <div
-      class="drop"
-      :class="{ over }"
-      @dragover.prevent="over = true"
-      @dragleave.prevent="over = false"
-      @drop.prevent="onDrop"
-      @click="fileInput?.click()"
-    >
-      <div class="big">{{ loading ? '解析中…' : '点击选择或拖拽工资表到此处' }}</div>
-      <div class="mini">支持 .xlsx / .xlsm / .csv（大小 ≤ 10MB）</div>
-      <input ref="fileInput" type="file" accept=".xlsx,.xlsm,.csv" hidden @change="onPick" />
-    </div>
 
-    <div class="toolbar" style="margin-top: 12px">
-      <button v-if="props.source" class="btn sm danger" @click="clearData">清空已导入数据</button>
-      <span class="spacer" />
-      <span class="mini muted">当前文件：{{ props.source || '无' }}</span>
+  <div class="card import-card" :class="{compact:source&&!replaceMode}">
+    <div class="panel-head">
+      <h3>{{source?'当前工资表':'请选择要发送的工资表'}}</h3>
+      <a href="/salary-template.csv" download="工资表模板.csv" class="text-btn"><Icon name="download" :size="16"/>下载模板</a>
     </div>
-
-    <div v-if="headers.length" style="margin-top: 12px">
+    <input ref="fileInput" type="file" accept=".xlsx,.xlsm,.csv" hidden @change="onPick" />
+    <div class="import-body">
+      <button type="button" class="drop" :class="{over}" :disabled="loading"
+        @dragover.prevent="over=true" @dragleave.prevent="over=false" @drop.prevent="onDrop" @click="fileInput?.click()">
+        <img src="/upload.svg" alt=""/>
+        <span class="copy">
+          <strong>{{loading?'正在解析工资表…':source||'拖拽工资表到此处'}}</strong>
+          <span class="mini">{{source&&importedAt?new Date(importedAt).toLocaleString('zh-CN')+' 导入':'支持 XLSX、XLSM、CSV 格式，最大 10 MB'}}</span>
+          <span class="btn primary"><Icon name="upload" :size="16"/>{{source?'更换文件':'选择文件'}}</span>
+        </span>
+      </button>
+      <div v-if="!source" class="steps">
+        <h4>发送流程</h4>
+        <div><i>1</i><span><b>导入工资表</b>按工号匹配员工和邮箱</span></div>
+        <div><i>2</i><span><b>核对工资及员工</b>勾选员工，或点击「选中待发送」</span></div>
+        <div><i>3</i><span><b>确认发送</b>先模拟演练，或核对后直接发送</span></div>
+        <div><i>4</i><span><b>发送结果</b>导出报告，核对失败人员</span></div>
+      </div>
+      <div v-else><p>更换后保留历史记录，取消当前预约。</p><button class="text-btn remove" @click="clearData">移除工作表</button></div>
+    </div>
+    <details v-if="headers.length" style="margin-top:12px">
+      <summary>查看识别结果 · {{headers.length}} 列</summary>
       <div class="mini muted" style="margin-bottom: 6px">
         表格里的列（{{ headers.length }}）：
         <span v-for="(h, i) in headers" :key="h"
@@ -113,7 +122,7 @@ async function clearData() {
           detected.empNo || '—'
         }}</b>」· 邮箱列「<b>{{ detected.email || '无 → 全部按通讯录匹配' }}</b>」
       </div>
-    </div>
+    </details>
 
     <div v-if="warnings.length" class="alerts">
       <b>导入提醒</b>

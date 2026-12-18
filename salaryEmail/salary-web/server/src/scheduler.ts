@@ -31,29 +31,28 @@ export function nextRunAt(s: Schedule, from = new Date()): Date | null {
   return null
 }
 
-/** 最近一次「本应执行」的时间点（<= now） */
-function lastDueAt(s: Schedule, from = new Date()): Date | null {
-  for (let i = 0; i < 3; i++) {
-    const base = new Date(from.getFullYear(), from.getMonth() - i, 1)
-    const d = buildAt(s, base.getFullYear(), base.getMonth())
-    if (d.getTime() <= from.getTime()) return d
-  }
-  return null
-}
-
-function fmt(d: Date) {
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
-
 /** 按当前配置执行一次（定时任务到点 / 界面点「立即执行」） */
 export async function runScheduled(reason = '定时'): Promise<string> {
   const s = store.schedule
   if (!sender) throw new Error('发送器未就绪')
   if (running) throw new Error('上一次任务还在运行中')
 
+  if (!store.batch?.approved) throw Error('请先确认当前工资批次')
+  const due = s.enabled ? store.batch.due : undefined
+  if (due && !store.claim(due)) {
+    store.setSchedule({ enabled: false })
+    store.setScheduleRun({ key: due, result: '计划已执行或中断，请到历史记录核对' })
+    throw Error('计划已执行或中断，请到历史记录核对')
+  }
+  function finish(result: string) {
+    if (due) store.finish(due, result)
+    store.setScheduleRun({ key: due, result })
+    store.audit('scheduler', result)
+    return result
+  }
   running = true
   try {
+    if (due) store.setSchedule({ enabled: false })
     const emps = store.employees
     if (!emps.length) return finish(`${reason}执行跳过：尚未导入工资表`)
 
@@ -65,9 +64,9 @@ export async function runScheduled(reason = '定时'): Promise<string> {
       return finish(`${reason}执行已取消（体检未通过）：${errs.map((i) => i.text).join('；')}`)
     }
 
-    const j = await sender(!s.skipSent)
+    const j = await sender(false)
     lastJobId = j.id
-    return finish(`${reason}执行完成：成功 ${j.success}，失败 ${j.failed}，跳过 ${j.skipped}`)
+    return finish(`${reason}执行完成：成功 ${j.success}，失败 ${j.failed} ，待核对 ${j.unknown}，跳过 ${j.skipped}`)
   } catch (e: any) {
     return finish(`${reason}执行失败：${e?.message ?? String(e)}`)
   } finally {
@@ -75,46 +74,34 @@ export async function runScheduled(reason = '定时'): Promise<string> {
   }
 }
 
-function finish(result: string) {
-  store.setScheduleRun({ result })
-  return result
-}
-
-/** 每 20 秒看一次是否到点；错过超过 1 小时就不再补发（避免半夜开机狂发） */
-async function tick() {
-  const s = store.schedule
-  if (!s.enabled || !sender || running) return
-  const now = new Date()
-  const due = lastDueAt(s, now)
-  if (!due) return
-  const key = due.toISOString()
-  if (store.scheduleRunKey === key) return
-  if (now.getTime() - due.getTime() > 60 * 60 * 1000) {
-    store.setScheduleRun({
-      key,
-      result: `已跳过：计划 ${fmt(due)} 执行，但那时服务没运行（超过 1 小时不再补发）`,
-    })
+export async function tick() {
+  const due = store.batch?.due
+  if (!store.schedule.enabled || !due || !sender || running || Date.now() < Date.parse(due)) return
+  if (Date.now() - Date.parse(due) > 3600000) {
+    store.setSchedule({ enabled: false })
+    store.setScheduleRun({ key: due, result: '已超过计划时间一小时，请人工核对' })
     return
   }
-  await runScheduled('定时')
+  await runScheduled()
 }
 
 export function initScheduler(send: Sender, intervalMs = 20_000) {
   sender = send
   if (timer) clearInterval(timer)
   timer = setInterval(() => {
-    tick().catch(() => undefined)
+    tick().catch(console.error)
   }, intervalMs)
+  timer.unref()
   // 启动时先判断一次：服务在计划时间之后才开起来，1 小时内会补发
-  tick().catch(() => undefined)
+  tick().catch(console.error)
 }
 
 export function scheduleState(): ScheduleState {
   const s = store.schedule
-  const next = nextRunAt(s)
+  const next = store.batch?.due
   return {
     ...s,
-    nextRun: s.enabled && next ? next.toISOString() : null,
+    nextRun: s.enabled && next ? next : null,
     lastRun: store.scheduleLastRun,
     lastResult: store.scheduleLastResult,
     running,
@@ -137,9 +124,13 @@ export function saveSchedule(patch: Partial<Schedule>): ScheduleState {
   }
   if (patch.hour !== undefined) next.hour = clamp(patch.hour, 0, 23)
   if (patch.minute !== undefined) next.minute = clamp(patch.minute, 0, 59)
-  if (patch.skipSent !== undefined) next.skipSent = !!patch.skipSent
-  if (patch.onError !== undefined) next.onError = patch.onError === 'send' ? 'send' : 'abort'
-  void cur
+
+  next.skipSent = true
+  next.onError = 'abort'
+  if (next.enabled ?? cur.enabled) {
+    if (!store.batch?.approved) throw Error('请先确认当前工资批次')
+    store.batch.due = nextRunAt({ ...cur, ...next })!.toISOString()
+  }
   store.setSchedule(next)
   return scheduleState()
 }

@@ -4,7 +4,7 @@ import type { CheckIssue, CheckReport, Employee, MonthSnapshot } from '../../sha
 /** 从表名里提取月份（2026年10月 / 2026-10 → 2026-10），识别不出来返回 '' */
 export function monthOf(sheet: string) {
   const m = sheet.match(/(\d{4})\s*[年\-/]\s*(\d{1,2})/)
-  return m ? `${m[1]}-${Number(m[2])}` : ''
+  return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[1]}-${m[2].padStart(2,'0')}` : ''
 }
 
 /** '1,200' / '¥1200' / '' → number | null */
@@ -83,7 +83,7 @@ export function checkEmployees(list: Employee[], prev?: MonthSnapshot | null): C
   stats.dupEmail = dupEmailIds.length
   if (dupEmailIds.length)
     issues.push({
-      level: 'warn',
+      level: 'error',
       kind: 'dup-email',
       text: `${dupEmailIds.length} 人共用了同一个邮箱（${names(list, dupEmailIds)}），同一邮箱会收到多封`,
       ids: dupEmailIds,

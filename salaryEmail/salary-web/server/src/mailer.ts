@@ -6,6 +6,7 @@ export function createTransport(s: Settings): Transporter {
     host: s.smtpHost,
     port: Number(s.smtpPort),
     secure: !!s.secure,
+    requireTLS: !s.secure,
     auth: { user: s.smtpUser, pass: s.smtpPass },
     tls: { rejectUnauthorized: !s.allowInsecureTLS },
     pool: true,
@@ -46,14 +47,19 @@ export function splitAddresses(v: string): string[] {
 }
 
 export async function sendMail(t: Transporter, o: SendOptions) {
-  await t.sendMail({
+  const result = await t.sendMail({
     from: o.from.name ? `"${o.from.name}" <${o.from.address}>` : o.from.address,
     to: o.to,
     bcc: o.bcc?.length ? o.bcc.join(', ') : undefined,
     subject: o.subject,
+    attachDataUrls:true,
     html: o.html,
     text: o.text,
   })
+  if (!result.accepted?.some((a: any) => String(a.address ?? a).toLowerCase() === o.to.toLowerCase())) {
+    throw Object.assign(new Error('SMTP 未接受主收件人，请核对密送结果'), { rejectedMain: true })
+  }
+  return String(result.messageId || '')
 }
 
 export function normalizeError(e: any): string {

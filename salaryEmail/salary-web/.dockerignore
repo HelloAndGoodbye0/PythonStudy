@@ -17,3 +17,8 @@ Dockerfile
 .dockerignore
 docker-compose.yml
 *.bat
+
+.testrun/
+.env
+.env.*
+!.env.example

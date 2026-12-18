@@ -1,173 +1,219 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api } from '../api'
+import JobReport from './JobReport.vue'
+import { api, type Batch } from '../api'
 import type { CheckReport, EmployeeSummary, JobStatus } from '../../shared/types'
 
-const props = defineProps<{ ids: string[]; employees: EmployeeSummary[] }>()
+const props = defineProps<{
+  batch: Batch
+  bcc: string
+  masked: boolean
+  smtpReady: boolean
+  ids: string[]
+  employees: EmployeeSummary[]
+}>()
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'done'): void
+  (e: 'settings'): void
+  (e: 'refresh'): void
+  (e: 'retry', ids: string[], batchId?: string): void
+  (e: 'stage', step: number): void
   (e: 'error', v: string): void
 }>()
 
 const force = ref(false)
 const started = ref(false)
 const job = ref<JobStatus | null>(null)
-const timer = ref<number | null>(null)
-/** 发送前体检：有必须处理的问题时需先勾选确认 */
-const report = ref<CheckReport | null>(null)
-const ack = ref(false)
 
+let timer: number | undefined
+const report = ref<CheckReport | null>(null)
+const submitting = ref(false)
+const failure = ref('')
+const recipients = computed(() => props.employees.filter((e) => props.ids.includes(e.id)))
+const sentCount = computed(() => recipients.value.filter((e) => e.lastStatus === 'success').length)
+const outgoing = computed(() => recipients.value.filter((e) => force.value || e.lastStatus !== 'success'))
+const unresolved = computed(() =>
+  outgoing.value.some((e) => e.lastStatus === 'unknown' || e.lastStatus === 'sending'),
+)
+const total = computed(() => {
+  let cents = 0
+  for (const e of outgoing.value) {
+    const value = e.total.replace(/[,\s¥￥]/g, '')
+    if (!value || !Number.isFinite(Number(value))) return '待核对'
+    cents += Math.round(Number(value) * 100)
+  }
+  return (cents / 100).toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })
+})
+const ready = computed(
+  () =>
+    report.value?.ok && !unresolved.value && outgoing.value.length > 0 && !submitting.value && !failure.value,
+)
+const canStart = computed(() => ready.value && props.smtpReady)
 onMounted(async () => {
   try {
     report.value = await api.check()
   } catch {
-    /* 体检失败不阻断发送 */
+    failure.value = '检查失败，请返回后重试。'
   }
 })
-
-/** 与本次发送相关的问题：全局问题（无 ids）+ 命中选中人员的问题 */
-const relatedIssues = computed(() => {
-  const r = report.value
-  if (!r) return []
-  const sel = new Set(props.ids)
-  return r.issues.filter((i) => !i.ids || i.ids.some((id) => sel.has(id)))
-})
-const blocking = computed(() => relatedIssues.value.filter((i) => i.level === 'error'))
-const canStart = computed(() => !blocking.value.length || ack.value)
-
-const targets = computed(() => props.employees.filter((e) => props.ids.includes(e.id)))
-const invalidCount = computed(() => targets.value.filter((e) => !e.valid).length)
-const sentCount = computed(() => targets.value.filter((e) => e.lastStatus === 'success').length)
-const percent = computed(() => {
-  const j = job.value
-  if (!j || !j.total) return 0
-  return Math.round((j.done / j.total) * 100)
-})
-
-function stopTimer() {
-  if (timer.value) {
-    clearInterval(timer.value)
-    timer.value = null
-  }
-}
-
-onUnmounted(stopTimer)
-
-async function start() {
+onUnmounted(() => window.clearTimeout(timer))
+async function start(simulate = false) {
+  if (!(simulate ? ready.value : canStart.value)) return
+  submitting.value = true
   try {
-    const { jobId } = await api.send(props.ids, force.value)
+    let revision = props.batch.revision
+    if (!simulate && !props.batch.approved) {
+      const approved = await api.batch({ revision, approve: true })
+      revision = approved.revision
+    }
+    const { jobId } = await (simulate ? api.simulate : api.send)(props.ids, force.value, revision)
+    emit('stage', 4)
     started.value = true
-    timer.value = window.setInterval(poll, 600)
     await poll(jobId)
   } catch (e: any) {
-    emit('error', e.message)
-    emit('close')
+    failure.value = e.message + '。如已提交请求，请先查看发送日志再重试。'
+    emit('refresh')
+  } finally {
+    submitting.value = false
   }
 }
-
-async function poll(jobId?: string) {
-  const id = jobId || job.value?.id
-  if (!id) return
-  const j = await api.job(id)
-  job.value = j
-  if (j.state !== 'running') {
-    stopTimer()
-    emit('done')
+async function poll(id: string) {
+  try {
+    job.value = await api.job(id)
+    if (job.value.state === 'running') timer = window.setTimeout(() => poll(id), 700)
+    else if (!job.value.simulation) emit('refresh')
+  } catch {
+    failure.value = '进度查询中断，请到发送日志核实结果，勿重复提交。'
   }
 }
-
+function backFromSimulation() {
+  started.value = false
+  job.value = null
+  emit('stage', 3)
+}
 async function cancel() {
-  if (!job.value) return
-  await api.cancelJob(job.value.id)
+  if (job.value)
+    try {
+      await api.cancelJob(job.value.id)
+    } catch (e: any) {
+      emit('error', e.message)
+    }
 }
 </script>
-
 <template>
-  <div class="modal-mask" @click.self="started ? null : emit('close')">
-    <div class="modal">
-      <header>
-        {{ started ? '发送中…' : `确认发送给 ${props.ids.length} 人` }}
-      </header>
-
+  <div class="send-stage">
+    <section class="card" role="region" aria-labelledby="review-title">
+      <h3 id="review-title">
+        {{
+          !started
+            ? '第 3 步 · 确认发送'
+            : failure
+              ? '进度查询中断'
+              : job?.state === 'done'
+                ? '第 4 步 · ' + (job.simulation ? '模拟报告' : '发送结果')
+                : job?.state === 'cancelled'
+                  ? '发送已中止'
+                  : '正在发送…'
+        }}
+      </h3>
       <div class="body">
+        <p v-if="failure" class="alerts" role="alert">{{ failure }}</p>
         <template v-if="!started">
+          <div class="summary-box">
+            <div>{{ batch.month }} · {{ batch.type }} · 第 {{ batch.version }} 版</div>
+            <strong>本次发送 {{ outgoing.length }} 人 · 实发合计 {{ masked ? '••••••' : total }}</strong>
+            <div v-if="bcc">每封邮件还将密送给 {{ bcc }}</div>
+          </div>
+          <p class="mini muted">请核对下列收件人。每位员工会分别收到自己的工资条。</p>
           <div class="result-list">
-            <div v-for="t in targets" :key="t.id" class="row">
-              <span>{{ t.name }}</span>
-              <span class="muted">{{ t.email }}</span>
-              <span class="spacer" />
-              <span v-if="!t.valid" class="badge warn">邮箱无效</span>
-              <span v-else-if="t.lastStatus === 'success'" class="badge success">已发送</span>
-              <span v-else-if="t.lastStatus === 'failed'" class="badge failed">失败</span>
-              <span v-else class="badge pending">未发送</span>
+            <div v-for="t in recipients" :key="t.id" class="row">
+              <b>{{ t.name }}</b
+              ><span class="muted">{{ t.email || '缺少邮箱' }}</span> <span class="spacer" /><span>{{
+                masked ? '••••••' : t.total
+              }}</span>
+              <span v-if="t.lastStatus === 'success'" class="badge warn">{{
+                force ? '重复发送' : '将跳过'
+              }}</span>
             </div>
           </div>
-
-          <div style="margin-top: 14px">
-            <label class="check">
-              <input v-model="force" type="checkbox" />
-              强制重发（忽略“已发送”状态，勾选会重复发送）
-            </label>
+          <div v-if="sentCount" class="alerts">
+            {{ sentCount }} 人已提交，默认跳过。
+            <label class="check"
+              ><input
+                type="checkbox"
+                v-model="force"
+                :disabled="submitting"
+              />我确认要重复发送给这些员工</label
+            >
           </div>
-
-          <div v-if="invalidCount" class="alerts">
-            有 {{ invalidCount }} 人邮箱无效，将不会发送。
-          </div>
-          <div v-if="!force && sentCount" class="alerts">
-            有 {{ sentCount }} 人已发送成功，默认会跳过；需要重发请勾选“强制重发”。
-          </div>
-
-          <div v-if="relatedIssues.length" class="alerts">
-            <b>发送前体检：{{ blocking.length ? '有必须处理的问题' : '有需要留意的地方' }}</b>
+          <p v-if="!smtpReady" class="alerts">尚未配置发件邮箱及授权码，请先到系统设置中填写。</p>
+          <p v-if="unresolved" class="alerts">所选人员中有发送中或结果未知的记录，请返回核实后再发送。</p>
+          <p v-if="!report && !failure">正在检查整张工资表…</p>
+          <div v-if="report?.issues.length" class="alerts">
+            <b>{{ report.ok ? '请留意以下提醒' : '整张工资表需通过检查，请先返回处理以下问题' }}</b>
             <ul>
-              <li v-for="(i, k) in relatedIssues" :key="k">
-                <span :style="{ color: i.level === 'error' ? 'var(--danger)' : undefined }">
-                  {{ i.level === 'error' ? '【必须处理】' : '【留意】' }}{{ i.text }}
-                </span>
+              <li v-for="(issue, i) in report.issues" :key="i" :class="{ blocking: issue.level === 'error' }">
+                {{ masked && issue.text.includes('金额') ? '金额有异常，请显示金额后核对' : issue.text }}
               </li>
             </ul>
-            <label v-if="blocking.length" class="check" style="margin-top: 6px">
-              <input v-model="ack" type="checkbox" />
-              我已知悉上述问题，仍要发送
-            </label>
           </div>
         </template>
-
-        <template v-else-if="job">
-          <div class="progress"><div :style="{ width: percent + '%' }" /></div>
-          <div class="mini muted">
-            进度 {{ job.done }}/{{ job.total }} ·
-            <span style="color: var(--success)">成功 {{ job.success }}</span> ·
-            <span style="color: var(--danger)">失败 {{ job.failed }}</span> ·
-            跳过 {{ job.skipped }}
-          </div>
-          <div class="result-list" style="margin-top: 12px">
-            <div v-for="(r, i) in job.results" :key="i" class="row">
-              <span>{{ r.name }}</span>
-              <span class="muted">{{ r.email }}</span>
-              <span class="spacer" />
-              <span v-if="r.skipped" class="badge pending">已跳过</span>
-              <span v-else-if="r.ok" class="badge success">成功</span>
-              <span v-else class="badge failed">失败</span>
-              <span class="msg">{{ r.error }}</span>
-            </div>
-          </div>
-        </template>
+        <JobReport v-else-if="job" :job="job" retryable @retry="emit('retry', $event, job?.batchId)" />
+        <p v-else>正在获取任务进度…</p>
       </div>
-
       <footer>
         <template v-if="!started">
-          <button class="btn" @click="emit('close')">取消</button>
-          <button class="btn primary" :disabled="!canStart" @click="start">确认发送</button>
-        </template>
-        <template v-else>
-          <button v-if="job?.state === 'running'" class="btn danger" @click="cancel">中止发送</button>
-          <button class="btn primary" :disabled="job?.state === 'running'" @click="emit('close')">
-            {{ job?.state === 'running' ? '发送中…' : '完成' }}
+          <button class="btn" :disabled="submitting" @click="emit('close')">上一步</button>
+          <span class="spacer" />
+          <button class="btn" :disabled="!ready" @click="start(true)">模拟发送（不发邮件）</button>
+          <button v-if="!smtpReady" class="btn primary" @click="emit('settings')">去设置邮箱</button>
+          <button v-else class="btn primary" :disabled="!canStart" @click="start(false)">
+            {{ submitting ? '正在准备…' : '确认发送给 ' + outgoing.length + ' 人' }}
           </button>
         </template>
+        <button v-else-if="!failure && job?.state === 'running'" class="btn danger" @click="cancel">
+          中止发送
+        </button>
+        <button
+          v-else-if="job?.simulation"
+          class="btn primary"
+          @click="backFromSimulation"
+        >
+          返回确认页
+        </button>
+        <button v-else class="btn primary" :disabled="!job && !failure" @click="emit('done')">
+          完成，返回工资表
+        </button>
       </footer>
-    </div>
+    </section>
   </div>
 </template>
+<style scoped>
+footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+}
+.summary-box {
+  background: #edf9f6;
+  padding: 14px 18px;
+  border-radius: 10px;
+  color: #165d53;
+  overflow-wrap: anywhere;
+}
+.summary-box strong {
+  font-size: 18px;
+}
+.blocking {
+  color: var(--danger);
+}
+.row {
+  padding: 9px 0;
+}
+</style>

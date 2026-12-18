@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { api } from './api'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import Icon from './components/Icon.vue'
+import HistoryPanel from './components/HistoryPanel.vue'
+import { api, type Batch } from './api'
 import type { EmployeeSummary, ImportResult, LogEntry } from '../shared/types'
 import LoginView from './components/LoginView.vue'
 import ImportPanel from './components/ImportPanel.vue'
@@ -14,7 +16,40 @@ import BindEmailModal from './components/BindEmailModal.vue'
 import CheckPanel from './components/CheckPanel.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
 
-type Tab = 'send' | 'logs' | 'contacts' | 'settings'
+const retryCount=ref(0)
+const stage=ref(1)
+function step(n:number){
+  stage.value=n
+  window.scrollTo(0,0)
+}
+function backToReview(){
+  sendIds.value=[]
+  step(2)
+}
+async function retry(ids:string[],batchId?:string){
+  try{
+    await loadEmployees()
+    if(!batchId||batch.value?.id!==batchId)throw Error('工资表已变化，请返回工资表重新核对')
+    const failed=employees.value.filter(e=>ids.includes(e.id)&&e.lastStatus==='failed').map(e=>e.id)
+    if(!failed.length)throw Error('没有仍需重发的失败记录')
+    retryCount.value++
+    tab.value="send"
+    selected.value=failed
+    sendIds.value=[...failed]
+    step(3)
+  }catch(e:any){notify(e.message,'err')}
+}
+const dirty = ref(false)
+const smtpReady=ref(false)
+const preparing=ref(false)
+const monthInput=ref<HTMLInputElement|null>(null)
+const scheduleOpen=ref(false)
+const scheduled=ref<string|null>(null)
+const problem=ref('')
+
+const batch = ref<Batch | null>(null)
+const bcc = ref('')
+type Tab = 'history' | 'send' | 'logs' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -32,6 +67,46 @@ const sendIds = ref<string[]>([])
 const checkVersion = ref(0)
 const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
+
+const sections = [
+  {id:'send', title:'工资发送'},
+  {id:'contacts',title:'员工管理',icon:'users'},
+  {id:'logs',title:'发送日志'},
+  {id:'history',title:'批次与审计'},
+  {id:'settings',title:'系统设置'}
+] as const
+const today=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})
+const masked=ref(false)
+const filter=ref('all')
+const metrics=computed(()=>{
+  const rows=employees.value
+  return [
+    {key:'all',title:'员工总数',icon:'users',count:rows.length},
+    {key:'pending',title:'待发送',icon:'clock',count:rows.filter(e=>e.valid&&!e.lastStatus).length},
+    {key:'success',title:'已提交',icon:'check',count:rows.filter(e=>e.lastStatus==='success').length},
+    {key:'attention',title:'需处理',icon:'alert',count:rows.filter(e=>!e.valid||e.lastStatus==='failed'||e.lastStatus==='unknown').length}
+  ]
+})
+function navigate(id:Tab){
+  tab.value=id
+  if(id==='send'&&!sendIds.value.length&&!dirty.value)loadEmployees().catch(e=>notify(e.message,'err'))
+  if(id==='logs') loadLogs().catch(e=>notify(e.message,'err'))
+  window.scrollTo(0,0)
+}
+async function editTemplate(){
+  navigate('settings')
+  await nextTick()
+  document.getElementById('template-editor')?.scrollIntoView()
+}
+function preview(id:string){
+  if(dirty.value){notify('请先保存月份和工资类型，再预览或测试','err');return}
+  if(!masked.value || confirm('预览将显示完整工资明细，是否继续？')) previewId.value=id
+}
+function showRows(key:string){
+  selected.value=[]
+  filter.value=key
+  document.getElementById('roster')?.scrollIntoView({block:'nearest'})
+}
 function notify(text: string, kind: 'ok' | 'err' = 'ok') {
   const id = Date.now() + Math.random()
   toasts.value.push({ id, text, kind })
@@ -40,7 +115,16 @@ function notify(text: string, kind: 'ok' | 'err' = 'ok') {
 
 async function loadEmployees() {
   const r = await api.employees()
+  smtpReady.value=r.meta.smtpReady
   employees.value = r.employees
+  dirty.value = false
+  problem.value=''
+  batch.value = r.meta.batch
+  if(stage.value===1&&batch.value)step(2)
+  if(!batch.value)step(1)
+  scheduled.value=r.meta.scheduled
+  bcc.value = r.meta.bcc
+  checkVersion.value++
   source.value = r.meta.source
   importedAt.value = r.meta.importedAt
   selected.value = selected.value.filter((id) => r.employees.some((e) => e.id === id))
@@ -66,6 +150,9 @@ async function boot() {
 onMounted(boot)
 
 function onImported(res: ImportResult) {
+  batch.value = null
+  void loadEmployees().catch(e=>notify(e.message,'err'))
+  filter.value='all'
   employees.value = res.employees
   source.value = res.file
   importedAt.value = new Date().toISOString()
@@ -75,6 +162,9 @@ function onImported(res: ImportResult) {
 }
 
 function onCleared() {
+  step(1)
+  filter.value='all'
+  batch.value = null
   employees.value = []
   selected.value = []
   source.value = null
@@ -85,7 +175,7 @@ function onCleared() {
 async function onResolve() {
   try {
     const r = await api.resolveEmails()
-    employees.value = r.employees
+    await loadEmployees()
     if (r.unmatched) notify(`仍有 ${r.unmatched} 人未匹配到邮箱`, 'err')
     else notify('已用通讯录重新匹配邮箱')
   } catch (e: any) {
@@ -93,16 +183,74 @@ async function onResolve() {
   }
 }
 
+
+async function prepare(ids:string[]=[],approve=false){
+  const b=batch.value
+  if(!b||preparing.value)return
+  problem.value=''
+  if(!b.month){
+    problem.value='未识别到工资月份，请先选择所属月份。'
+    monthInput.value?.focus()
+    return
+  }
+  if(approve&&!confirm('确认本期全部员工的工资信息？此操作不会发送邮件。请在下一步设置预约时间。'))return
+  preparing.value=true
+  try{
+    const list=[...ids]
+    if(dirty.value){
+      if(b.approved&&!confirm('更改工资信息将取消原有预约，是否继续？'))return
+      const saved=await api.batch({...b,approve:false})
+      await loadEmployees()
+      if(batch.value?.revision!==saved.revision) throw Error('工资表已变化，请重新选择员工')
+    }
+    const current=batch.value
+    if(!current)throw Error('请重新导入工资表')
+    if(approve&&!current.approved){
+      await api.batch({revision:current.revision,approve:true})
+      await loadEmployees()
+    }
+    if(list.length){sendIds.value=list;step(3)}
+  }catch(e:any){
+    problem.value=e.message
+    notify(e.message,'err')
+  }finally{preparing.value=false}
+}
+function openSettings(){
+  if(sendIds.value.length)backToReview()
+  navigate('settings')
+}
+async function refreshAfterSend(){
+  selected.value=[]
+  try{await Promise.all([loadEmployees(),loadLogs()])}
+  catch{notify('刷新失败，请重新加载页面核实发送记录','err')}
+}
+async function reconcile(id: string, status: string) {
+  if (!batch.value || !confirm('请确认已核对邮件服务器记录。标记未提交后将允许重新发送。')) return
+  try {
+    if(dirty.value)throw Error('请先保存月份修改后重新核对')
+    let revision=batch.value.revision
+    if(!batch.value.approved)revision=(await api.batch({revision,approve:true})).revision
+    await api.reconcile(revision, id, status)
+    await onSent()
+  } catch (e: any) {
+    notify(e.message, 'err')
+  }
+}
 const bindTarget = computed(() => employees.value.find((e) => e.id === bindId.value) ?? null)
 
 async function onSent() {
-  await Promise.all([loadEmployees(), loadLogs()])
-  sendIds.value = []
+  backToReview()
+  await refreshAfterSend()
   checkVersion.value++
 }
 
 async function doLogout() {
   await api.logout()
+  batch.value = null
+  sendIds.value = []
+  previewId.value = null
+  bindId.value = null
+  step(1)
   loggedIn.value = false
   employees.value = []
   logs.value = []
@@ -110,54 +258,134 @@ async function doLogout() {
 </script>
 
 <template>
-  <LoginView v-if="booted && needPassword && !loggedIn" @success="loggedIn = true; boot()" />
+  <LoginView
+    v-if="booted && needPassword && !loggedIn"
+    @success="loggedIn = true; boot()"
+  />
 
   <template v-else-if="booted">
-    <div class="app-header">
-      <div>
-        <h1>工资条发送系统</h1>
-        <div class="sub">按工资表批量发送工资条</div>
+
+    <header class="topbar">
+      <div class="shell">
+        <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪邮</div>
+        <nav aria-label="主导航">
+          <button v-for="entry in sections" :disabled="stage>=3" :key="entry.id" :class="{active:tab===entry.id}" :aria-current="tab===entry.id?'page':undefined" @click="navigate(entry.id)">
+            <Icon :name="'icon' in entry ? entry.icon : entry.id"/>{{entry.title}}
+          </button>
+        </nav>
+        <div class="account">
+          <button class="text-btn" @click="masked=!masked" :aria-pressed="masked" title="切换列表与统计中的工资金额显示"><Icon :name="masked?'hidden':'eye'"/>{{masked?'显示金额':'隐藏金额'}}</button>
+          <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
+        </div>
       </div>
-      <button v-if="needPassword" class="btn sm" @click="doLogout">退出登录</button>
-    </div>
-
-    <div class="tabs">
-      <button :class="{ active: tab === 'send' }" @click="tab = 'send'">工资发送</button>
-      <button :class="{ active: tab === 'logs' }" @click="tab = 'logs'">发送日志</button>
-      <button :class="{ active: tab === 'contacts' }" @click="tab = 'contacts'">员工管理</button>
-      <button :class="{ active: tab === 'settings' }" @click="tab = 'settings'">系统设置</button>
-    </div>
-
+    </header>
+    <main class="shell" :class="{masked}">
+      <div class="page-title">
+        <h1>{{sections.find(x=>x.id===tab)?.title}}</h1>
+        <span><Icon name="calendar" :size="16"/>{{today}}</span>
+      </div>
     <template v-if="tab === 'send'">
-      <!-- 当前导入的工资表只在这里展示，其它 Tab 不出现 -->
-      <div class="source-bar">
-        当前表格：<b>{{ source || '未导入' }}</b>
-        <span v-if="importedAt" class="mini muted">
-          · 导入时间 {{ new Date(importedAt).toLocaleString('zh-CN') }}
-        </span>
+      <div class="walk" aria-label="工资发送步骤">
+        <span v-for="(label,i) in ['导入工资表','核对工资','确认发送','发送结果']" :key="label" :class="{current:stage===i+1,finished:stage>i+1}"><i>{{stage>i+1?'✓':i+1}}</i>{{label}}</span>
       </div>
-      <ImportPanel :source="source" @imported="onImported" @cleared="onCleared" @error="notify($event, 'err')" />
-      <CheckPanel :version="checkVersion" @error="notify($event, 'err')" />
-      <EmployeeTable
+      <template v-if="stage<=2">
+      <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>发件邮箱尚未配置，可以先导入和预览。<button class="text-btn" @click="openSettings">去设置邮箱 →</button></div>
+      <button class="btn" v-if="stage===1&&batch" @click="step(2)">继续处理 {{source}} →</button>
+      <ImportPanel v-show="stage===1" :replace-mode="stage===1" :imported-at="importedAt"
+        :source="source"
+        @imported="onImported"
+        @cleared="onCleared"
+        @error="notify($event, 'err')"
+      />
+
+      <template v-if="stage===2&&batch">
+      <div class="toolbar">
+        <button class="btn sm" @click="step(1)">← 更换工资表</button>
+        <b>{{source}}</b><span class="spacer"/>
+        <button class="text-btn" @click="editTemplate">编辑工资条模板</button>
+      </div>
+      <div v-if="source" class="metrics">
+        <button v-for="m in metrics" :key="m.key" :class="[m.key,{chosen:filter===m.key&&filter!=='all'}]" :disabled="!source" @click="showRows(m.key)">
+          <i><Icon :name="m.icon" :size="23"/></i>
+          <span>{{m.title}}<strong>{{m.count}}<small>人</small></strong></span>
+        </button>
+      </div>
+      <section class="card batch">
+        <div class="toolbar">
+          <label>工资月份 <input ref="monthInput" type="month" v-model="batch.month" @input="dirty=true;problem=''" /></label>
+          <label>工资类型
+            <select v-model="batch.type" @change="dirty=true">
+              <option v-for="t in ['月度工资','年终奖金','绩效奖金','补发工资']" :key="t">{{t}}</option>
+            </select>
+          </label>
+          <details>
+            <summary>更正版本 · V{{batch.version}}</summary>
+            <label>仅更正重发时增加版本 <input type="number" min="1" style="width:70px" v-model.number="batch.version" @input="dirty=true"/></label>
+          </details>
+          <button v-if="dirty" class="btn sm" :disabled="preparing" @click="prepare()">保存修改</button>
+          <span class="spacer"/>
+          <span class="mini muted">密送邮箱 · {{bcc||'无'}}</span>
+        </div>
+        <div v-if="problem||!batch.month" class="alerts" role="alert">{{problem||'未识别到月份，请选择本次工资所属月份。'}}</div>
+        <div v-else-if="dirty" class="mini muted">点击「下一步」会自动保存修改并重新检查。</div>
+        <CheckPanel v-else :masked="masked" :version="checkVersion" @error="notify($event,'err')"/>
+        <div v-for="e in employees.filter((x) => x.lastStatus === 'unknown')" :key="e.id" class="toolbar">
+          {{ e.name }} · {{ e.email }} 提交结果未知
+          <button class="btn sm" @click="reconcile(e.id, 'success')">已核实提交</button>
+          <button class="btn sm" @click="reconcile(e.id, 'failed')">已核实未提交</button>
+        </div>
+      </section>
+      <EmployeeTable v-model:status="filter" :busy="preparing"
         v-model:selected="selected"
         :employees="employees"
-        @preview="previewId = $event"
-        @send-one="sendIds = [$event]"
-        @send-selected="sendIds = $event"
+        @preview="preview($event)"
+        @send-one="prepare([$event])"
+        @send-selected="prepare($event)"
         @bind="bindId = $event"
         @resolve="onResolve"
       />
-      <SchedulePanel @done="onSent" @error="notify($event, 'err')" />
-    </template>
-
-    <LogPanel v-else-if="tab === 'logs'" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
-    <ContactsPanel
-      v-else-if="tab === 'contacts'"
-      @changed="loadEmployees"
+      <details class="card later" :open="scheduleOpen" @toggle="scheduleOpen=($event.target as HTMLDetailsElement).open">
+        <summary>预约发送全部员工（可选）{{scheduled?' · 已预约 '+new Date(scheduled).toLocaleString('zh-CN'):''}}</summary>
+        <p>预约面向整张工资表，跳过已提交人员，与上面的勾选范围无关。</p>
+        <button v-if="!batch.approved||dirty" class="btn" @click="prepare([],true)">核对全员信息并设置预约</button>
+      <SchedulePanel
+        v-if="batch?.approved && !dirty"
+        :key="batch.revision"
+        :revision="batch.revision"
+        @scheduled="scheduled=$event"
+        @done="onSent"
+        @error="notify($event, 'err')"
+      />
+      </details>
+      </template>
+      </template>
+    <SendDialog
+      v-if="sendIds.length && batch"
+      :batch="batch" :bcc="bcc" :masked="masked" :smtp-ready="smtpReady"
+      @settings="openSettings"
+      :key="sendIds.join(',')+'-'+retryCount"
+      @stage="step"
+      @retry="retry"
+      @refresh="refreshAfterSend"
+      :ids="sendIds"
+      :employees="employees"
+      @close="backToReview"
+      @done="onSent"
       @error="notify($event, 'err')"
     />
-    <SettingsPanel v-else @error="notify($event, 'err')" @saved="notify('设置已保存')" />
 
+    </template>
+
+    <HistoryPanel v-else-if="tab === 'history'" :masked="masked" @error="notify($event, 'err')" />
+    <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
+    <ContactsPanel v-else-if="tab === 'contacts'" @changed="loadEmployees" @error="notify($event, 'err')" />
+    <SettingsPanel
+      v-else
+      @error="notify($event, 'err')"
+      @saved="loadEmployees(); notify('设置已保存，请返回工资发送选择员工')"
+    />
+
+    </main>
     <PreviewModal v-if="previewId" :id="previewId" @close="previewId = null" />
     <BindEmailModal
       v-if="bindTarget"
@@ -166,16 +394,7 @@ async function doLogout() {
       @done="bindId = null; loadEmployees()"
       @error="notify($event, 'err')"
     />
-    <SendDialog
-      v-if="sendIds.length"
-      :ids="sendIds"
-      :employees="employees"
-      @close="sendIds = []"
-      @done="onSent"
-      @error="notify($event, 'err')"
-    />
-
-    <div class="toast-wrap">
+    <div class="toast-wrap" aria-live="polite">
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </div>
   </template>

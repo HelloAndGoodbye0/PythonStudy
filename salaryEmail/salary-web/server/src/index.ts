@@ -1,5 +1,5 @@
 import { APP_ENV, loadedEnvFiles } from './env' // 必须第一个导入：先加载 .env / .env.{环境} / .env.local
-import { spawn } from 'node:child_process'
+
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,25 +7,19 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import cookieParser from 'cookie-parser'
 import multer from 'multer'
 import { loadSettings, saveSettings, toView, MASK } from './config'
-import { store, statusKey, empNoKey, type LastStatus } from './store'
+import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
+import { store, period, statusKey, empNoKey, type LastStatus } from './store'
 import { parseContacts, parseWorkbook, type ParseOptions } from './excel'
-import { mainValue, renderHtml, renderSubject, renderText } from './render'
-import { checkEmployees, toNumber } from './check'
+import { mainValue, renderHtml, renderText, validateStyle } from './render'
+
 import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
-import {
-  createTransport,
-  normalizeError,
-  sendMail,
-  splitAddresses,
-  verifyConnection,
-} from './mailer'
-import { authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
+import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
+import { verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
   Contact,
   Employee,
   EmployeeSummary,
   ImportResult,
-  JobResultItem,
   JobStatus,
   LogEntry,
   Settings,
@@ -33,37 +27,28 @@ import type {
 
 const PORT = Number(process.env.PORT || 3001)
 const app = express()
-app.use(express.json())
+app.use(express.json({ limit: '5mb' }))
 app.use(cookieParser())
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const now = () => new Date().toISOString()
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
-
-/** 最近一次上传的原始文件，用于调整列映射后免重传重新解析 */
-
+const host = process.env.HOST || '127.0.0.1'
+if (
+  !authEnabled() &&
+  (APP_ENV === 'production' || process.env.NODE_ENV === 'production' || host !== '127.0.0.1')
+)
+  throw Error('请先配置 WEB_PASSWORD，再启动服务')
+let active: Job | null = null
+function idle() {
+  if (active) throw Error('正在发送，请等待当前任务结束')
+}
 interface Job extends JobStatus {
   cancel: boolean
 }
 const jobs = new Map<string, Job>()
 
-/** 从表名里提取月份（2026年10月 / 2026-10 → 2026-10），识别不出来返回 '' */
-function monthOf(sheet: string) {
-  const m = sheet.match(/(\d{4})\s*[年\-/]\s*(\d{1,2})/)
-  return m ? `${m[1]}-${Number(m[2])}` : ''
-}
-
-/**
- * 查某人上次发送结果：按工号 → 姓名+邮箱。
- * 表名改了、重新导入、重启都能对上；但跨月（10月 → 11月）不继承，避免误以为已发过。
- */
-function lastStatusOf(map: Map<string, LastStatus>, e: Employee): LastStatus | undefined {
-  const hit = (e.empNo ? map.get(empNoKey(e.empNo)) : undefined) ?? map.get(statusKey(e))
-  if (!hit) return undefined
-  const a = monthOf(e.sheet)
-  const b = monthOf(hit.sheet)
-  if (a && b && a !== b) return undefined
-  return hit
+function lastStatusOf(map: Map<string, LastStatus>, e: Employee) {
+  return (e.empNo ? map.get(empNoKey(e.empNo)) : undefined) ?? map.get(statusKey(e))
 }
 
 function summaries(): EmployeeSummary[] {
@@ -72,6 +57,7 @@ function summaries(): EmployeeSummary[] {
     const st = lastStatusOf(map, e)
     return {
       id: e.id,
+      empNo: e.empNo,
       sheet: e.sheet,
       name: e.name,
       email: e.email,
@@ -85,160 +71,160 @@ function summaries(): EmployeeSummary[] {
   })
 }
 
-/** 主数值合计（用于每月快照与体检对比） */
-function sumAmount(list: Employee[]) {
-  return list.reduce((acc, e) => acc + (toNumber(mainValue(e)) ?? 0), 0)
-}
-
-/** 取工资表中某列的值（用于按工号匹配） */
-function itemValue(e: Employee, column: string) {
-  const it = e.items.find((i) => i.key === column || i.key.includes(column))
-  return (it?.value ?? '').trim()
-}
-
-/** 用通讯录给每个员工确定邮箱：命中通讯录 > 表格自带邮箱 > 未匹配 */
-function resolveEmails(list: Employee[], s: Settings) {
-  const warnings: string[] = []
-  const contacts = store.contacts.filter((c) => c.active)
-  const byName = new Map<string, Contact[]>()
-  const byEmpNo = new Map<string, Contact[]>()
-  for (const c of contacts) {
-    const n = c.name.trim()
-    if (n) byName.set(n, [...(byName.get(n) ?? []), c])
-    const no = c.empNo.trim()
-    if (no) byEmpNo.set(no, [...(byEmpNo.get(no) ?? []), c])
+function startJob(ids: string[], revision: string, force = false, simulation = false) {
+  idle()
+  const batch = simulation ? store.batch : requireApproved(revision)
+  if (!batch || batch.revision !== revision) throw Error('工资批次已变化，请刷新')
+  if (simulation) {
+    const report = review()
+    if (!report.ok) throw Error(report.issues.find((i) => i.level === 'error')!.text)
   }
-
-  const ambiguous = new Set<string>()
-  let unmatched = 0
-
-  for (const e of list) {
-    const sheetEmail = (e.sheetEmail ?? (e.emailSource === 'contact' ? '' : e.email)).trim()
-
-    if (!s.useContacts) {
-      e.email = sheetEmail
-      e.emailSource = sheetEmail ? 'sheet' : 'none'
-      e.valid = EMAIL_RE.test(e.email)
-      if (!e.email) unmatched++
-      continue
-    }
-
-    // 先按姓名匹配；同名则用工资表里的工号区分；姓名都没匹配上时用工作号兜底
-    const name = e.name.trim()
-    const empNo = (e.empNo ?? '').trim() || itemValue(e, s.empNoColumn)
-    const sameName = byName.get(name) ?? []
-    let hit: Contact | undefined
-    let dup = false
-
-    if (sameName.length === 1) {
-      hit = sameName[0]
-    } else if (sameName.length > 1) {
-      const c = empNo ? sameName.find((x) => x.empNo.trim() === empNo) : undefined
-      if (c) hit = c
-      else dup = true
-    } else if (empNo) {
-      const arr = byEmpNo.get(empNo) ?? []
-      if (arr.length === 1) hit = arr[0]
-      else if (arr.length > 1) dup = true
-    }
-
-    if (hit) {
-      e.email = hit.email.trim()
-      e.emailSource = 'contact'
-    } else {
-      e.email = sheetEmail
-      e.emailSource = sheetEmail ? 'sheet' : 'none'
-      if (dup) ambiguous.add(e.name || '(无姓名)')
-      if (!sheetEmail) unmatched++
-    }
-    e.valid = EMAIL_RE.test(e.email)
-  }
-
-  if (ambiguous.size) {
-    warnings.push(
-      `通讯录中存在重复人员，已跳过自动匹配，请手动指定：${[...ambiguous].slice(0, 10).join('、')}`,
-    )
-  }
-  if (unmatched) {
-    warnings.push(
-      `有 ${unmatched} 人未匹配到邮箱，可在列表中点「补邮箱」手动指定（也可在「员工管理」里新增后点「重新匹配」）`,
-    )
-  }
-  return { warnings, unmatched }
-}
-
-async function runJob(job: Job, ids: string[], force: boolean) {
   const s = loadSettings()
-  const transport = createTransport(s)
-  const batchId = crypto.randomUUID().slice(0, 8)
-  const statusMap = store.lastStatusMap()
-  const from = { name: s.senderName, address: s.smtpUser }
-  const bcc = splitAddresses(s.bcc)
-  const logs: Omit<LogEntry, 'id'>[] = []
-
-  try {
-    for (let i = 0; i < ids.length; i++) {
-      if (job.cancel) break
-      const emp = store.find(ids[i])
-      if (!emp) continue
-
-      const push = (r: JobResultItem) => {
-        job.done++
-        job.results.push(r)
-      }
-
-      if (!emp.valid) {
-        job.failed++
-        push({ id: emp.id, name: emp.name, email: emp.email, ok: false, error: '邮箱格式不正确，已跳过' })
-        continue
-      }
-      const last = lastStatusOf(statusMap, emp)
-      if (!force && last?.status === 'success') {
-        job.skipped++
-        push({ id: emp.id, name: emp.name, email: emp.email, ok: false, skipped: true })
-        continue
-      }
-
-      const subject = renderSubject(s.subjectTemplate, emp.sheet, emp.name)
-      const html = renderHtml(emp, subject)
-      const text = renderText(emp, subject)
-      let err = ''
-      for (let attempt = 0; attempt <= s.retry; attempt++) {
-        try {
-          await sendMail(transport, { from, to: emp.email, bcc, subject, html, text })
-          err = ''
-          break
-        } catch (e) {
-          err = normalizeError(e)
-          if (attempt < s.retry) await sleep(1500)
+  if (!simulation && (!s.smtpUser || !s.smtpPass)) throw Error('请先配置 SMTP')
+  if (!ids.length || new Set(ids).size !== ids.length) throw Error('请选择人员且不可重复')
+  const statuses = store.lastStatusMap()
+  const employees = new Map(store.employees.map((e) => [e.id, e]))
+  const rows = ids.map((id) => {
+    const emp = employees.get(id)
+    if (!emp) throw Error('人员已变动，请刷新')
+    const last = lastStatusOf(statuses, emp)?.status
+    if (last === 'unknown' || last === 'sending') throw Error(emp.name + ' 的发送结果待核对，请先核对发件箱')
+    return { emp: structuredClone(emp), skip: !force && last === 'success' }
+  })
+  const job = makeJob(ids)
+  Object.assign(job, { simulation, batchId: batch.id, period: period(batch) })
+  active = job
+  const completion = (async () => {
+    const transport = simulation ? null : createTransport(s)
+    try {
+      for (const { emp, skip } of rows) {
+        if (job.cancel) break
+        const { id, name, email, sheet, empNo } = emp
+        const result = { id, name, email }
+        if (skip) {
+          job.skipped++
+          job.done++
+          job.results.push({ ...result, ok: false, skipped: true })
+          continue
         }
+        const subject = subjectOf(emp, s)
+        const mail = {
+          from: { name: s.senderName, address: s.smtpUser },
+          to: email,
+          bcc: splitAddresses(s.bcc),
+          subject,
+          html: renderHtml(emp, subject, s.footer, s.style),
+          text: renderText(emp, subject, s.footer, s.style),
+        }
+        if (!transport) {
+          job.done++
+          job.success++
+          job.results.push({ ...result, ok: true })
+          if (job.done % 50 === 0) await sleep(1)
+          continue
+        }
+        const log: LogEntry = {
+          id: crypto.randomUUID(),
+          batchId: batch.id,
+          period: period(batch),
+          name,
+          email,
+          sheet,
+          empNo,
+          time: now(),
+          status: 'sending',
+        }
+        store.record(log)
+        for (let attempt = 0; ; attempt++) {
+          try {
+            log.messageId = await sendMail(transport, mail)
+            log.status = 'success'
+            break
+          } catch (e: any) {
+            const code = Number(e.responseCode)
+            if (code >= 400 && code < 500 && attempt < s.retry && !job.cancel) {
+              await sleep(1500)
+              if (!job.cancel) continue
+            }
+            log.status =
+              code >= 400 || e.rejectedMain || ['EAUTH', 'EENVELOPE', 'EDNS', 'ECONNECTION'].includes(e.code)
+                ? 'failed'
+                : 'unknown'
+            log.error = (log.status === 'unknown' ? '状态未知，请核对发件箱。' : '') + normalizeError(e)
+            break
+          }
+        }
+        log.time = now()
+        store.record(log)
+        const ok = log.status === 'success'
+        if (log.status === 'unknown') job.unknown++
+        else if (ok) job.success++
+        else job.failed++
+        job.done++
+        job.results.push({ ...result, ok, unknown: log.status === 'unknown', error: log.error })
+        if (job.done < rows.length && !job.cancel) await sleep(s.delayMs)
       }
-
-      if (err) job.failed++
-      else job.success++
-      push({ id: emp.id, name: emp.name, email: emp.email, ok: !err, error: err || undefined })
-      logs.push({
-        time: now(),
-        batchId,
-        sheet: emp.sheet,
-        name: emp.name,
-        email: emp.email,
-        empNo: emp.empNo ?? '',
-        status: err ? 'failed' : 'success',
-        error: err || undefined,
-      })
-
-      if (i < ids.length - 1) await sleep(s.delayMs)
+    } finally {
+      transport?.close()
     }
-  } finally {
-    transport.close()
-    if (logs.length) store.addLogs(logs)
-    job.state = job.cancel ? 'cancelled' : 'done'
-  }
+  })()
+    .catch((e) => {
+      job.error = normalizeError(e)
+      job.cancel = true
+      console.error('任务中断', job.error)
+    })
+    .finally(() => {
+      active = null
+      job.state = job.cancel ? 'cancelled' : 'done'
+      job.endedAt = Date.now()
+      if (!simulation)
+        try {
+          store.saveReport(job)
+        } catch (e) {
+          job.error = '报告保存失败，请核对发送日志'
+          console.error(e)
+        }
+      setTimeout(() => jobs.delete(job.id), 3600000).unref()
+    })
+  return { job, completion }
 }
 
 // ------------------------------------------------------------------ 路由
-app.use('/api', requireAuth)
+
+const attempts = new Map<string, { count: number; until: number }>()
+function checkPassword(req: Request, password: string) {
+  const ip = req.ip || 'local'
+  const old = attempts.get(ip)
+  const entry = old && old.until > Date.now() ? old : { count: 0, until: Date.now() + 15 * 60000 }
+  if (entry.count >= 5) throw Error('验证失败次数过多，请 15 分钟后再试')
+  if (verifyPassword(password)) {
+    attempts.delete(ip)
+    return true
+  }
+  entry.count++
+  attempts.set(ip, entry)
+  return false
+}
+app.use(
+  '/api',
+  (req, res, next) => {
+    res.set('Cache-Control', 'no-store')
+    if (req.method !== 'GET' && req.headers['sec-fetch-site'] === 'cross-site')
+      return res.status(403).json({ error: '拒绝跨站请求' })
+    next()
+  },
+  requireAuth,
+  (req, res, next) => {
+    if (req.method !== 'GET') {
+      if (active && !req.path.startsWith('/job/') && !req.path.startsWith('/auth/'))
+        return res.status(409).json({ error: '发送中，暂不能修改或启动其他任务' })
+      res.on('finish', () =>
+        store.audit(req.ip || 'local', req.method + ' ' + req.path + ' ' + res.statusCode),
+      )
+    }
+    next()
+  },
+)
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -250,7 +236,9 @@ app.get('/api/auth/state', (req, res) =>
 )
 
 app.post('/api/auth/login', (req, res) => {
-  const ok = login(res, String(req.body?.password ?? ''))
+  const pwd = String(req.body?.password ?? '')
+  const ok = checkPassword(req, pwd) && login(res, pwd)
+  if (!ok) store.audit(req.ip || 'local', '登录失败')
   res.json(ok ? { ok: true } : { ok: false, error: '密码不正确' })
 })
 
@@ -274,6 +262,9 @@ app.put('/api/settings', (req, res) => {
     smtpPass: body.smtpPass && body.smtpPass !== MASK ? String(body.smtpPass) : cur.smtpPass,
     senderName: String(body.senderName ?? cur.senderName).trim(),
     subjectTemplate: String(body.subjectTemplate ?? cur.subjectTemplate).trim() || cur.subjectTemplate,
+    style: body.style ?? cur.style,
+    templates: body.templates ?? cur.templates,
+    footer: String(body.footer ?? cur.footer).slice(0, 2000),
     bcc: String(body.bcc ?? cur.bcc).trim(),
     retry: Math.max(0, Math.min(5, Number(body.retry ?? cur.retry))),
     delayMs: Math.max(0, Math.min(10000, Number(body.delayMs ?? cur.delayMs))),
@@ -283,6 +274,36 @@ app.put('/api/settings', (req, res) => {
     useContacts: body.useContacts === undefined ? cur.useContacts : !!body.useContacts,
     empNoColumn: String(body.empNoColumn ?? cur.empNoColumn).trim(),
   }
+  if (
+    !Array.isArray(next.templates) ||
+    next.templates.length > 50 ||
+    next.templates.some(
+      (t) =>
+        typeof t?.name !== 'string' ||
+        !t.name.trim() ||
+        t.name.length > 60 ||
+        typeof t.subject !== 'string' ||
+        !t.subject.trim() ||
+        t.subject.length > 200 ||
+        typeof t.footer !== 'string' ||
+        t.footer.length > 2000,
+    )
+  )
+    throw Error('请检查邮件模板内容，最多保存 50 个模板')
+  validateStyle(next.style)
+  for (const t of next.templates) if (t.style) validateStyle(t.style)
+  if (splitAddresses(next.bcc).some((a) => !EMAIL_RE.test(a))) throw Error('密送邮箱无效')
+  if (
+    (next.bcc !== cur.bcc ||
+      next.smtpHost !== cur.smtpHost ||
+      next.smtpPort !== cur.smtpPort ||
+      next.secure !== cur.secure ||
+      next.allowInsecureTLS !== cur.allowInsecureTLS) &&
+    !checkPassword(req, String(body.password || ''))
+  )
+    throw Error('修改密送或服务器需验证登录密码')
+  if (!Number.isInteger(next.retry) || !Number.isFinite(next.delayMs)) throw Error('发送参数无效')
+  store.invalidate()
   saveSettings(next)
   res.json(toView(loadSettings()))
 })
@@ -293,7 +314,7 @@ app.post(
     const s = loadSettings()
     const to = String(req.body?.to ?? '').trim()
     if (!s.smtpUser || !s.smtpPass) throw new Error('请先填写邮箱账号与授权码')
-    if (!to) throw new Error('请填写接收测试邮件的邮箱')
+    if (!EMAIL_RE.test(to)) throw new Error('请填写接收测试邮件的邮箱')
     const v = await verifyConnection(s)
     if (!v.ok) throw new Error(`SMTP 连接失败：${v.error}`)
     const transport = createTransport(s)
@@ -343,12 +364,11 @@ async function doImport(buffer: Buffer, ext: string, file: string, opts: ParseOp
     empNoColumn: s0.empNoColumn,
     ...opts,
   })
+  idle()
+  if (!result.employees.length) throw Error('没有可导入的工资数据')
   const s = loadSettings()
   const { warnings, unmatched } = resolveEmails(result.employees, s)
   store.setEmployees(result.employees, file)
-  // 记一份本月快照，下次导入时体检可对比人数/金额是否异常
-  const month = result.employees.length ? monthOf(result.employees[0].sheet) : ''
-  store.addSnapshot(month, result.employees.length, sumAmount(result.employees))
   const payload: ImportResult = {
     file,
     sheetCount: result.sheetCount,
@@ -376,15 +396,31 @@ app.post(
 )
 
 app.get('/api/employees', (_req, res) =>
-  res.json({ employees: summaries(), meta: store.meta }),
+  res.json({
+    employees: summaries(),
+    meta: {
+      ...store.meta,
+      scheduled: scheduleState().nextRun,
+      batch: store.batch,
+      bcc: loadSettings().bcc,
+      smtpReady: Boolean(loadSettings().smtpUser && loadSettings().smtpPass && loadSettings().smtpHost),
+    },
+  }),
 )
 
 app.get('/api/employees/:id/render', (req, res) => {
   const emp = store.find(req.params.id)
   if (!emp) return res.status(404).json({ error: '人员不存在' })
   const s = loadSettings()
-  const subject = renderSubject(s.subjectTemplate, emp.sheet, emp.name)
-  res.json({ subject, html: renderHtml(emp, subject), text: renderText(emp, subject) })
+  const subject = subjectOf(emp, s)
+  res.json({
+    subject,
+    name: emp.name,
+    revision: store.batch?.revision,
+    testTo: s.smtpPass ? s.smtpUser : '',
+    html: renderHtml(emp, subject, s.footer, s.style),
+    text: renderText(emp, subject, s.footer, s.style),
+  })
 })
 
 app.delete('/api/employees', (_req, res) => {
@@ -400,6 +436,7 @@ function makeJob(ids: string[]): Job {
     done: 0,
     success: 0,
     failed: 0,
+    unknown: 0,
     skipped: 0,
     startedAt: Date.now(),
     results: [],
@@ -410,46 +447,122 @@ function makeJob(ids: string[]): Job {
 }
 
 /** 定时任务用：发给当前表里所有人，返回任务结果 */
-async function sendAll(force: boolean): Promise<JobStatus> {
-  const s = loadSettings()
-  if (!s.smtpUser || !s.smtpPass) throw new Error('请先在「设置」中填写邮箱账号与授权码')
-  const ids = store.employees.map((e) => e.id)
-  if (!ids.length) throw new Error('尚未导入工资表')
-  const job = makeJob(ids)
-  await runJob(job, ids, force)
+
+async function sendAll(): Promise<JobStatus> {
+  const { job, completion } = startJob(
+    store.employees.map((e) => e.id),
+    store.batch?.revision || '',
+  )
+  await completion
+  if (job.error) throw Error(job.error)
   return job
 }
-
+app.post('/api/send', (req, res) => {
+  const { ids, revision, force } = req.body
+  if (!Array.isArray(ids)) throw Error('请选择人员')
+  if (force === true) store.audit(req.ip || 'local', '强制重发 ' + ids.length + ' 人')
+  const { job } = startJob(ids, revision, force === true)
+  res.json({ jobId: job.id })
+})
+app.post('/api/simulate', (req, res) => {
+  const { ids, revision, force } = req.body
+  if (!Array.isArray(ids)) throw Error('请选择员工')
+  const { job } = startJob(ids, revision, force === true, true)
+  res.json({ jobId: job.id })
+})
+app.get('/api/reports', (_req, res) => res.json(store.reports()))
+app.get('/api/template-fields', (_req, res) =>
+  res.json([...new Set(store.employees.flatMap((e) => e.items.map((i) => i.key)))]),
+)
 app.post(
-  '/api/send',
+  '/api/test-slip',
   wrap(async (req, res) => {
+    const { id, revision, to, confirmed } = req.body
     const s = loadSettings()
-    if (!s.smtpUser || !s.smtpPass) throw new Error('请先在「设置」中填写邮箱账号与授权码')
-    const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids : []
-    if (!ids.length) throw new Error('没有选中任何人员')
-    const force = !!req.body?.force
-    const job = makeJob(ids)
-    runJob(job, ids, force).catch(() => {
-      job.state = 'done'
-    })
-    res.json({ jobId: job.id })
+    const emp = store.find(id)
+    if (!emp || !store.batch || store.batch.revision !== revision) throw Error('工资表已变化，请重新预览')
+    if (!s.smtpPass || !EMAIL_RE.test(s.smtpUser) || to !== s.smtpUser || confirmed !== true)
+      throw Error('测试工资条仅允许确认后发送给当前发件邮箱')
+    const subject = subjectOf(emp, s)
+    const transport = createTransport(s)
+    try {
+      await sendMail(transport, {
+        from: { name: s.senderName, address: s.smtpUser },
+        to: s.smtpUser,
+        subject: '【测试工资条】' + subject,
+        html: renderHtml(emp, subject, s.footer, s.style),
+        text: renderText(emp, subject, s.footer, s.style),
+      })
+      store.audit(req.ip || 'local', '测试工资条 ' + emp.id + ' 至 ' + s.smtpUser)
+      res.json({ ok: true })
+    } finally {
+      transport.close()
+    }
   }),
 )
-
-// ------------------------------------------------------------------ 发送前体检
-function checkReport() {
-  const list = store.employees
-  const month = list.length ? monthOf(list[0].sheet) : ''
-  return checkEmployees(list, store.prevSnapshot(month))
-}
-
-app.get('/api/check', (_req, res) => res.json(checkReport()))
+app.get('/api/check', (_req, res) => res.json(review()))
+app.get('/api/batch', (_req, res) => res.json({ batch: store.batch, bcc: loadSettings().bcc }))
+app.post('/api/batch', (req, res) => {
+  const { month, type, version, revision, approve } = req.body
+  const b = store.batch
+  if (!b || revision !== b.revision) throw Error('工资批次已变化，请刷新')
+  if (approve) {
+    if (b.approved) throw Error('批次已确认，请刷新')
+    const report = review()
+    if (!report.ok) throw Error(report.issues.find((i) => i.level === 'error')!.text)
+    store.revise({ approved: true, fingerprint: fingerprint() })
+    store.audit(req.ip || 'local', '确认 ' + period(b))
+  } else {
+    if (
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
+      !['月度工资', '年终奖金', '绩效奖金', '补发工资'].includes(type) ||
+      !Number.isSafeInteger(version) ||
+      version < 1
+    )
+      throw Error('请核对月份、类型和版本')
+    store.revise({ month, type, version })
+  }
+  res.json({ ok: true, revision: store.batch!.revision })
+})
+app.post('/api/reconcile', (req, res) => {
+  const b = requireApproved(req.body.revision)
+  const emp = store.find(req.body.id)
+  if (!emp) throw Error('人员不存在')
+  const l = store
+    .periodLogs(b)
+    .find(
+      (l) =>
+        l.status === 'unknown' && ((emp.empNo && emp.empNo === l.empNo) || statusKey(l) === statusKey(emp)),
+    )
+  if (l?.status !== 'unknown' || !['success', 'failed'].includes(req.body.status))
+    throw Error('请在原批次核对未知记录')
+  store.record({ ...l, status: req.body.status, error: '人工核对 ' + now() + ' ' + (l.error || '') })
+  store.audit(req.ip || 'local', '人工核对 ' + l.id + ' ' + req.body.status)
+  res.json({ ok: true })
+})
+app.get('/api/history', (_req, res) =>
+  res.json({ batches: store.history(), audit: store.audits(), backup: store.backup() }),
+)
+app.get('/api/history/:id', (req, res) => {
+  const batch = store.archive(req.params.id)
+  if (!batch) throw Error('批次不存在')
+  res.json({
+    employees: batch.employees.map((e: Employee) => ({
+      name: e.name,
+      email: e.email,
+      empNo: e.empNo,
+      total: mainValue(e),
+    })),
+    logs: store.batchLogs(req.params.id),
+  })
+})
 
 // ------------------------------------------------------------------ 定时发送
 app.get('/api/schedule', (_req, res) => res.json(scheduleState()))
 
 app.put('/api/schedule', (req, res) => {
   try {
+    if (req.body.enabled !== false) requireApproved(req.body.revision)
     res.json(saveSchedule(req.body ?? {}))
   } catch (e: any) {
     res.status(400).json({ error: e?.message ?? String(e) })
@@ -458,14 +571,15 @@ app.put('/api/schedule', (req, res) => {
 
 app.post(
   '/api/schedule/run',
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
+    requireApproved(req.body.revision)
     const result = await runScheduled('手动')
     res.json({ ...scheduleState(), result })
   }),
 )
 
 app.get('/api/job/:id', (req, res) => {
-  const job = jobs.get(req.params.id)
+  const job = jobs.get(req.params.id) ?? store.report(req.params.id)
   if (!job) return res.status(404).json({ error: '任务不存在' })
   const { cancel, ...rest } = job
   void cancel
@@ -479,22 +593,29 @@ app.post('/api/job/:id/cancel', (req, res) => {
   res.json({ ok: true })
 })
 
-app.get('/api/logs', (_req, res) => res.json({ logs: store.logs.slice(0, 1000) }))
+app.get('/api/logs', (_req, res) => res.json({ logs: store.recent() }))
 
 app.get('/api/logs/export', (_req, res) => {
   const rows = store.logs
-  const head = '\uFEFF时间,工作表,姓名,邮箱,结果,失败原因\n'
+  const head = '\uFEFF时间,批次,所属月份及类型版本,工作表,姓名,邮箱,结果,失败原因\n'
   const body = rows
     .map((l) =>
       [
         new Date(l.time).toLocaleString('zh-CN'),
+        l.batchId,
+        l.period || '',
         l.sheet,
         l.name,
         l.email,
-        l.status === 'success' ? '成功' : '失败',
+        { success: '已提交', failed: '失败', unknown: '待核对', sending: '发送中' }[l.status],
         l.error ?? '',
       ]
-        .map((c) => `"${String(c).replace(/"/g, '""')}"`)
+        .map(
+          (c) =>
+            `"${String(c)
+              .replace(/^[=+\-@\t\r]/, "'$&")
+              .replace(/"/g, '""')}"`,
+        )
         .join(','),
     )
     .join('\n')
@@ -527,90 +648,103 @@ app.post(
     if (!file) throw new Error('没有收到文件')
     const ext = path.extname(file.originalname).toLowerCase().slice(1)
     const { rows, warnings, columns } = await parseContacts(file.buffer, ext)
-    if (columns.length) store.setContactColumns(columns) // 列顺序跟着表格走
-    store.setContactsMeta(decodeUploadName(file.originalname)) // 记住这次导入的是哪个表
+    idle()
+    if (!rows.length) throw Error('通讯录为空')
+    if (warnings.length && req.body?.mode?.startsWith('sync-'))
+      throw Error('通讯录有未识别的工作表，请修正后再同步')
+    const numbers = rows.map((r) => r.empNo).filter(Boolean)
+    if (new Set(numbers).size !== numbers.length) throw Error('通讯录工号重复')
+    let added = 0,
+      updated = 0,
+      skipped = 0,
+      disabled = 0,
+      removed = 0
+    const mode = String(req.body?.mode || 'merge')
+    if (!['merge', 'sync-disable', 'sync-delete'].includes(mode)) throw Error('导入模式不正确')
+    store.changeContacts(() => {
+      if (columns.length) store.setContactColumns(columns) // 列顺序跟着表格走
+      store.setContactsMeta(decodeUploadName(file.originalname)) // 记住这次导入的是哪个表
 
-    // 导入方式：merge=增量（保留表格外的人）
-    //           sync-disable=以表格为准，表格里没有的停用
-    //           sync-delete=以表格为准，表格里没有的删除
-    const mode = ['merge', 'sync-disable', 'sync-delete'].includes(String(req.body?.mode))
-      ? String(req.body?.mode)
-      : 'merge'
+      // 导入方式：merge=增量（保留表格外的人）
+      //           sync-disable=以表格为准，表格里没有的停用
+      //           sync-delete=以表格为准，表格里没有的删除
+      /** 本次表格里出现过的人，用于判断"表格外的人" */
+      const touched = new Set<string>()
 
-    let added = 0
-    let updated = 0
-    let skipped = 0
-    /** 本次表格里出现过的人，用于判断"表格外的人" */
-    const touched = new Set<string>()
+      for (const r of rows) {
+        // 有工号：只按工号匹配（同名但工号不同 = 两个人，必须各自新增）
+        // 无工号：按姓名匹配，同名且多于一人则跳过
+        let exist = r.empNo ? store.contacts.find((c) => c.empNo && c.empNo === r.empNo) : undefined
+        const byName = !exist && !r.empNo ? store.contacts.filter((c) => c.name === r.name) : []
+        if (!exist && !r.empNo) exist = byName[0]
 
-    for (const r of rows) {
-      // 有工号：只按工号匹配（同名但工号不同 = 两个人，必须各自新增）
-      // 无工号：按姓名匹配，同名且多于一人则跳过
-      let exist = r.empNo
-        ? store.contacts.find((c) => c.empNo && c.empNo === r.empNo)
-        : undefined
-      const byName = !exist && !r.empNo ? store.contacts.filter((c) => c.name === r.name) : []
-      if (!exist && !r.empNo) exist = byName[0]
-
-      // 邮箱为空/不合法：不更新，但只要人还在表格里出现，就不能当成"已删除"
-      if (!r.name || !EMAIL_RE.test(r.email)) {
-        skipped++
-        if (exist) touched.add(exist.id)
-        if (byName.length > 1) byName.forEach((c) => touched.add(c.id))
-        continue
-      }
-      if (byName.length > 1) {
-        skipped++
-        warnings.push(`存在多个同名「${r.name}」且无工号区分，已跳过（请补工号后重新导入）`)
-        byName.forEach((c) => touched.add(c.id))
-        continue
-      }
-      if (exist) {
-        // 重新导入 = 覆盖更新（按工号/姓名定位），不会产生重复
-        // 注意：姓名必须一起更新，否则改名后界面还是旧名字
-        store.updateContact(exist.id, {
-          name: r.name,
-          email: r.email,
-          empNo: r.empNo || exist.empNo,
-          // 以表格为准：部门/备注也覆盖（表格里清空就清空）
-          department: r.department,
-          note: r.note,
-          active: r.active ?? exist.active,
-          // 自定义列以表格为准（表格里清空就清空），不残留上一次导入的旧值
-          extra: r.extra,
-        })
-        touched.add(exist.id)
-        updated++
-      } else {
-        const c = store.addContact({
-          name: r.name,
-          email: r.email,
-          empNo: r.empNo,
-          department: r.department,
-          active: r.active ?? true,
-          note: r.note,
-          extra: r.extra,
-        })
-        touched.add(c.id)
-        added++
-      }
-    }
-
-    // 处理"表格里已经没有的人"
-    let disabled = 0
-    let removed = 0
-    if (mode !== 'merge' && touched.size) {
-      for (const c of store.contacts.filter((x) => !touched.has(x.id))) {
-        if (mode === 'sync-delete') {
-          store.removeContact(c.id)
-          removed++
+        // 邮箱为空/不合法：不更新，但只要人还在表格里出现，就不能当成"已删除"
+        if (r.active === false && r.name && !EMAIL_RE.test(r.email) && !exist && !byName.length) {
+          const c = store.addContact({ ...r, active: false, email: '' })
+          touched.add(c.id)
+          added++
+          continue
+        }
+        if (!r.name || !EMAIL_RE.test(r.email)) {
+          skipped++
+          if (exist && r.active === false) store.updateContact(exist.id, { active: false })
+          if (exist) touched.add(exist.id)
+          if (byName.length > 1) byName.forEach((c) => touched.add(c.id))
+          continue
+        }
+        if (byName.length > 1) {
+          skipped++
+          warnings.push(`存在多个同名「${r.name}」且无工号区分，已跳过（请补工号后重新导入）`)
+          byName.forEach((c) => touched.add(c.id))
+          continue
+        }
+        if (exist) {
+          // 重新导入 = 覆盖更新（按工号/姓名定位），不会产生重复
+          // 注意：姓名必须一起更新，否则改名后界面还是旧名字
+          store.updateContact(exist.id, {
+            name: r.name,
+            email: r.email,
+            empNo: r.empNo || exist.empNo,
+            // 以表格为准：部门/备注也覆盖（表格里清空就清空）
+            department: r.department,
+            note: r.note,
+            active: r.active ?? exist.active,
+            // 自定义列以表格为准（表格里清空就清空），不残留上一次导入的旧值
+            extra: r.extra,
+          })
+          touched.add(exist.id)
+          updated++
         } else {
-          store.updateContact(c.id, { active: false })
-          disabled++
+          const c = store.addContact({
+            name: r.name,
+            email: r.email,
+            empNo: r.empNo,
+            department: r.department,
+            active: r.active ?? true,
+            note: r.note,
+            extra: r.extra,
+          })
+          touched.add(c.id)
+          added++
         }
       }
-    }
 
+      // 处理"表格里已经没有的人"
+
+      if (mode !== 'merge' && touched.size) {
+        for (const c of store.contacts.filter((x) => !touched.has(x.id))) {
+          if (mode === 'sync-delete') {
+            store.removeContact(c.id)
+            removed++
+          } else {
+            store.updateContact(c.id, { active: false })
+            disabled++
+          }
+        }
+      }
+
+      resolveEmails(store.employees, loadSettings())
+    })
     res.json({
       added,
       updated,
@@ -636,7 +770,7 @@ app.post('/api/employees/bind', (req, res) => {
   const contactId = String(req.body?.contactId ?? '')
   if (contactId) {
     const c = store.contacts.find((x) => x.id === contactId)
-    if (!c) return res.status(404).json({ error: '通讯录员工不存在' })
+    if (!c?.active) return res.status(404).json({ error: '通讯录员工不存在' })
     mail = c.email.trim()
     source = 'contact'
   }
@@ -677,8 +811,10 @@ if (st0.enabled)
     `定时发送已启用：每月 ${st0.day === 'last' ? '最后一天' : st0.day + ' 号'} ${String(st0.hour).padStart(2, '0')}:${String(st0.minute).padStart(2, '0')}，下次 ${st0.nextRun ? new Date(st0.nextRun).toLocaleString('zh-CN') : '—'}`,
   )
 
-app.listen(PORT, () => {
+export const server = app.listen(PORT, host, () => {
   console.log(`backend started: http://localhost:${PORT}`)
-  console.log(`env: ${APP_ENV}（file: ${loadedEnvFiles.join(' → ') || '无，用 server/data/settings.json 里的设置'}）`)
+  console.log(
+    `env: ${APP_ENV}（file: ${loadedEnvFiles.join(' → ') || '无，用 server/data/settings.json 里的设置'}）`,
+  )
   if (!authEnabled()) console.log('warning: no WEB_PASSWORD set, no login required')
 })

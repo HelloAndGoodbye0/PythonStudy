@@ -24,11 +24,12 @@ export function cellText(v: ExcelJS.CellValue): string {
   if (typeof v === 'object') {
     const o = v as Record<string, any>
     if (o.result !== undefined && o.result !== null) return cellText(o.result)
+    if (o.error || o.formula || o.sharedFormula) throw new Error('表格存在公式错误或缺少计算结果，请重新计算并保存后导入')
     if (typeof o.text === 'string') return o.text.trim()
     if (Array.isArray(o.richText)) return o.richText.map((r: any) => r?.text ?? '').join('').trim()
     return ''
   }
-  if (typeof v === 'number') return fmtNumber(v)
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : fmtNumber(v)
   if (typeof v === 'boolean') return v ? '是' : '否'
   return String(v).trim()
 }
@@ -124,7 +125,7 @@ export async function parseWorkbook(
   if (ext === 'csv') {
     let text = buffer.toString('utf-8')
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
-    await wb.csv.read(Readable.from(text) as any)
+    await wb.csv.read(Readable.from(text) as any, { map: (value: string) => value })
   } else {
     await wb.xlsx.load(buffer as any)
   }
@@ -168,12 +169,7 @@ export async function parseWorkbook(
       if (nIdx < 0) nIdx = findColumn(headers, opts.nameColumn ?? '')
       if (noIdx < 0) noIdx = findColumn(headers, opts.empNoColumn ?? '')
       if (eIdx < 0) eIdx = findColumn(headers, opts.emailColumn ?? '')
-      if (nIdx < 0) {
-        nIdx = 0
-        warnings.push(
-          `表头里没找到「姓名」列，已默认用第 1 列「${headers[0] || '空'}」，请核对（可在导入后点「手动指定列」修改）`,
-        )
-      }
+      if (nIdx < 0) throw Error('工资表缺少姓名列，请检查表头')
     } else {
       nIdx = resolveColumn(headers, opts.nameColumn ?? '姓名', 0, warnings)
       noIdx = findColumn(headers, opts.empNoColumn ?? '')
@@ -252,7 +248,7 @@ export async function parseContacts(buffer: Buffer, ext: string): Promise<{
   if (ext === 'csv') {
     let text = buffer.toString('utf-8')
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
-    await wb.csv.read(Readable.from(text) as any)
+    await wb.csv.read(Readable.from(text) as any, { map: (value: string) => value })
   } else {
     await wb.xlsx.load(buffer as any)
   }

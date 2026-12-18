@@ -28,7 +28,19 @@ async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
   return data as T
 }
 
+export interface Batch {
+  id: string
+  revision: string
+  month: string
+  type: string
+  version: number
+  approved: boolean
+}
 export interface Meta {
+  scheduled: string | null
+  smtpReady: boolean
+  batch: Batch | null
+  bcc: string
   source: string | null
   importedAt: string | null
 }
@@ -55,8 +67,19 @@ export const api = {
   },
 
   employees: () => req<{ employees: EmployeeSummary[]; meta: Meta }>('/api/employees'),
+  fields: () => req<string[]>('/api/template-fields'),
+  reports: () => req<Omit<JobStatus, 'results'>[]>('/api/reports'),
+  simulate: (ids: string[], force: boolean, revision: string) =>
+    req<{ jobId: string }>('/api/simulate', {
+      method: 'POST',
+      body: JSON.stringify({ ids, force, revision }),
+    }),
+  testSlip: (id: string, revision: string, to: string) =>
+    req('/api/test-slip', { method: 'POST', body: JSON.stringify({ id, revision, to, confirmed: true }) }),
   render: (id: string) =>
-    req<{ subject: string; html: string; text: string }>(`/api/employees/${id}/render`),
+    req<{ name: string; revision: string; testTo: string; subject: string; html: string; text: string }>(
+      `/api/employees/${id}/render`,
+    ),
   clear: () => req<{ ok: boolean }>('/api/employees', { method: 'DELETE' }),
   bindEmail: (id: string, payload: { email?: string; contactId?: string }) =>
     req<{ ok: boolean; employee: EmployeeSummary }>('/api/employees/bind', {
@@ -64,10 +87,9 @@ export const api = {
       body: JSON.stringify({ id, ...payload }),
     }),
   resolveEmails: () =>
-    req<{ employees: EmployeeSummary[]; warnings: string[]; unmatched: number }>(
-      '/api/employees/resolve',
-      { method: 'POST' },
-    ),
+    req<{ employees: EmployeeSummary[]; warnings: string[]; unmatched: number }>('/api/employees/resolve', {
+      method: 'POST',
+    }),
 
   contacts: () =>
     req<{
@@ -95,8 +117,35 @@ export const api = {
     }>('/api/contacts/import', { method: 'POST', body: fd })
   },
 
-  send: (ids: string[], force: boolean) =>
-    req<{ jobId: string }>('/api/send', { method: 'POST', body: JSON.stringify({ ids, force }) }),
+  batch: (body: Partial<Batch> & { approve?: boolean }) =>
+    req<{ ok: boolean; revision: string }>('/api/batch', { method: 'POST', body: JSON.stringify(body) }),
+  reconcile: (revision: string, id: string, status: string) =>
+    req('/api/reconcile', { method: 'POST', body: JSON.stringify({ revision, id, status }) }),
+  history: () =>
+    req<{
+      batches: {
+        id: string
+        source: string
+        time: string
+        kind: string
+        month: string
+        count: number
+        version: number
+        approved: number
+        sent: number
+        failed: number
+        uncertain: number
+        sending: number
+      }[]
+      audit: { time: string; actor: string; action: string; batch: string }[]
+      backup: string
+    }>('/api/history'),
+  detail: (id: string) =>
+    req<{ employees: { name: string; email: string; empNo: string; total: string }[]; logs: LogEntry[] }>(
+      '/api/history/' + id,
+    ),
+  send: (ids: string[], force: boolean, revision: string) =>
+    req<{ jobId: string }>('/api/send', { method: 'POST', body: JSON.stringify({ ids, force, revision }) }),
   job: (id: string) => req<JobStatus>(`/api/job/${id}`),
   cancelJob: (id: string) => req<{ ok: boolean }>(`/api/job/${id}/cancel`, { method: 'POST' }),
 
@@ -104,10 +153,13 @@ export const api = {
   check: () => req<CheckReport>('/api/check'),
 
   schedule: () => req<ScheduleState>('/api/schedule'),
-  saveSchedule: (body: Partial<Schedule>) =>
+  saveSchedule: (body: Partial<Schedule> & { revision: string }) =>
     req<ScheduleState>('/api/schedule', { method: 'PUT', body: JSON.stringify(body) }),
-  runSchedule: () =>
-    req<ScheduleState & { result?: string }>('/api/schedule/run', { method: 'POST' }),
+  runSchedule: (revision: string) =>
+    req<ScheduleState & { result?: string }>('/api/schedule/run', {
+      method: 'POST',
+      body: JSON.stringify({ revision }),
+    }),
 
   logs: () => req<{ logs: LogEntry[] }>('/api/logs'),
 }

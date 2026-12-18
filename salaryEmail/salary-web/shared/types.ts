@@ -25,9 +25,10 @@ export interface Employee {
   empNo?: string
 }
 
-export type SendStatus = 'success' | 'failed' | null
+export type SendStatus = 'success' | 'failed' | 'unknown' | 'sending' | null
 
 export interface EmployeeSummary {
+  empNo?: string
   id: string
   sheet: string
   name: string
@@ -72,17 +73,35 @@ export interface SyncState {
 export interface LogEntry {
   id: string
   time: string
+  period?: string
+  messageId?: string
   batchId: string
   sheet: string
   name: string
   email: string
   /** 工号，改名/换邮箱后也能认出同一个人 */
   empNo?: string
-  status: 'success' | 'failed'
+  status: 'success' | 'failed' | 'unknown' | 'sending'
   error?: string
 }
 
+export interface SlipStyle {
+  company: string
+  logo: string
+  color: string
+  hidden: string[]
+}
+export interface Comparison {
+  name: string
+  empNo: string
+  email: string
+  oldEmail: string
+  amount: number | null
+  previous: number | null
+  flags: string[]
+}
 export interface Settings {
+  style: SlipStyle
   smtpHost: string
   smtpPort: number
   secure: boolean
@@ -91,6 +110,8 @@ export interface Settings {
   smtpUser: string
   smtpPass: string
   senderName: string
+  templates: { style?: SlipStyle; name: string; subject: string; footer: string }[]
+  footer: string
   subjectTemplate: string
   bcc: string
   retry: number
@@ -125,6 +146,7 @@ export interface ImportResult {
 }
 
 export interface JobResultItem {
+  unknown?: boolean
   id: string
   name: string
   email: string
@@ -140,6 +162,7 @@ export interface CheckIssue {
   level: CheckLevel
   /** 问题类型，便于界面/程序区分 */
   kind:
+    | 'review'
     | 'no-data'
     | 'no-email'
     | 'invalid-email'
@@ -163,6 +186,7 @@ export interface MonthSnapshot {
 }
 
 export interface CheckReport {
+  changes?: Comparison[]
   /** 没有 error 级问题 */
   ok: boolean
   issues: CheckIssue[]
@@ -210,12 +234,18 @@ export interface ScheduleState extends Schedule {
 }
 
 export interface JobStatus {
+  endedAt?: number
+  batchId?: string
+  period?: string
+  simulation?: boolean
   id: string
+  error?: string
   state: 'running' | 'done' | 'cancelled'
   total: number
   done: number
   success: number
   failed: number
+  unknown: number
   skipped: number
   startedAt: number
   results: JobResultItem[]

@@ -3,7 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Settings, SettingsView } from '../../shared/types'
 
-export const DATA_DIR = path.resolve(process.cwd(), 'server', 'data')
+export const DATA_DIR = path.resolve(process.env.SALARY_DATA_DIR || 'server/data')
 /** 通讯录同步的本地 Excel 默认位置（可在界面上改成自己的文件） */
 export const DEFAULT_CONTACTS_FILE = path.join(DATA_DIR, '通讯录.xlsx')
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json')
@@ -21,7 +21,10 @@ export const DEFAULT_SETTINGS: Settings = {
   smtpUser: '',
   smtpPass: '',
   senderName: '人事部',
-  subjectTemplate: '{sheet} 工资条',
+  style:{company:'',logo:'',color:'#008575',hidden:[]},
+  templates:[],
+  footer: '本邮件由系统自动发送，请勿回复。如对工资数据有疑问，请在收到邮件后 3 个工作日内联系人资部。',
+  subjectTemplate: '{month} {type}',
   bcc: '',
   retry: 2,
   delayMs: 1000,
@@ -41,7 +44,7 @@ export function loadSettings(): Settings {
     try {
       file = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'))
     } catch {
-      file = {}
+      throw Error('settings.json 无法读取，请检查配置后再启动')
     }
   }
   const s: Settings = { ...DEFAULT_SETTINGS, ...file }
@@ -57,11 +60,12 @@ export function loadSettings(): Settings {
 
 export function saveSettings(next: Settings) {
   ensureDir()
-  cache = next
+  cache = null
   // 环境变量固定项不落盘，避免误以为修改生效
   const persist = { ...next }
   if (process.env.SMTP_PASS) persist.smtpPass = ''
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(persist, null, 2), 'utf-8')
+  fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(persist, null, 2), { mode: 0o600 })
+  fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE)
 }
 
 export function toView(s: Settings): SettingsView {
