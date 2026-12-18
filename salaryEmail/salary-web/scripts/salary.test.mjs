@@ -419,3 +419,13 @@ test('income check respects cents, empty cells, invalid values and summary-only 
   assert.equal((await check('100,,100,,100')).error,undefined)
   assert.equal(payroll([{key:'应发合计',value:'500'},{key:'实发总计',value:'500'}]).error,undefined)
 })
+
+test('mail header shows the localized subject once without an automatic sheet subtitle', async () => {
+  const {renderSubject,renderHtml}=await import('../shared/render.ts')
+  const e={sheet:'2026年10月',name:'甲',items:[]}
+  const subject=renderSubject('{month} 工资明细',e.sheet,e.name,'2026-10','月度工资')
+  assert.equal(subject,'2026年10月 工资明细')
+  const body=renderHtml(e,subject).split('<body')[1]
+  assert.equal(body.split('2026年10月').length,2)
+  assert.equal(renderSubject('{month} {type} {sheet} {name}','研发','甲','2026-03','补发工资'),'2026年3月 补发工资 研发 甲')
+})

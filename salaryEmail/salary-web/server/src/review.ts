@@ -13,9 +13,7 @@ export function fingerprint() {
 }
 export function subjectOf(e: Employee, s: Settings) {
   const b = store.batch
-  return renderSubject(s.subjectTemplate, e.sheet, e.name)
-    .replaceAll('{month}', b?.month || e.sheet)
-    .replaceAll('{type}', b?.type || '工资条')
+  return renderSubject(s.subjectTemplate, e.sheet, e.name, b?.month || e.sheet, b?.type || '工资条')
 }
 function directory() {
   const byNo = new Map<string, Contact[]>(),

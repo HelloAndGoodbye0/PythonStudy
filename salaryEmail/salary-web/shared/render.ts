@@ -15,12 +15,13 @@ function esc(s: string) {
   return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string)
 }
 
-/** 主题模板：支持 {sheet} {name} */
-export function renderSubject(tpl: string, sheet: string, name: string) {
-  return (tpl || '{sheet}')
-    .replace(/\{sheet\}/g, sheet)
-    .replace(/\{name\}/g, name)
-    .trim()
+// 预览和发送共用同一套标题格式，批次仍按 YYYY-MM 存储。
+export function renderSubject(tpl: string, sheet: string, name: string, month: string, type: string) {
+  const values: Record<string, string> = {
+    sheet, name, type,
+    month: month.replace(/^(\d{4})-(0[1-9]|1[0-2])$/, (_, year, m) => year + '年' + Number(m) + '月'),
+  }
+  return (tpl || '{sheet}').replace(/\{(sheet|name|month|type)\}/g, (_, key) => values[key]).trim()
 }
 
 /** 列表展示用的主数值（实发优先） */
@@ -114,7 +115,6 @@ export function renderHtml(e: Employee, subject: string, footer = FOOTER, style?
   const ink = light ? '#061522' : '#ffffff'
   const accent = light ? '#163347' : color
   const {net,info,notes,groups} = layout(e,style)
-  const sub = e.sheet && !/^(明细|工资明细|Sheet\d+)$/i.test(e.sheet) && !subject.includes(e.sheet) ? e.sheet : ''
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -128,7 +128,6 @@ ${table}<tr><td align="center" style="padding:16px 8px;overflow-wrap:anywhere;wo
   ${style?.logo ? `<img alt="" src="${style.logo}" width="48" style="display:block;margin-bottom:12px">` : ''}
   ${style?.company ? `<div style="font-size:14px;margin-bottom:8px">${esc(style.company)}</div>` : ''}
   <div style="font-weight:700;font-size:18px;line-height:1.5">${esc(subject)}</div>
-  ${sub ? `<div style="font-size:13px;margin-top:4px">${esc(sub)}</div>` : ''}
 
 </td></tr>
 <tr><td style="padding:18px 6%;border-bottom:1px solid #e3eaf0">

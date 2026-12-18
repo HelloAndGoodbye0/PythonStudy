@@ -42,9 +42,7 @@ const preview = computed(() => {
   for (const [item,kind] of classify(demo.items).fields) {
     if (item.value === '示例' && (kind === 'deduction' || kind === 'income')) item.value = '0'
   }
-  const title = renderSubject(subject.value, demo.sheet, demo.name)
-    .replaceAll('{month}', '2026-10')
-    .replaceAll('{type}', '月度工资')
+  const title = renderSubject(subject.value, demo.sheet, demo.name, '2026-10', '月度工资')
   return renderHtml(demo, title, footer.value, style.value)
 })
 function toggle(k: string) {
@@ -99,7 +97,7 @@ function logo(ev: Event) {
       <p v-if="error" class="alerts">{{ error }}</p>
       <label class="field"
         >主题<input type="text" v-model="subject" maxlength="200" /><small
-          >{month} 月份 · {type} 类型 · {name} 姓名 · {sheet} 工作表</small
+          >{month} 月份（如 2026年10月） · {type} 类型 · {name} 姓名 · {sheet} 工作表</small
         ></label
       >
       <label class="field">页脚及联系方式<textarea rows="3" maxlength="2000" v-model="footer" /></label>
