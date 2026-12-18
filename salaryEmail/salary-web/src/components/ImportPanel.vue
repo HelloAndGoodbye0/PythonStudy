@@ -6,6 +6,7 @@ import type { ImportResult } from '../../shared/types'
 
 const props = defineProps<{ replaceMode?:boolean; source: string | null; importedAt:string|null }>()
 const emit = defineEmits<{
+  (e:'contacts'):void
   (e: 'imported', v: ImportResult): void
   (e: 'cleared'): void
   (e: 'error', v: string): void
@@ -81,8 +82,8 @@ async function clearData() {
 
   <div class="card import-card" :class="{compact:source&&!replaceMode}">
     <div class="panel-head">
-      <h3>{{source?'当前工资表':'请选择要发送的工资表'}}</h3>
-      <a href="/salary-template.csv" download="工资表模板.csv" class="text-btn"><Icon name="download" :size="16"/>下载模板</a>
+      <h3>{{source?'当前工资表':'第 1 步 · 选择本期工资表'}}</h3>
+      <a href="/salary-template.xlsx" download class="text-btn"><Icon name="download" :size="16"/>下载模板</a>
     </div>
     <input ref="fileInput" type="file" accept=".xlsx,.xlsm,.csv" hidden @change="onPick" />
     <div class="import-body">
@@ -92,15 +93,13 @@ async function clearData() {
         <span class="copy">
           <strong>{{loading?'正在解析工资表…':source||'拖拽工资表到此处'}}</strong>
           <span class="mini">{{source&&importedAt?new Date(importedAt).toLocaleString('zh-CN')+' 导入':'支持 XLSX、XLSM、CSV 格式，最大 10 MB'}}</span>
-          <span class="btn primary"><Icon name="upload" :size="16"/>{{source?'更换文件':'选择文件'}}</span>
+          <span class="btn primary"><Icon name="upload" :size="16"/>{{source?'更换文件':'选择工资表'}}</span>
         </span>
       </button>
-      <div v-if="!source" class="steps">
-        <h4>发送流程</h4>
-        <div><i>1</i><span><b>导入工资表</b>按工号匹配员工和邮箱</span></div>
-        <div><i>2</i><span><b>核对工资及员工</b>勾选员工，或点击「选中待发送」</span></div>
-        <div><i>3</i><span><b>确认发送</b>先模拟演练，或核对后直接发送</span></div>
-        <div><i>4</i><span><b>发送结果</b>导出报告，核对失败人员</span></div>
+      <div v-if="!source" class="file-help">
+        <h4>上传前请检查表头</h4>
+        <p>每人填一行，「减」列留空。上传前请核对「应发合计」和「实发总计」。</p>
+        <p>模板不含邮箱列，请按工号匹配邮箱。还没有通讯录？<button class="text-btn" @click="emit('contacts')">先导入员工通讯录 →</button></p>
       </div>
       <div v-else><p>更换后保留历史记录，取消当前预约。</p><button class="text-btn remove" @click="clearData">移除工作表</button></div>
     </div>

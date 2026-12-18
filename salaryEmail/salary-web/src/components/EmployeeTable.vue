@@ -81,11 +81,17 @@ const selectedCount = computed(() => props.selected.length)
 <template>
 
   <div class="card roster" id="roster">
+    <div class="guide-line">
+      <div><b>第 3 步 · 这次要发给谁？</b>
+      <p>只发给几个人，请勾选姓名左侧的方框。批量选择只包含当前筛选范围内尚未发送的员工。更改筛选会清空选择。</p>
+      <p>想先看工资条？点击员工右侧的「预览 / 测试」。</p></div>
+      <button v-if="pending.length" class="btn" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送（{{pending.length}} 人）</button>
+    </div>
     <div class="panel-head">
       <h3>选择员工 <span class="count">{{filtered.length}}</span></h3>
       <span class="mini muted" aria-live="polite">{{nextHint}}</span>
       <span class="spacer"/>
-      <button v-if="pending.length" class="btn" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送</button>
+
       <button class="text-btn" v-if="employees.length" @click="emit('resolve')"><Icon name="refresh" :size="15"/>重新匹配</button>
 
     </div>
@@ -107,7 +113,7 @@ const selectedCount = computed(() => props.selected.length)
 
       <button v-if="selectedCount" class="btn sm" @click="setSelected([])">清空选择</button>
       <span class="spacer"/>
-      <span class="mini muted">已选 {{selectedCount}} 人</span>
+      <span class="mini muted">已选 {{selectedCount}} 人 · 下一步仅核对，不发邮件</span>
     </div>
     <div v-if="unmatched" class="alerts" style="margin-bottom:12px">
       有 <b>{{ unmatched }}</b> 人还没有可用邮箱，请点该行「补邮箱」手动指定，或到「员工管理」更新通讯录。
@@ -167,7 +173,7 @@ const selectedCount = computed(() => props.selected.length)
             <td>
               <div class="row-actions">
                 <button class="btn sm" @click="emit('preview', e.id)">预览 / 测试</button>
-                <button class="btn sm" v-if="e.valid" :disabled="busy" @click="emit('send-one', e.id)">发送</button>
+                <button class="btn sm" v-if="e.valid" :disabled="busy" @click="emit('send-one', e.id)">单独核对</button>
                 <button class="btn sm" @click="emit('bind', e.id)">{{e.valid?'改邮箱':'补邮箱'}}</button>
               </div>
             </td>
@@ -176,9 +182,9 @@ const selectedCount = computed(() => props.selected.length)
       </table>
     </div>
     <div v-if="selectedCount" class="review-actions">
-      <b>已选 {{selectedCount}} 人</b><span class="spacer"/>
+      <b>已选 {{selectedCount}} 人 · 下一步仅核对，不发邮件</b><span class="spacer"/>
       <button class="btn primary" :disabled="busy" @click="emit('send-selected', props.selected)">
-        {{busy?'检查中…':'下一步：核对发送'}} →
+        {{busy?'检查中…':'下一步：确认发送'}} →
       </button>
     </div>
     <div v-if="!filtered.length" class="empty"><Icon name="inbox" :size="38"/>{{employees.length?'没有符合筛选条件的员工':'导入工资表后，员工明细将显示在这里'}}</div>

@@ -5,19 +5,26 @@ import { api } from '../api'
 import type { CheckReport } from '../../shared/types'
 
 const props = defineProps<{ version:number;masked:boolean }>()
-const emit = defineEmits<{ (e: 'error', v: string): void }>()
+const emit = defineEmits<{ (e:'checked', value:CheckReport|null):void; (e: 'error', v: string): void }>()
 
 const report = ref<CheckReport | null>(null)
 const loading = ref(false)
 
+let sequence=0
 async function load() {
+  const id=++sequence
+  report.value=null
+  emit('checked',null)
   loading.value = true
   try {
-    report.value = await api.check()
+    const result=await api.check()
+    if(id!==sequence)return
+    report.value=result
+    emit('checked',result)
   } catch (e: any) {
-    emit('error', e.message)
+    if(id===sequence) emit('error', e.message)
   } finally {
-    loading.value = false
+    if(id===sequence) loading.value = false
   }
 }
 
@@ -51,7 +58,7 @@ const warns = computed(() => report.value?.issues.filter((i) => i.level === 'war
       </div>
 
       <ComparisonTable :report="report" :masked="masked"/>
-      <div v-if="errors.length" class="alerts" style="border-color: #fecaca; background: #fef2f2; color: #b91c1c">
+      <div id="check-errors" v-if="errors.length" class="alerts" style="border-color: #fecaca; background: #fef2f2; color: #b91c1c">
         <b>必须处理（{{ errors.length }}）</b>
         <ul>
           <li v-for="(i, k) in errors" :key="k"><span :class="{sensitive:i.text.includes('金额')}">{{ i.text }}</span></li>

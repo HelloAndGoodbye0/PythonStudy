@@ -537,3 +537,12 @@ nav button:disabled{cursor:default;opacity:.65}
 .review-actions{position:sticky;bottom:0;background:white;display:flex;align-items:center;padding:14px 0 6px;box-shadow:0 -5px 10px #23364708;z-index:4}
 .roster .table-wrap{max-height:48vh}
 .send-stage footer{position:sticky;bottom:0;background:white;padding-bottom:10px}
+
+.guide-line,.file-help{background:#eff9f7;border:1px solid #cce9e3;border-radius:12px;padding:16px 20px;color:#164f49}
+.guide-line{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px}
+.guide-line p,.file-help p{margin:5px 0 0;font-size:13px;line-height:1.7;color:#456365}
+.file-help h4{margin:0}
+.guide-line .btn{flex-shrink:0}
+.review-actions.step-actions{padding:14px 18px;border-radius:12px;gap:10px}
+@media(max-width:950px){.walk{justify-content:space-between}.walk span+span:before{display:none}}
+@media(max-width:700px){.guide-line{align-items:stretch;flex-direction:column}.review-actions{flex-wrap:wrap;gap:8px}.review-actions .btn{width:100%}}

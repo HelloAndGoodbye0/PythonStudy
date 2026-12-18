@@ -13,6 +13,7 @@ const props = defineProps<{
   employees: EmployeeSummary[]
 }>()
 const emit = defineEmits<{
+  (e: 'fix'): void
   (e: 'close'): void
   (e: 'done'): void
   (e: 'settings'): void
@@ -68,7 +69,7 @@ async function start(simulate = false) {
       revision = approved.revision
     }
     const { jobId } = await (simulate ? api.simulate : api.send)(props.ids, force.value, revision)
-    emit('stage', 4)
+    emit('stage', 5)
     started.value = true
     await poll(jobId)
   } catch (e: any) {
@@ -90,7 +91,7 @@ async function poll(id: string) {
 function backFromSimulation() {
   started.value = false
   job.value = null
-  emit('stage', 3)
+  emit('stage', 4)
 }
 async function cancel() {
   if (job.value)
@@ -107,11 +108,11 @@ async function cancel() {
       <h3 id="review-title">
         {{
           !started
-            ? '第 3 步 · 确认发送'
+            ? '第 4 步 · 确认发送'
             : failure
               ? '进度查询中断'
               : job?.state === 'done'
-                ? '第 4 步 · ' + (job.simulation ? '模拟报告' : '发送结果')
+                ? '第 5 步 · ' + (job.simulation ? '模拟报告' : '发送结果')
                 : job?.state === 'cancelled'
                   ? '发送已中止'
                   : '正在发送…'
@@ -125,7 +126,7 @@ async function cancel() {
             <strong>本次发送 {{ outgoing.length }} 人 · 实发合计 {{ masked ? '••••••' : total }}</strong>
             <div v-if="bcc">每封邮件还将密送给 {{ bcc }}</div>
           </div>
-          <p class="mini muted">请核对下列收件人。每位员工会分别收到自己的工资条。</p>
+          <p class="mini muted">请逐行核对姓名、邮箱和实发金额。每人只收到自己的工资条。首次使用建议先模拟，再返回本页点击「正式发送」。</p>
           <div class="result-list">
             <div v-for="t in recipients" :key="t.id" class="row">
               <b>{{ t.name }}</b
@@ -159,17 +160,29 @@ async function cancel() {
             </ul>
           </div>
         </template>
-        <JobReport v-else-if="job" :job="job" retryable @retry="emit('retry', $event, job?.batchId)" />
-        <p v-else>正在获取任务进度…</p>
+        <template v-else-if="job">
+          <div class="guide-line" role="status">
+            <b v-if="failure">进度更新失败，请返回工资表核实记录，避免重复发送。</b>
+            <b v-else-if="job.state==='running'">正在处理，请留在本页等待结果。</b>
+            <b v-else-if="job.simulation">{{job.failed||job.error||job.done!==job.total?'模拟未全部通过，请查看下方明细并返回修正。':'模拟完成，尚未发邮件。请点击「返回确认页」，核对后再点「正式发送」。'}}</b>
+            <b v-else-if="job.unknown">请返回工资表，对照发件箱或服务器记录核实未知结果，再决定是否重发。</b>
+            <b v-else-if="job.failed">请查看失败原因，修正后点击「核对并重发失败人员」。</b>
+            <b v-else-if="job.error||job.done!==job.total||job.skipped">请核对下方明细，返回工资表选择仍需发送的员工。</b>
+            <b v-else>发件服务器已接受本次邮件。可以保存报告或返回工资表，无需再次发送。</b>
+          </div>
+          <JobReport :job="job" retryable @retry="emit('retry', $event, job?.batchId)" />
+        </template>
+        <p v-else>{{ failure ? "请返回工资表核实任务状态，避免重复发送。" : "正在获取任务进度…" }}</p>
       </div>
       <footer>
         <template v-if="!started">
-          <button class="btn" :disabled="submitting" @click="emit('close')">上一步</button>
+          <button class="btn" :disabled="submitting" @click="emit('close')">← 返回选择员工</button>
+          <button v-if="unresolved||failure||report?.ok===false" class="btn" :disabled="submitting" @click="emit('fix')">返回检查数据</button>
           <span class="spacer" />
           <button class="btn" :disabled="!ready" @click="start(true)">模拟发送（不发邮件）</button>
           <button v-if="!smtpReady" class="btn primary" @click="emit('settings')">去设置邮箱</button>
           <button v-else class="btn primary" :disabled="!canStart" @click="start(false)">
-            {{ submitting ? '正在准备…' : '确认发送给 ' + outgoing.length + ' 人' }}
+            {{ submitting ? '正在准备…' : '正式发送给 ' + outgoing.length + ' 人' }}
           </button>
         </template>
         <button v-else-if="!failure && job?.state === 'running'" class="btn danger" @click="cancel">
