@@ -301,3 +301,46 @@ test('salary mail groups the template, escapes notes and respects hidden fields 
   assert.match(renderHtml(emp,'工资'),/&lt;a&gt; &amp; 测试/)
   assert.doesNotMatch(renderHtml({...emp,items:emp.items.slice(0,4)},'工资'),/实发/)
 })
+
+test('deductions use original values, include cents, and do not double count the total', async () => {
+  const { payroll } = await import('../shared/payroll.ts')
+  const { renderHtml, renderText } = await import('../shared/render.ts')
+  const items = Object.entries({
+    应发合计:'6,520', 养老保险:'420', 医疗保险:'105', 失业保险:'26.25', 住房公积金:'350',
+    个人所得税:'18', 请假扣款:'125', 其他扣款:'50', 实发总计:'5425.75', 备注:'示例',
+  }).map(([key,value])=>({key,value,bold:key.includes('合计')}))
+  const emp={name:'员工',sheet:'明细',items}
+  const style={company:'',color:'#008575',logo:'',hidden:['医疗保险']}
+  for (const existing of [false,true]) {
+    if(existing) items.push({key:'扣款合计',value:'1094.25',bold:true})
+    assert.deepEqual(payroll(items),{total:'1094.25'})
+    for (const render of [renderText,renderHtml]) {
+      const mail=render(emp,'工资','',style)
+      assert.match(mail,/其他扣款[\s\S]*扣款合计[\s\S]*1,094.25[\s\S]*实发总计[\s\S]*备注/)
+      assert.equal(mail.split('扣款合计').length,2)
+      assert.doesNotMatch(mail,/医疗保险/)
+      assert.doesNotMatch(render(emp,'工资','',{...style,hidden:['扣款合计']}),/扣款合计/)
+    }
+  }
+  items.at(-1).value='1094.24'
+  assert.match(payroll(items).error,/差额 0.01/)
+  assert.match(payroll([{key:'其他扣款',value:'无'}]).error,/无效/)
+  assert.deepEqual(payroll([{key:'应发合计',value:'50'},{key:'实发工资',value:'50'}]),{total:'0.00'})
+})
+
+test('salary difference blocks approval, simulation and test email',async()=>{
+  const csv='姓名,工号,邮箱,应发合计,养老保险,其他扣款,实发总计\n甲,001,a@example.org,5000,100,0.10,'
+  await upload(csv+'4899.89','import','2027-02.csv')
+  const check=await call('check')
+  assert.equal(check.ok,false)
+  assert.ok(check.issues.some(i=>i.level==='error' && /甲.*金额不一致.*差额 0.01/.test(i.text)))
+  const draft=await current()
+  await call('batch',{...draft,approve:true},400)
+  await call('simulate',draft,400)
+  await call('test-slip',{id:draft.ids[0],revision:draft.revision,to:'sender@example.org',confirmed:true},400)
+  await upload(csv+'4899.90','import','2027-02.csv')
+  assert.equal((await call('check')).ok,true)
+  const {ids}=await current()
+  const preview=await call('employees/'+ids[0]+'/render')
+  assert.match(preview.text,/扣款合计: 100.10/)
+})

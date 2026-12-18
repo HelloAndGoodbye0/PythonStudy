@@ -1,3 +1,4 @@
+import { payroll } from '../../shared/payroll'
 import crypto from 'node:crypto'
 import { store } from './store'
 import { loadSettings } from './config'
@@ -109,6 +110,8 @@ export function review(b = store.batch) {
     if (!e.empNo || e.emailSource === 'manual') issue(label + '请核对身份及收件邮箱', true)
     const m = monthOf(e.sheet)
     if (m && m !== b?.month) issue(label + '工作表与工资月份不一致')
+    const balance = payroll(e.items)
+    if (balance.error) issue(label + balance.error)
     const amount = toNumber(mainValue(e))
     if (
       amount === null ||

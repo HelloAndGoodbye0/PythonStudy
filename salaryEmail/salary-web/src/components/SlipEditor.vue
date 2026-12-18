@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
+import MailPreview from './MailPreview.vue'
 import { api } from '../api'
 import { renderHtml, renderSubject } from '../../shared/render'
 import type { SlipStyle } from '../../shared/types'
@@ -19,9 +20,10 @@ const sample:Record<string,string> = {
   工号:'TEST006', 部门:'客服部', 基本工资:'4800', 岗位工资:'750', 绩效奖金:'650',
   全勤奖:'0', 加班补贴:'320', 应发合计:'6520', 减:'', 养老保险:'420',
   医疗保险:'105', 失业保险:'26.25', 住房公积金:'350', 个人所得税:'18',
-  请假扣款:'125', 其他扣款:'50', 实发总计:'5425.75', 备注:'请假及餐费扣款',
+  请假扣款:'125', 其他扣款:'50', 扣款合计:'1094.25', 实发总计:'5425.75', 备注:'请假及餐费扣款',
 }
 const keys = computed(() => fields.value.length ? fields.value : Object.keys(sample))
+const options = computed(() => [...new Set([...keys.value, '扣款合计'])])
 const preview = computed(() => {
   const demo = {
     id: 'sample',
@@ -105,7 +107,7 @@ function logo(ev: Event) {
         }}
       </p>
       <div class="toolbar">
-        <label class="check" v-for="k in keys" :key="k"
+        <label class="check" v-for="k in options" :key="k"
           ><input
             type="checkbox"
             :checked="!style.hidden.includes(k)"
@@ -120,14 +122,14 @@ function logo(ev: Event) {
     </div>
     <div>
       <p class="mini muted">实时预览 · 使用虚拟金额</p>
-      <iframe sandbox="" title="模板实时预览" :srcdoc="preview" class="preview-frame" />
+      <MailPreview title="模板实时预览" :html="preview" />
     </div>
   </div>
 </template>
 <style scoped>
 .editor {
   display: grid;
-  grid-template-columns: 1fr 1.15fr;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.15fr);
   gap: 28px;
   margin-bottom: 18px;
 }

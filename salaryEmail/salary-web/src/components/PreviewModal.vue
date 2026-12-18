@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import MailPreview from './MailPreview.vue'
 import { api } from '../api'
 
 const props = defineProps<{ id: string }>()
@@ -52,7 +53,7 @@ watch(() => props.id, load)
       </header>
       <div class="body">
         <div v-if="loading" class="empty">加载中…</div>
-        <iframe sandbox="" v-else class="preview-frame" :srcdoc="html" title="工资条预览" />
+        <MailPreview v-else :html="html" title="工资条预览" />
       </div>
       <footer>
         <span class="mini muted" role="status">{{message||(slip?.testTo?'测试仅发至 '+slip.testTo:'请先配置发件邮箱及授权码')}}</span>

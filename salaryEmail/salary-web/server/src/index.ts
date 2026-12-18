@@ -10,6 +10,7 @@ import { loadSettings, saveSettings, toView, MASK } from './config'
 import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
 import { parseContacts, parseWorkbook, type ParseOptions } from './excel'
+import { payroll } from '../../shared/payroll'
 import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
 import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
@@ -483,6 +484,8 @@ app.post(
     if (!emp || !store.batch || store.batch.revision !== revision) throw Error('工资表已变化，请重新预览')
     if (!s.smtpPass || !EMAIL_RE.test(s.smtpUser) || to !== s.smtpUser || confirmed !== true)
       throw Error('测试工资条仅允许确认后发送给当前发件邮箱')
+    const balance = payroll(emp.items)
+    if (balance.error) throw Error(balance.error)
     const subject = subjectOf(emp, s)
     const transport = createTransport(s)
     try {
@@ -799,7 +802,7 @@ if (fs.existsSync(dist)) {
 
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   const status = err?.status || (err instanceof multer.MulterError ? 400 : 400)
-  console.error('[error]', err?.message || err)
+  console.error('[error]', err?.message?.includes('金额') ? '工资金额校验失败，详情请在检查页查看' : err?.message || err)
   res.status(status).json({ error: err?.message || '服务器内部错误' })
 })
 

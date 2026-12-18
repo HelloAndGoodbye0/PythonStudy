@@ -1,3 +1,4 @@
+import { isDeduction, payroll } from './payroll'
 import type { Employee, SlipStyle, SalaryItem } from './types'
 
 /**
@@ -66,11 +67,16 @@ function layout(e: Employee, style?: SlipStyle) {
   const net = items.find(i => /^(实发总计|实发工资|实发合计|实发金额|实发)$/.test(i.key) && i.value) ?? items.find(i => i.key.includes('实发') && i.value)
   const info: SalaryItem[] = [], notes: SalaryItem[] = []
   const groups: {title:string; rows:SalaryItem[]}[] = []
-  const deductions = /^(养老保险|医疗保险|失业保险|住房公积金|社保|医保|失业|公积金|个税|个人所得税|请假扣款|其他扣款|扣款合计|已预支工资|补扣工资)$/
+  const { total } = payroll(e.items)
   const hasIncome = items.some(i => /^(基本工资|岗位工资|应发合计|绩效奖金)$/.test(i.key))
+  const deductions: SalaryItem[] = []
   let title = hasIncome ? '工资收入' : '工资明细'
   for (const it of items) {
-    if (it === net) continue
+    if (it === net || it.key === '扣款合计') continue
+    if (isDeduction(it.key)) {
+      deductions.push(it)
+      continue
+    }
     if (/^(工号|员工编号|部门|所属部门|岗位|职位|员工工号)$/.test(it.key)) {
       info.push(it)
       continue
@@ -83,10 +89,12 @@ function layout(e: Employee, style?: SlipStyle) {
       title = /^(减|扣款|扣减项)$/.test(it.key) ? '扣款明细' : it.key
       continue
     }
-    if (deductions.test(it.key) && (title === '工资收入' || title === '工资明细')) title = '扣款明细'
     if (groups.at(-1)?.title !== title) groups.push({title,rows:[]})
     groups[groups.length-1].rows.push(it)
   }
+  if (total !== undefined && !style?.hidden.includes('扣款合计'))
+    deductions.push({key:'扣款合计',value:total,bold:true})
+  if (deductions.length) groups.push({title:'扣款明细',rows:deductions})
   return {net, info, notes, groups}
 }
 
