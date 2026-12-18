@@ -2,6 +2,7 @@
 import { computed, ref, onMounted } from 'vue'
 import MailPreview from './MailPreview.vue'
 import { api } from '../api'
+import { classify, separator } from '../../shared/payroll'
 import { renderHtml, renderSubject } from '../../shared/render'
 import type { SlipStyle } from '../../shared/types'
 const style = defineModel<SlipStyle>('styleData', { required: true })
@@ -36,6 +37,10 @@ const preview = computed(() => {
       value: sample[key] ?? (key.includes('实发') ? '5425.75' : '示例'),
       bold: /合计|实发|^减$/.test(key),
     })),
+  }
+  for (const item of demo.items) if (separator.test(item.key)) item.value = ''
+  for (const [item,kind] of classify(demo.items).fields) {
+    if (item.value === '示例' && (kind === 'deduction' || kind === 'income')) item.value = '0'
   }
   const title = renderSubject(subject.value, demo.sheet, demo.name)
     .replaceAll('{month}', '2026-10')

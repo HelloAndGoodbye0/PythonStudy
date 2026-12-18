@@ -344,3 +344,78 @@ test('salary difference blocks approval, simulation and test email',async()=>{
   const preview=await call('employees/'+ids[0]+'/render')
   assert.match(preview.text,/扣款合计: 100.10/)
 })
+
+test('template delimiters classify new income and deductions before hiding fields', async()=>{
+  const { parseWorkbook } = await import('../server/src/excel.ts')
+  const { payroll, classify } = await import('../shared/payroll.ts')
+  const { renderHtml, renderText } = await import('../shared/render.ts')
+  for (const marker of ['减','<b>减</b>']) {
+    const csv='姓名,工号,部门,基本工资,高温津贴,<b>应发合计</b>,'+marker+',住宿费,水电费,加班小时数,扣款合计,<b>实发总计</b>,备注\n甲,001,生产,5000,300,5300,,150,20.35,12,170.35,5129.65,正常'
+    const {employees:[e]}=await parseWorkbook(Buffer.from(csv),'csv')
+    const {fields,structured}=classify(e.items)
+    assert.ok(structured)
+    const kinds=Object.fromEntries([...fields].map(([item,kind])=>[item.key,kind]))
+    assert.equal(kinds['高温津贴'],'income')
+    assert.equal(kinds['住宿费'],'deduction')
+    assert.equal(kinds['加班小时数'],'other')
+    assert.deepEqual(payroll(e.items),{total:'170.35'})
+    for (const render of [renderHtml,renderText]) {
+      const msg=render(e,'工资','',{company:'',logo:'',color:'#008575',hidden:['减','住宿费','应发合计']})
+      assert.doesNotMatch(msg,/住宿费/)
+      assert.match(msg,/工资收入[\s\S]*高温津贴[\s\S]*扣款明细[\s\S]*水电费[\s\S]*170.35[\s\S]*实发总计/)
+    }
+  }
+})
+test('review reports categories, validates new deductions and rejects broken separators',async()=>{
+  const csv='姓名,工号,邮箱,津贴,应发合计,减,水电费,实发总计\n甲,001,a@example.org,500,500,,10,490'
+  await upload(csv,'import','2027-03.csv')
+  const report=await call('check')
+  assert.equal(report.ok,true)
+  assert.deepEqual(report.classifications[0].income,['津贴'])
+  assert.deepEqual(report.classifications[0].deduction,['水电费'])
+  await upload(csv.replace(',,10,',',,12,'),'import','2027-03.csv')
+  assert.ok((await call('check')).issues.some(i=>i.text.includes('差额 2.00')))
+  await upload(csv.replace('减,水电费','减,减'),'import','2027-03.csv')
+  assert.equal((await call('check')).ok,false)
+})
+
+test('income check catches an omitted Excel allowance even when gross minus deductions matches net', async () => {
+  const { default: ExcelJS } = await import('exceljs')
+  const book = new ExcelJS.Workbook()
+  const sheet = book.addWorksheet('明细')
+  sheet.addRow(['姓名','工号','邮箱','部门','出勤天数','基本工资','岗位工资','交通补贴','<b>应发合计</b>','<b>减</b>','养老保险','<b>实发总计</b>'])
+  sheet.addRow(['甲','001','a@example.org','研发',22,5000,2000,500,null,null,1000])
+  async function importExample(corrected) {
+    sheet.getCell('I2').value = corrected
+      ? {formula:'SUM(F2:H2)',result:7500}
+      : {formula:'SUM(F2:G2)',result:7000}
+    sheet.getCell('L2').value = {formula:'I2-K2',result:corrected ? 6500 : 6000}
+    const fd = new FormData()
+    fd.append('file',new Blob([await book.xlsx.writeBuffer()]),'2027-04.xlsx')
+    await call('import',fd)
+    return call('check')
+  }
+  const report = await importExample(false)
+  assert.equal(report.ok,false)
+  assert.ok(report.issues.some(i=>i.level==='error' && /甲（001）收入金额不一致.*7500.00.*7000.00.*差额 500.00/.test(i.text)))
+  const draft = await current()
+  await call('batch',{...draft,approve:true},400)
+  await call('simulate',draft,400)
+  await call('test-slip',{id:draft.ids[0],revision:draft.revision,to:'sender@example.org',confirmed:true},400)
+  assert.equal((await importExample(true)).ok,true)
+})
+
+test('income check respects cents, empty cells, invalid values and summary-only sheets',async()=>{
+  const {parseWorkbook}=await import('../server/src/excel.ts')
+  const {payroll}=await import('../shared/payroll.ts')
+  async function check(row){
+    const {employees:[e]}=await parseWorkbook(Buffer.from('姓名,基本工资,交通补贴,应发合计,减,实发总计\n甲,'+row),'csv')
+    return payroll(e.items,e.hasIncomeColumns)
+  }
+  assert.equal((await check('0.10,0.20,0.30,,0.30')).error,undefined)
+  assert.match((await check('0.10,0.20,0.29,,0.29')).error,/差额 0.01/)
+  assert.match((await check(',,500,,500')).error,/差额 500.00/)
+  assert.match((await check('100,无,100,,100')).error,/交通补贴.*金额无效/)
+  assert.equal((await check('100,,100,,100')).error,undefined)
+  assert.equal(payroll([{key:'应发合计',value:'500'},{key:'实发总计',value:'500'}]).error,undefined)
+})

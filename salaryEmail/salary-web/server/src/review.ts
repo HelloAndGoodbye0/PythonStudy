@@ -1,4 +1,4 @@
-import { payroll } from '../../shared/payroll'
+import { classify, payroll } from '../../shared/payroll'
 import crypto from 'node:crypto'
 import { store } from './store'
 import { loadSettings } from './config'
@@ -92,7 +92,18 @@ export function review(b = store.batch) {
   if (b && b.version > 1) issue('更正版本将单独发送，请核对是否已发过原版', true)
   const fileMonth = monthOf(store.meta.source || '')
   if (fileMonth && fileMonth !== b?.month) issue('文件名月份与所选月份不一致', true)
+  const categories = new Map<string, NonNullable<typeof report.classifications>[number]>()
   for (const e of list) {
+    const { fields, structured } = classify(e.items)
+    let category = categories.get(e.sheet)
+    if (!category) {
+      category = {sheet:e.sheet, structured, income:[], deduction:[], other:[], summary:[]}
+      categories.set(e.sheet, category)
+    }
+    for (const [item, kind] of fields) {
+      if (kind === 'info' || kind === 'note' || kind === 'separator') continue
+      if (!category[kind].includes(item.key)) category[kind].push(item.key)
+    }
     const { hit, error } = match(e)
     const label = e.name + '（' + (e.empNo || '无工号') + '）'
     const recipients = owners.get(e.email.trim().toLowerCase())
@@ -110,7 +121,7 @@ export function review(b = store.batch) {
     if (!e.empNo || e.emailSource === 'manual') issue(label + '请核对身份及收件邮箱', true)
     const m = monthOf(e.sheet)
     if (m && m !== b?.month) issue(label + '工作表与工资月份不一致')
-    const balance = payroll(e.items)
+    const balance = payroll(e.items, e.hasIncomeColumns)
     if (balance.error) issue(label + balance.error)
     const amount = toNumber(mainValue(e))
     if (
@@ -157,6 +168,7 @@ export function review(b = store.batch) {
       flags: ['本期缺少'],
     })
   }
+  report.classifications = [...categories.values()]
   if (previous.size) issue('上期有 ' + previous.size + ' 人未出现在本期，请核对人员变动', true)
   return report
 }

@@ -1,4 +1,4 @@
-import { isDeduction, payroll } from './payroll'
+import { classify, payroll } from './payroll'
 import type { Employee, SlipStyle, SalaryItem } from './types'
 
 /**
@@ -67,31 +67,26 @@ function layout(e: Employee, style?: SlipStyle) {
   const net = items.find(i => /^(实发总计|实发工资|实发合计|实发金额|实发)$/.test(i.key) && i.value) ?? items.find(i => i.key.includes('实发') && i.value)
   const info: SalaryItem[] = [], notes: SalaryItem[] = []
   const groups: {title:string; rows:SalaryItem[]}[] = []
-  const { total } = payroll(e.items)
-  const hasIncome = items.some(i => /^(基本工资|岗位工资|应发合计|绩效奖金)$/.test(i.key))
+  const { total } = payroll(e.items, e.hasIncomeColumns)
+  const { fields, structured } = classify(e.items)
   const deductions: SalaryItem[] = []
-  let title = hasIncome ? '工资收入' : '工资明细'
+  const other: SalaryItem[] = []
+  let title = items.some(i => fields.get(i) === 'income') ? '工资收入' : '工资明细'
   for (const it of items) {
-    if (it === net || it.key === '扣款合计') continue
-    if (isDeduction(it.key)) {
-      deductions.push(it)
-      continue
-    }
-    if (/^(工号|员工编号|部门|所属部门|岗位|职位|员工工号)$/.test(it.key)) {
-      info.push(it)
-      continue
-    }
-    if (/^(备注|说明|附言)$/.test(it.key)) {
-      notes.push(it)
-      continue
-    }
-    if ((it.bold || it.key === "减") && !it.value) {
-      title = /^(减|扣款|扣减项)$/.test(it.key) ? '扣款明细' : it.key
+    const kind = fields.get(it)
+    if (it === net || it.key === '扣款合计' || kind === 'separator') continue
+    if (kind === 'deduction') { deductions.push(it); continue }
+    if (kind === 'info') { info.push(it); continue }
+    if (kind === 'note') { notes.push(it); continue }
+    if (structured && kind === 'other') { other.push(it); continue }
+    if (it.bold && !it.value) {
+      title = it.key
       continue
     }
     if (groups.at(-1)?.title !== title) groups.push({title,rows:[]})
     groups[groups.length-1].rows.push(it)
   }
+  if (other.length) groups.unshift({title:'其他信息',rows:other})
   if (total !== undefined && !style?.hidden.includes('扣款合计'))
     deductions.push({key:'扣款合计',value:total,bold:true})
   if (deductions.length) groups.push({title:'扣款明细',rows:deductions})

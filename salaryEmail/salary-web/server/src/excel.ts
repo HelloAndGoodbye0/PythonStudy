@@ -1,3 +1,4 @@
+import { classify, separator } from '../../shared/payroll'
 import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import ExcelJS from 'exceljs'
@@ -179,6 +180,10 @@ export async function parseWorkbook(
     if (eIdx >= 0 && !usedEmailColumn) usedEmailColumn = headers[eIdx]
     if (noIdx >= 0 && !usedEmpNoColumn) usedEmpNoColumn = headers[noIdx]
 
+    const columns = headers.flatMap((key, i) =>
+      !key || i === nIdx || i === eIdx || i === noIdx ? [] :
+        [{ key, value: separator.test(key) ? '' : '0', bold: false }])
+    const hasIncomeColumns = [...classify(columns).fields.values()].includes('income')
     for (const r of rows.slice(headerIdx + 1)) {
       if (r.every((c) => c === '')) continue
       const name = (r[nIdx] ?? '').trim()
@@ -188,7 +193,7 @@ export async function parseWorkbook(
         if (i === nIdx || i === eIdx || !h) return
         const bold = /^<b>/i.test((rawHeaders[i] ?? '').trim()) || BOLD_KEYWORDS.test(h)
         const value = (r[i] ?? '').trim()
-        if (!value && !bold) return
+        if (!value && !bold && !separator.test(h)) return
         items.push({ key: h, value, bold })
       })
       employees.push({
@@ -198,6 +203,7 @@ export async function parseWorkbook(
         email,
         valid: EMAIL_RE.test(email),
         items,
+        hasIncomeColumns,
         sheetEmail: email,
         empNo: noIdx >= 0 ? (r[noIdx] ?? '').trim() : '',
       })

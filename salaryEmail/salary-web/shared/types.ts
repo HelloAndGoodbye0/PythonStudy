@@ -18,6 +18,8 @@ export interface Employee {
   /** 邮箱格式是否合法 */
   valid: boolean
   items: SalaryItem[]
+  /** 区分收入明细全部空白和仅提供合计的工资表。 */
+  hasIncomeColumns?: boolean
   emailSource?: EmailSource
   /** 表格里自带的邮箱，通讯录匹配失败时的兜底 */
   sheetEmail?: string
@@ -186,6 +188,7 @@ export interface MonthSnapshot {
 }
 
 export interface CheckReport {
+  classifications?: {sheet:string; structured:boolean; income:string[]; deduction:string[]; other:string[]; summary:string[]}[]
   changes?: Comparison[]
   /** 没有 error 级问题 */
   ok: boolean

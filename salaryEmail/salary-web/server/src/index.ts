@@ -484,7 +484,7 @@ app.post(
     if (!emp || !store.batch || store.batch.revision !== revision) throw Error('工资表已变化，请重新预览')
     if (!s.smtpPass || !EMAIL_RE.test(s.smtpUser) || to !== s.smtpUser || confirmed !== true)
       throw Error('测试工资条仅允许确认后发送给当前发件邮箱')
-    const balance = payroll(emp.items)
+    const balance = payroll(emp.items, emp.hasIncomeColumns)
     if (balance.error) throw Error(balance.error)
     const subject = subjectOf(emp, s)
     const transport = createTransport(s)

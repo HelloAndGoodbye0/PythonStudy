@@ -57,6 +57,17 @@ const warns = computed(() => report.value?.issues.filter((i) => i.level === 'war
         </span>
       </div>
 
+      <details v-if="report.classifications?.length" class="categories">
+        <summary>工资项目自动分类 · 查看收入与扣款</summary>
+        <section v-for="entry in report.classifications" :key="entry.sheet">
+          <b>{{entry.sheet}}</b>
+          <span class="mini muted">{{entry.structured ? '按应发合计、减、实发总计分区' : '未识别完整分隔标识，仅按已知扣款名称计算'}}</span>
+          <p>收入项目（{{entry.income.length}}） {{entry.income.join('、') || '未识别'}}</p>
+          <p>扣款项目（{{entry.deduction.length}}） {{entry.deduction.join('、') || '未识别'}}</p>
+          <p v-if="entry.summary.length">汇总项目　{{entry.summary.join('、')}}</p>
+          <p v-if="entry.other.length">其他信息（不计入扣款） {{entry.other.join('、')}}</p>
+        </section>
+      </details>
       <ComparisonTable :report="report" :masked="masked"/>
       <div id="check-errors" v-if="errors.length" class="alerts" style="border-color: #fecaca; background: #fef2f2; color: #b91c1c">
         <b>必须处理（{{ errors.length }}）</b>
@@ -78,4 +89,9 @@ const warns = computed(() => report.value?.issues.filter((i) => i.level === 'war
 <style scoped>
 .check-inline{padding-top:12px;border-top:1px solid var(--border)}
 .check-stats{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.categories{margin:12px 0;padding:12px 16px;border:1px solid var(--border);border-radius:10px;font-size:14px}
+.categories summary{cursor:pointer;font-weight:600;color:var(--primary)}
+.categories section{margin-top:12px;line-height:1.7;overflow-wrap:anywhere}
+.categories b{margin-right:12px}
+.categories p{margin:4px 0}
 </style>
