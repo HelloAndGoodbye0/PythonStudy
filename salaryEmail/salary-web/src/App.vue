@@ -98,11 +98,15 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 
 const sections = [
-  {id:'send', title:'工资发送'},
   {id:'contacts',title:'员工管理',icon:'users'},
+  {id:'send',title:'工资发送',icon:'send'},
+] as const
+const currentSection = computed(() => tab.value === 'contacts' ? 'contacts' : 'send')
+const payrollPages = [
+  {id:'send',title:'发送工资条'},
   {id:'logs',title:'发送日志'},
   {id:'history',title:'批次与审计'},
-  {id:'settings',title:'系统设置'}
+  {id:'settings',title:'邮件设置'}
 ] as const
 const today=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})
 const masked=ref(false)
@@ -306,8 +310,8 @@ async function doLogout() {
       <div class="shell">
         <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪邮</div>
         <nav aria-label="主导航">
-          <button v-for="entry in sections" :disabled="stage>=4" :key="entry.id" :class="{active:tab===entry.id}" :aria-current="tab===entry.id?'page':undefined" @click="navigate(entry.id)">
-            <Icon :name="'icon' in entry ? entry.icon : entry.id"/>{{entry.title}}
+          <button v-for="entry in sections" :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+            <Icon :name="entry.icon"/>{{entry.title}}
           </button>
         </nav>
         <div class="account">
@@ -318,9 +322,15 @@ async function doLogout() {
     </header>
     <main class="shell" :class="{masked}">
       <div class="page-title">
-        <h1>{{sections.find(x=>x.id===tab)?.title}}</h1>
+        <h1>{{sections.find(x=>x.id===currentSection)?.title}}</h1>
         <span><Icon name="calendar" :size="16"/>{{today}}</span>
       </div>
+      <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资发送子导航">
+        <button v-for="page in payrollPages" :key="page.id" :disabled="stage>=4"
+          :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
+          <Icon :name="page.id" :size="16"/>{{page.title}}
+        </button>
+      </nav>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
       <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资发送'}}</b>
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
@@ -460,7 +470,7 @@ async function doLogout() {
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"
-      @saved="loadEmployees(); notify('设置已保存，请返回工资发送选择员工')"
+      @saved="loadEmployees(); notify('设置已保存，请回到「发送工资条」选择员工')"
     />
 
     </main>

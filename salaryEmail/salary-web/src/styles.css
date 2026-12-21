@@ -546,3 +546,13 @@ nav button:disabled{cursor:default;opacity:.65}
 .review-actions.step-actions{padding:14px 18px;border-radius:12px;gap:10px}
 @media(max-width:950px){.walk{justify-content:space-between}.walk span+span:before{display:none}}
 @media(max-width:700px){.guide-line{align-items:stretch;flex-direction:column}.review-actions{flex-wrap:wrap;gap:8px}.review-actions .btn{width:100%}}
+
+.payroll-nav{margin:0 0 18px;gap:4px;padding:5px;width:fit-content;max-width:100%;background:white;border:1px solid var(--border);border-radius:12px}
+.payroll-nav button{justify-content:center;height:36px;padding:0 18px;border-radius:8px}
+.payroll-nav [aria-current=page]{background:#e1f5f0;color:#076e60;font-weight:650}
+@media(max-width:760px){
+  .topbar nav button{flex:1;justify-content:center}
+  .payroll-nav{width:100%;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin-bottom:14px}
+  .payroll-nav button{font-size:13px;padding:0 2px}
+}
+@media(max-width:370px){.payroll-nav button{font-size:12px;padding:0}}

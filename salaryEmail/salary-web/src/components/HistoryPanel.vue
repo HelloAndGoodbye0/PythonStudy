@@ -94,7 +94,7 @@ function amount(text: string) {
 const operations: Record<string, string> = {
   'POST /auth/login': '登录请求',
   'POST /auth/logout': '退出登录',
-  'PUT /settings': '保存系统设置',
+  'PUT /settings': '保存邮件设置',
   'POST /settings/test': '发送测试邮件',
   'POST /import': '导入工资表',
   'DELETE /employees': '移除当前工资表',

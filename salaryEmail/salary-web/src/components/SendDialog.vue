@@ -148,7 +148,7 @@ async function cancel() {
               />我确认要重复发送给这些员工</label
             >
           </div>
-          <p v-if="!smtpReady" class="alerts">尚未配置发件邮箱及授权码，请先到系统设置中填写。</p>
+          <p v-if="!smtpReady" class="alerts">尚未配置发件邮箱及授权码，请先到邮件设置中填写。</p>
           <p v-if="unresolved" class="alerts">所选人员中有发送中或结果未知的记录，请返回核实后再发送。</p>
           <p v-if="!report && !failure">正在检查整张工资表…</p>
           <div v-if="report?.issues.length" class="alerts">
