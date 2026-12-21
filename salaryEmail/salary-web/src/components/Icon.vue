@@ -17,7 +17,8 @@ const icons:Record<string,string>={
  inbox:'M3 14 6 5h12l3 9v5H3ZM3 14h5l2 2h4l2-2h5',
  eye:'M2 12Q12-3 22 12 12 27 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
  hidden:'M3 3l18 18M5 6Q1 10 2 12q6 9 14 6M9 5q8-2 13 7l-3 4',
- refresh:'M4 11a8 8 0 0 1 14-4l2 2m0-6v6h-6M20 13a8 8 0 0 1-14 4l-2-2m0 6v-6h6',
+  refresh:'M4 11a8 8 0 0 1 14-4l2 2m0-6v6h-6M20 13a8 8 0 0 1-14 4l-2-2m0 6v-6h6',
+  wallet:'M3 7q0-2 2-2h12q2 0 2 2v2M3 7v10q0 2 2 2h14q2 0 2-2v-3M3 11h18M16 14h2',
 }
 </script>
 <template><svg aria-hidden="true" :width="size||18" :height="size||18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="icons[name]"/></svg></template>

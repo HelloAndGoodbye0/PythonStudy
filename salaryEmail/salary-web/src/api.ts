@@ -11,6 +11,7 @@ import type {
   SettingsView,
   SyncState,
 } from '../shared/types'
+import type { PayrollRun, SalaryProfile } from '../shared/salary'
 
 export async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
@@ -154,6 +155,44 @@ export const api = {
     }),
 
   logs: () => req<{ logs: LogEntry[] }>('/api/logs'),
+
+  /** 薪资管理系统 */
+  payrollMonths: () => req<{ months: string[] }>('/api/payroll/months'),
+  payrollProfiles: () => req<{ profiles: SalaryProfile[] }>('/api/payroll/profiles'),
+  savePayrollProfile: (profile: Record<string, unknown>) =>
+    req<{ ok: boolean; profile: SalaryProfile }>('/api/payroll/profiles', {
+      method: 'POST',
+      body: JSON.stringify(profile),
+    }),
+  removePayrollProfile: (employeeId: string, effectiveFrom: string) =>
+    req<{ ok: boolean }>(`/api/payroll/profiles/${encodeURIComponent(employeeId)}/${encodeURIComponent(effectiveFrom)}`, {
+      method: 'DELETE',
+    }),
+  payrollRuns: (month?: string) =>
+    req<{ runs: PayrollRun[] }>('/api/payroll/runs' + (month ? '?month=' + encodeURIComponent(month) : '')),
+  generatePayroll: (month: string, newVersion = false) =>
+    req<PayrollRun & { reused: boolean }>('/api/payroll/generate', {
+      method: 'POST',
+      body: JSON.stringify({ month, newVersion }),
+    }),
+  payrollRun: (id: string) => req<PayrollRun>('/api/payroll/runs/' + encodeURIComponent(id)),
+  adjustPayroll: (id: string, body: { employeeId: string; key: string; amount: string; reason: string }) =>
+    req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/adjust', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  removePayrollAdjustment: (id: string, body: { employeeId: string; key: string }) =>
+    req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/adjust/remove', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  lockPayroll: (id: string) =>
+    req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/lock', { method: 'POST' }),
+  usePayroll: (id: string) =>
+    req<{ ok: boolean; month: string; version: number; count: number; revision: string }>(
+      '/api/payroll/runs/' + encodeURIComponent(id) + '/use',
+      { method: 'POST' },
+    ),
 }
 
 export const exportLogUrl = '/api/logs/export'

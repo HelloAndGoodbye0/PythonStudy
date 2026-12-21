@@ -12,6 +12,7 @@ import SendDialog from './components/SendDialog.vue'
 import LogPanel from './components/LogPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import AttendancePanel from './components/AttendancePanel.vue'
+import PayrollPanel from './components/PayrollPanel.vue'
 import ContactsPanel from './components/ContactsPanel.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
 import CheckPanel from './components/CheckPanel.vue'
@@ -79,7 +80,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'attendance' | 'history' | 'send' | 'logs' | 'contacts' | 'settings'
+type Tab = 'attendance' | 'payroll' | 'history' | 'send' | 'logs' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -101,9 +102,10 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 const sections = [
   {id:'contacts',title:'员工管理',icon:'users'},
   {id:'attendance',title:'考勤管理',icon:'clock'},
+  {id:'payroll',title:'薪资管理',icon:'wallet'},
   {id:'send',title:'工资发送',icon:'send'},
 ] as const
-const currentSection = computed(() => tab.value === 'contacts' || tab.value === 'attendance' ? tab.value : 'send')
+const currentSection = computed(() => ['contacts', 'attendance', 'payroll'].includes(tab.value) ? tab.value : 'send')
 const payrollPages = [
   {id:'send',title:'发送工资条'},
   {id:'logs',title:'发送日志'},
@@ -344,6 +346,11 @@ async function doLogout() {
       </div>
       <template v-if="stage<=3">
       <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>还没设置发件邮箱。可以先导入、预览和模拟，正式发送前再配置。<button class="text-btn" @click="openSettings">去设置邮箱 →</button></div>
+      <div v-if="stage===1" class="guide-line">
+        <div><b>推荐：从薪资管理系统选择工资条</b>
+          <p>工资邮件发送系统不再上传表格；选择已锁定工资条后直接核对发送。下方导入入口仅用于兼容历史数据。</p></div>
+        <button class="btn primary" @click="navigate('payroll')">去选择工资条 →</button>
+      </div>
       <button class="btn" v-if="stage===1&&batch" @click="step(2)">继续处理 {{source}} →</button>
       <ImportPanel v-show="stage===1" :replace-mode="stage===1" :imported-at="importedAt"
         :source="source"
@@ -469,6 +476,7 @@ async function doLogout() {
     <HistoryPanel v-else-if="tab === 'history'" :masked="masked" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
     <AttendancePanel v-else-if="tab === 'attendance'" />
+    <PayrollPanel v-else-if="tab === 'payroll'" @loaded="step(2); loadEmployees(); notify('工资条已载入，请核对后发送')" />
     <ContactsPanel v-else-if="tab === 'contacts'" @changed="loadEmployees" />
     <SettingsPanel
       v-else

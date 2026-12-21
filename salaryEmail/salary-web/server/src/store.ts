@@ -13,6 +13,7 @@ import type {
   Schedule,
   SendStatus,
 } from '../../shared/types'
+import type { PayrollRun, SalaryProfile } from '../../shared/salary'
 
 const DB_FILE = path.join(DATA_DIR, 'db.json')
 
@@ -113,7 +114,24 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   CREATE TABLE IF NOT EXISTS audit(time TEXT, actor TEXT, action TEXT, batch TEXT);
   CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS runs(due TEXT PRIMARY KEY, batch TEXT, result TEXT);
+  CREATE TABLE IF NOT EXISTS salary_profiles(
+    employee_id TEXT NOT NULL, effective_from TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY(employee_id, effective_from)
+  );
+  CREATE TABLE IF NOT EXISTS salary_runs(
+    id TEXT PRIMARY KEY, month TEXT NOT NULL, version INTEGER NOT NULL,
+    status TEXT NOT NULL, data TEXT NOT NULL
+  );
   COMMIT;`)
+// 每位员工只保留最新一份薪资档案（兼容旧的多版本数据）
+sql.exec(`DELETE FROM salary_profiles WHERE rowid NOT IN (
+  SELECT rowid FROM (
+    SELECT rowid, ROW_NUMBER() OVER (
+      PARTITION BY employee_id
+      ORDER BY COALESCE(json_extract(data, '$.updatedAt'), '') DESC, effective_from DESC
+    ) AS rn FROM salary_profiles
+  ) WHERE rn = 1
+)`)
 function transaction<T>(fn: () => T) {
   sql.exec('BEGIN IMMEDIATE')
   try {
@@ -450,6 +468,44 @@ export const store = {
       if (!best || k > monthKey(best.month)) best = s
     }
     return best
+  },
+
+  // ---------------- 薪资管理 ----------------
+  lockedAttendanceMonths(): string[] {
+    return sql
+      .prepare("SELECT period FROM attendance WHERE json_extract(data,'$.locked') IS NOT NULL ORDER BY period DESC")
+      .all()
+      .map((r) => String(r.period))
+  },
+  payrollProfiles(): SalaryProfile[] {
+    return sql
+      .prepare('SELECT data FROM salary_profiles ORDER BY effective_from DESC, employee_id')
+      .all()
+      .map((r) => JSON.parse(String(r.data)))
+  },
+  savePayrollProfile(profile: SalaryProfile) {
+    sql.prepare('DELETE FROM salary_profiles WHERE employee_id=?').run(profile.employeeId)
+    sql
+      .prepare('INSERT OR REPLACE INTO salary_profiles VALUES(?,?,?)')
+      .run(profile.employeeId, profile.effectiveFrom, JSON.stringify(profile))
+  },
+  removePayrollProfile(employeeId: string, effectiveFrom: string) {
+    sql.prepare('DELETE FROM salary_profiles WHERE employee_id=? AND effective_from=?').run(employeeId, effectiveFrom)
+  },
+  payrollRuns(month?: string): PayrollRun[] {
+    const rows = month
+      ? sql.prepare('SELECT data FROM salary_runs WHERE month=? ORDER BY version DESC').all(month)
+      : sql.prepare('SELECT data FROM salary_runs ORDER BY month DESC, version DESC').all()
+    return rows.map((r) => JSON.parse(String(r.data)))
+  },
+  payrollRun(id: string): PayrollRun | undefined {
+    const row = sql.prepare('SELECT data FROM salary_runs WHERE id=?').get(id)
+    return row ? JSON.parse(String(row.data)) : undefined
+  },
+  savePayrollRun(run: PayrollRun) {
+    sql
+      .prepare('INSERT OR REPLACE INTO salary_runs VALUES(?,?,?,?,?)')
+      .run(run.id, run.month, run.version, run.status, JSON.stringify(run))
   },
 
   find(id: string) {

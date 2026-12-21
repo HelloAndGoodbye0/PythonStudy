@@ -1,0 +1,544 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { api, req } from '../api'
+import { METHODS, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
+import type { View as AttendanceView } from '../../shared/attendance'
+import type { Contact } from '../../shared/types'
+import SalaryProfileEditor from './SalaryProfileEditor.vue'
+import Icon from './Icon.vue'
+
+type Page = 'profiles' | 'generate' | 'history'
+const page = ref<Page>('profiles')
+const busy = ref(false)
+const error = ref('')
+const message = ref('')
+const profiles = ref<SalaryProfile[]>([])
+const contacts = ref<Contact[]>([])
+const months = ref<string[]>([])
+const runs = ref<PayrollRun[]>([])
+const month = ref('')
+const run = ref<PayrollRun | null>(null)
+const attendance = ref<AttendanceView | null>(null)
+const emit = defineEmits<{ (e: 'loaded'): void }>()
+
+const yuan = (cents: number) => (cents / 100).toFixed(2)
+const money = (cents: number) => (cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const query = ref('')
+const department = ref('')
+const status = ref('')
+const newFor = ref('')
+const pageNo = ref(1)
+const size = 12
+const expanded = ref(new Set<string>())
+const editor = ref<{ contact: Contact; profile: SalaryProfile | null; mode: 'create' | 'edit' } | null>(null)
+const adjustForm = ref({ employeeId: '', key: '', amount: '', reason: '' })
+const monthRuns = computed(() => runs.value.filter((r) => r.month === month.value))
+
+function profileOf(contact: { id: string }) {
+  return profiles.value
+    .filter((p) => p.employeeId === contact.id)
+    .sort(
+      (a, b) =>
+        (b.updatedAt || '').localeCompare(a.updatedAt || '') || b.effectiveFrom.localeCompare(a.effectiveFrom),
+    )[0]
+}
+function deductionTotal(p: SalaryProfile) {
+  return p.deductions.reduce((n, d) => n + d.amountCents, 0)
+}
+const filtered = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  return contacts.value.filter((c) => {
+    const set = !!profileOf(c)
+    return (
+      (!department.value || c.department === department.value) &&
+      (!status.value || (status.value === 'set' ? set : !set)) &&
+      [c.name, c.empNo, c.department, c.email].some((v) => v?.toLowerCase().includes(term))
+    )
+  })
+})
+const tabs = computed(() => [
+  { id: '', label: '全部员工', count: contacts.value.length },
+  { id: 'set', label: '已建档案', count: contacts.value.filter((c) => !!profileOf(c)).length },
+  { id: 'unset', label: '待建档案', count: contacts.value.filter((c) => !profileOf(c)).length },
+])
+const departments = computed(() => [...new Set(contacts.value.map((c) => c.department).filter(Boolean))])
+const summary = computed(() => attendance.value?.analysis.summary ?? [])
+const missingProfiles = computed(() => summary.value.filter((a) => !profileOf({ id: a.id } as Contact)))
+const totals = computed(() => ({
+  people: summary.value.length,
+  expected: summary.value.reduce((n, a) => n + a.expected, 0),
+  present: summary.value.reduce((n, a) => n + a.present, 0),
+  pending: summary.value.reduce((n, a) => n + a.pending, 0),
+}))
+const readyToGenerate = computed(() => !!month.value && !!attendance.value?.period.locked && !missingProfiles.value.length)
+
+watch([query, department, status], () => (pageNo.value = 1))
+watch(month, () => void loadAttendance())
+watch(contacts, (list) => { if (!newFor.value && list.length) newFor.value = list[0].id })
+
+async function loadAttendance() {
+  if (!month.value) {
+    attendance.value = null
+    return
+  }
+  try {
+    attendance.value = await req<AttendanceView>('/api/attendance/' + month.value)
+  } catch {
+    attendance.value = null
+  }
+}
+
+async function load() {
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    const [p, c, m, r] = await Promise.all([
+      api.payrollProfiles(),
+      api.payrollMonths(),
+      api.payrollRuns(),
+      api.contacts(),
+    ])
+    profiles.value = p.profiles
+    months.value = c.months
+    runs.value = m.runs
+    contacts.value = r.contacts
+    if (!month.value && months.value.length) month.value = months.value[0]
+    if (!newFor.value && r.contacts.length) newFor.value = r.contacts[0].id
+    await loadAttendance()
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function startEditor(contact: Contact, mode: 'create' | 'edit', profile: SalaryProfile | null = profileOf(contact) ?? null) {
+  error.value = message.value = ''
+  editor.value = { contact, profile, mode }
+}
+function addProfile() {
+  const contact = contacts.value.find((c) => c.id === newFor.value) || contacts.value[0]
+  if (!contact) return
+  const current = profileOf(contact)
+  startEditor(contact, current ? 'edit' : 'create', current ?? null)
+}
+async function saveProfile(body: Record<string, unknown>) {
+  if (!editor.value) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    await api.savePayrollProfile(body)
+    const target = editor.value.contact
+    editor.value = null
+    profiles.value = (await api.payrollProfiles()).profiles
+    message.value = `已保存 ${target.name} 的薪资档案，请到「② 根据出勤计算」重新生成工资条`
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function removeProfile(p: SalaryProfile) {
+  if (!confirm(`删除 ${p.name} ${p.effectiveFrom} 生效的薪资档案？`)) return
+  try {
+    await api.removePayrollProfile(p.employeeId, p.effectiveFrom)
+    profiles.value = (await api.payrollProfiles()).profiles
+  } catch (e: any) {
+    error.value = e.message
+  }
+}
+function toggle(id: string) {  const next = new Set(expanded.value)
+  next.has(id) ? next.delete(id) : next.add(id)
+  expanded.value = next
+}
+
+async function generate(newVersion = false) {
+  if (!month.value) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    const next = await api.generatePayroll(month.value, newVersion)
+    run.value = next
+    page.value = 'generate'
+    message.value = next.reused ? '已载入本月草稿，可继续核对' : `已生成 ${next.month} 第 ${next.version} 版草稿`
+    runs.value = (await api.payrollRuns()).runs
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function openRun(id: string) {
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    run.value = await api.payrollRun(id)
+    month.value = run.value.month
+    page.value = 'generate'
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function adjust() {
+  if (!run.value) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    await api.adjustPayroll(run.value.id, adjustForm.value)
+    run.value = await api.payrollRun(run.value.id)
+    adjustForm.value = { employeeId: '', key: '', amount: '', reason: '' }
+    message.value = '调整已保存，工资条已重新计算'
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function removeAdjustment(row: PayrollRow, key: string) {
+  if (!run.value) return
+  if (!confirm(`撤销 ${row.name} 的调整项「${key}」？`)) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    await api.removePayrollAdjustment(run.value.id, { employeeId: row.employeeId, key })
+    run.value = await api.payrollRun(run.value.id)
+    message.value = '调整项已撤销，工资条已重新计算'
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function lock() {
+  if (!run.value || !confirm('确认锁定本期工资条？锁定后需生成新版本才能修改。')) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    await api.lockPayroll(run.value.id)
+    run.value = await api.payrollRun(run.value.id)
+    runs.value = (await api.payrollRuns()).runs
+    message.value = '工资条已锁定，可以交给工资邮件发送系统'
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function use() {
+  if (!run.value || !confirm('将本期工资条载入工资邮件发送系统？当前待发送工资表会被替换。')) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    const r = await api.usePayroll(run.value.id)
+    message.value = `已载入 ${r.count} 人工资条，请到「工资发送」核对并发送`
+    emit('loaded')
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="card directory payroll">
+    <div class="panel-head">
+      <div>
+        <h3>薪资管理</h3>
+        <small>出勤管理系统锁定数据 → 薪资管理系统计算工资条 → 工资邮件发送系统选择工资条</small>
+      </div>
+      <span class="spacer" />
+      <button class="btn sm" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
+      <template v-if="page === 'profiles'">
+        <select v-model="newFor" class="new-employee" aria-label="选择新增薪资档案的员工">
+          <option value="">选择员工…</option>
+          <option v-for="c in contacts" :key="c.id" :value="c.id">{{ c.name }} · {{ c.empNo }}</option>
+        </select>
+        <button class="btn primary" :disabled="busy || !contacts.length" @click="addProfile">＋ 新增薪资档案</button>
+      </template>
+    </div>
+
+    <div class="tabs main-tabs" role="tablist" aria-label="薪资管理步骤">
+      <button v-for="(label, id) in { profiles: '① 维护薪资档案', generate: '② 根据出勤计算', history: '③ 历史版本' } as const"
+        :key="id" role="tab" :aria-pressed="page === id" @click="page = id">{{ label }}</button>
+    </div>
+
+    <div v-if="error" class="alerts" role="alert" style="margin-top:14px">{{ error }}</div>
+    <div v-if="message" class="notice" role="status" style="margin-top:14px">{{ message }}</div>
+
+    <template v-if="page === 'profiles'">
+      <div class="metrics payroll-metrics">
+        <button disabled><i><Icon name="users" :size="22" /></i><span>员工总数<strong>{{ contacts.length }}<small>人</small></strong></span></button>
+        <button disabled class="success"><i><Icon name="wallet" :size="22" /></i><span>已建档案<strong>{{ tabs[1].count }}<small>人</small></strong></span></button>
+        <button disabled class="pending"><i><Icon name="alert" :size="22" /></i><span>待建档案<strong>{{ tabs[2].count }}<small>人</small></strong></span></button>
+        <button disabled><i><Icon name="calendar" :size="22" /></i><span>已锁定出勤<strong>{{ months.length }}<small>个月</small></strong></span></button>
+      </div>
+      <div class="tabs" role="group" aria-label="档案状态筛选">
+        <button v-for="t in tabs" :key="t.id" :aria-pressed="status === t.id" @click="status = t.id">{{ t.label }} <span>{{ t.count }}</span></button>
+      </div>
+      <div class="filters">
+        <label class="search"><Icon name="search" /><input v-model="query" type="text" placeholder="搜索姓名、工号或部门" aria-label="搜索员工" /></label>
+        <select v-model="department" aria-label="按部门筛选"><option value="">全部部门</option>
+          <option v-for="n in departments" :key="n">{{ n }}</option></select>
+        <button v-if="query || department || status" class="text-btn" @click="query = department = status = ''">清空筛选</button>
+        <span class="spacer" /><span class="mini muted">共 {{ filtered.length }} 人</span>
+      </div>
+
+      <div v-if="filtered.length" class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th>基本工资</th><th>岗位 / 津贴</th><th>全勤奖</th><th>固定扣款</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <template v-for="c in filtered.slice((pageNo - 1) * size, pageNo * size)" :key="c.id">
+              <tr>
+                <td class="who"><div class="identity"><span class="avatar" aria-hidden="true">{{ c.name.slice(0, 1) }}</span>
+                  <div><b>{{ c.name }}</b><small>{{ c.empNo }}</small></div></div></td>
+                <td class="unit" data-label="部门">{{ c.department || '—' }}</td>
+                <template v-if="profileOf(c)">
+                  <td data-label="计薪方式">{{ METHODS[profileOf(c)!.method] }}</td>
+                  <td class="money" data-label="基本工资">{{ money(profileOf(c)!.baseCents) }}</td>
+                  <td class="money" data-label="岗位 / 津贴">{{ money(profileOf(c)!.positionCents) }} / {{ money(profileOf(c)!.allowanceCents) }}</td>
+                  <td class="money" data-label="全勤奖">{{ money(profileOf(c)!.fullAttendanceCents) }}</td>
+                  <td class="money" data-label="固定扣款">{{ money(deductionTotal(profileOf(c)!)) }}</td>
+                  <td class="state" data-label="状态"><span class="badge success">已设置</span></td>
+                  <td class="actions">
+                    <button class="text-btn" @click="startEditor(c, 'edit')">编辑</button>
+                    <button class="text-btn remove" @click="removeProfile(profileOf(c)!)">删除</button>
+                  </td>
+                </template>
+                <template v-else>
+                  <td colspan="5" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
+                  <td class="state" data-label="状态"><span class="badge warn">待设置</span></td>
+                  <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button></td>
+                </template>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="empty">{{ busy ? '正在读取薪资档案…' : contacts.length ? '没有符合条件的员工' : '还没有员工，请先到「员工管理」创建员工档案' }}</div>
+      <div class="toolbar" v-if="filtered.length > size">
+        第 {{ pageNo }} / {{ Math.ceil(filtered.length / size) }} 页<span class="spacer" />
+        <button class="btn sm" :disabled="pageNo === 1" @click="pageNo--">上一页</button>
+        <button class="btn sm" :disabled="pageNo * size >= filtered.length" @click="pageNo++">下一页</button>
+      </div>
+      <p class="mini muted tip">每位员工维护一份薪资档案；修改后到「② 根据出勤计算」重新生成工资条，即按最新档案计算。已生成的历史工资条保留各自快照。</p>
+    </template>
+
+    <template v-else-if="page === 'generate'">
+      <div class="guide-line">
+        <div>
+          <b>选择已锁定出勤数据的月份，系统按薪资档案计算工资条</b>
+          <p>出勤数据由「考勤管理」锁定产生；缺少薪资档案的员工会被拦下，建档后再生成。</p>
+        </div>
+        <label class="month-pick">工资月份
+          <select v-model="month">
+            <option value="">请选择</option>
+            <option v-for="m in months" :key="m" :value="m">{{ m }}</option>
+          </select>
+        </label>
+      </div>
+      <div v-if="!month" class="empty">请选择已锁定出勤数据的月份。</div>
+      <template v-else>
+        <div class="metrics payroll-metrics">
+          <button disabled><i><Icon name="users" :size="22" /></i><span>出勤人数<strong>{{ totals.people }}<small>人</small></strong></span></button>
+          <button disabled class="success"><i><Icon name="check" :size="22" /></i><span>实到 / 应出勤<strong>{{ totals.present }}<small>/ {{ totals.expected }} 天</small></strong></span></button>
+          <button disabled class="pending"><i><Icon name="alert" :size="22" /></i><span>待核对异常<strong>{{ totals.pending }}<small>项</small></strong></span></button>
+          <button disabled><i><Icon name="calendar" :size="22" /></i><span>来源出勤<strong>{{ attendance?.period.locked ? 'V' + attendance.period.version : '未锁定' }}</strong></span></button>
+        </div>
+        <div v-if="!attendance?.period.locked" class="alerts">
+          该月出勤数据尚未锁定，请先在「考勤管理」核对异常并锁定。
+        </div>
+        <div v-else-if="missingProfiles.length" class="alerts">
+          以下员工缺少 {{ month }} 前生效的薪资档案，请先到「维护薪资档案」建档：
+          <ul><li v-for="a in missingProfiles" :key="a.id">{{ a.name }}（{{ a.empNo }}）</li></ul>
+        </div>
+        <div class="payroll-actions">
+          <span class="mini muted" v-if="attendance?.period.locked">
+            出勤 V{{ attendance.period.version }} · 锁定于 {{ attendance.period.locked ? new Date(attendance.period.locked).toLocaleString('zh-CN') : '—' }}
+          </span>
+          <span class="spacer" />
+          <button class="btn" :disabled="busy || !month || !monthRuns.some(r => r.status === 'locked')" @click="generate(true)">生成新版本</button>
+          <button class="btn primary" :disabled="busy || !readyToGenerate" @click="generate(false)">
+            <Icon name="wallet" :size="16" />根据出勤生成工资条
+          </button>
+        </div>
+
+        <div v-if="!run" class="empty">核对上方出勤数据后，点击「根据出勤生成工资条」。</div>
+        <template v-else>
+          <div class="run-head">
+            <div>
+              <b>{{ run.month }} · 第 {{ run.version }} 版</b>
+              <span class="badge" :class="run.status === 'locked' ? 'success' : 'pending'">{{ run.status === 'locked' ? '已锁定' : '草稿' }}</span>
+              <small>来源出勤 V{{ run.source.version }} · 锁定于 {{ new Date(run.source.locked).toLocaleString('zh-CN') }}</small>
+            </div>
+            <div class="run-actions">
+              <button v-if="run.status === 'draft'" class="btn primary" :disabled="busy" @click="lock">锁定工资条</button>
+              <button v-else class="btn primary" :disabled="busy" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="grid">
+              <thead><tr><th>员工</th><th>计薪方式</th><th>出勤（实/应）</th><th>应发</th><th>扣款</th><th>实发</th><th>明细</th></tr></thead>
+              <tbody>
+                <template v-for="row in run.rows" :key="row.employeeId">
+                  <tr>
+                    <td class="who"><div class="identity"><span class="avatar" aria-hidden="true">{{ row.name.slice(0, 1) }}</span>
+                      <div><b>{{ row.name }}</b><small>{{ row.empNo }} · {{ row.department }}</small></div></div></td>
+                    <td data-label="计薪方式">{{ METHODS[row.profile.method] }}</td>
+                    <td data-label="出勤（实/应）">{{ row.attendance.present }} / {{ row.attendance.expected }} 天<small>缺勤 {{ (row.attendance.absent / 60).toFixed(1) }} 小时</small></td>
+                    <td class="money" data-label="应发">{{ row.gross }}</td>
+                    <td class="money" data-label="扣款">{{ row.deduction }}</td>
+                    <td class="money" data-label="实发"><b>{{ row.net }}</b></td>
+                    <td class="actions"><button class="text-btn" @click="toggle(row.employeeId)">{{ expanded.has(row.employeeId) ? '收起' : '查看明细' }}</button></td>
+                  </tr>
+                  <tr v-if="expanded.has(row.employeeId)" class="history">
+                    <td colspan="7">
+                      <div class="detail-grid">
+                        <div v-for="item in row.items" :key="item.key" class="detail"><span>{{ item.key }}</span><b>{{ item.value || '—' }}</b></div>
+                      </div>
+                      <div v-if="row.adjustments.length" class="mini muted adjust-list">
+                        调整项：
+                        <span v-for="a in row.adjustments" :key="a.key" class="adjust-item">
+                          {{ a.key }} {{ yuan(a.amountCents) }} 元（{{ a.reason }}）
+                          <button v-if="run.status === 'draft'" class="text-btn remove" :disabled="busy" @click="removeAdjustment(row, a.key)">撤销</button>
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="run.status === 'draft'" class="card adjust-card">
+            <h3>财务调整项</h3>
+            <div class="grid-2">
+              <label class="field"><span>员工</span><select v-model="adjustForm.employeeId">
+                <option value="">请选择</option>
+                <option v-for="row in run.rows" :key="row.employeeId" :value="row.employeeId">{{ row.name }} · {{ row.empNo }}</option>
+              </select></label>
+              <label class="field"><span>项目名称</span><input v-model="adjustForm.key" type="text" maxlength="30" placeholder="如：绩效奖金 / 临时补扣" /></label>
+              <label class="field"><span>金额（元，负数表示扣款）</span><input v-model="adjustForm.amount" type="text" inputmode="decimal" placeholder="如：500 或 -200" /></label>
+              <label class="field"><span>调整原因</span><input v-model="adjustForm.reason" type="text" maxlength="200" placeholder="如：11 月绩效奖金" /></label>
+            </div>
+            <div class="toolbar"><span class="spacer" />
+              <button class="btn" :disabled="busy || !adjustForm.employeeId || !adjustForm.key || !adjustForm.amount || !adjustForm.reason" @click="adjust">保存调整</button>
+            </div>
+          </div>
+        </template>
+      </template>
+    </template>
+
+    <template v-else>
+      <div v-if="!runs.length" class="empty">还没有生成过工资条。</div>
+      <div v-else class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>工资月份</th><th>版本</th><th>状态</th><th>人数</th><th>来源出勤</th><th>时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in runs" :key="r.id">
+              <td><b>{{ r.month }}</b></td>
+              <td>V{{ r.version }}</td>
+              <td><span class="badge" :class="r.status === 'locked' ? 'success' : 'pending'">{{ r.status === 'locked' ? '已锁定' : '草稿' }}</span></td>
+              <td>{{ r.rows.length }} 人</td>
+              <td class="mini muted">V{{ r.source.version }}</td>
+              <td class="mini muted">{{ new Date(r.lockedAt || r.updatedAt).toLocaleString('zh-CN') }}</td>
+              <td class="actions">
+                <button class="text-btn" @click="openRun(r.id)">查看</button>
+                <button v-if="r.status === 'locked'" class="text-btn" @click="run = r; use()">发送</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <SalaryProfileEditor v-if="editor" :contact="editor.contact" :profile="editor.profile" :mode="editor.mode"
+      :default-month="month" :busy="busy" :error="error" @save="saveProfile" @cancel="editor = null" @clear-error="error = ''" />
+  </section>
+</template>
+
+<style scoped>
+.payroll small{display:block;color:var(--muted);margin-top:4px}
+.payroll .panel-head h3{margin:0}
+.payroll .new-employee{min-width:180px;max-width:220px}
+.tabs,.filters,.identity,.tabs button{display:flex;align-items:center}
+.main-tabs{margin-top:18px}
+.tabs{gap:24px;border-bottom:1px solid var(--border)}
+.tabs button{padding:12px 0;gap:7px;border:0;border-bottom:3px solid transparent;background:none;color:#58677b;cursor:pointer;font:inherit;font-size:14px}
+.tabs button[aria-pressed=true]{color:var(--primary);border-color:currentColor;font-weight:600}
+.tabs span{border-radius:12px;padding:2px 7px;font-size:12px;background:#eef2f6}
+.tabs button[aria-pressed=true] span,.notice,.avatar{background:#e5f6f1;color:#087264}
+.payroll-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:20px 0}
+.payroll-metrics button{padding:16px 20px}
+.payroll-metrics strong{font-size:24px}
+.filters{gap:14px;margin:18px 0;flex-wrap:wrap}
+.filters .search{width:min(340px,100%);flex:none}
+.filters .search input{width:100%;min-width:0;padding-left:34px}
+.filters select{max-width:100%}
+.notice{border-radius:9px;padding:10px 14px;font-size:14px}
+.identity{gap:10px}
+.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;font-weight:600;flex:none;font-size:15px}
+tr:nth-child(3n+2) .avatar{background:#edf1ff;color:#4264aa}
+tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
+.payroll .grid td{padding:15px 12px}
+.payroll td.who,.payroll td.unit{white-space:normal;overflow-wrap:anywhere;min-width:112px}
+.payroll .actions,.payroll th:last-child{text-align:right}
+.payroll td.money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.payroll .actions .text-btn{display:inline-flex;padding:6px}
+.payroll .actions .remove,.payroll .text-btn.remove{color:#ba4141;margin-left:8px}
+.payroll .tip{margin:16px 0 0}
+.history{background:#f7fbfc}
+.history td{padding:14px 16px}
+.history-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.history-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:8px 0;border-top:1px dashed #dce7ec;font-size:13px}
+.guide-line{margin-top:20px}
+.month-pick{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#456365;flex:none}
+.month-pick select{min-width:140px}
+.payroll-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 18px}
+.run-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#f7fbfc;border:1px solid #e2e9ee;border-radius:12px;padding:14px 18px;margin-bottom:14px}
+.run-head>b{margin-right:8px}
+.run-head .badge{margin-right:10px}
+.run-actions{display:flex;gap:8px}
+.adjust-card{margin-top:18px;padding:20px}
+.adjust-card h3{font-size:16px;margin-bottom:14px}
+.adjust-card .grid-2{gap:14px 16px}
+.adjust-card .field input,.adjust-card .field select{width:100%}
+.adjust-card .toolbar{margin:14px 0 0}
+.adjust-list{margin-top:6px;line-height:2}
+.adjust-item{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
+.adjust-item .text-btn{color:#ba4141}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 18px;margin-bottom:8px}
+.detail{display:flex;justify-content:space-between;gap:10px;color:#506175;font-size:13px}
+.detail b{color:#192c40;font-variant-numeric:tabular-nums}
+@media(max-width:850px){
+  .payroll .table-wrap{max-height:none;overflow:visible;border:0}
+  .payroll table,.payroll tbody{display:block}
+  .payroll thead{display:none}
+  .payroll tr{display:block;border:1px solid var(--border);padding:12px 14px;border-radius:12px;margin-bottom:12px}
+  .payroll .grid td{display:flex;align-items:baseline;gap:12px;padding:6px 0;border-bottom:1px dashed #e6edf2;white-space:normal;text-align:left}
+  .payroll .grid td:last-child{border-bottom:0}
+  .payroll .grid td[data-label]::before{content:attr(data-label);flex:none;width:96px;color:var(--muted);font-size:12px}
+  .payroll .grid td[data-label] small{display:inline;margin-left:6px}
+  .payroll .grid td.who{display:block;padding:0 0 10px}
+  .payroll .grid td.actions{justify-content:flex-end;padding-top:8px}
+  .payroll .grid td.unit[colspan]{display:block}
+  .payroll tr.history{background:#f7fbfc}
+  .payroll tr.history>td{display:block}
+  .payroll td.money{text-align:left}
+  .payroll-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .filters{gap:10px}.filters .search{width:100%}.tabs{gap:16px}
+  .payroll .panel-head{flex-wrap:wrap;justify-content:flex-start}
+  .payroll .panel-head>div{width:100%}
+  .history-row{gap:6px}
+}
+@media(max-width:600px){
+  .payroll-metrics{grid-template-columns:1fr}
+  .month-pick{align-items:stretch}
+  .run-head{align-items:stretch}
+  .run-actions .btn{width:100%}
+  .payroll-actions .btn{width:100%}
+}
+</style>

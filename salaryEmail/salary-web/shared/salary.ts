@@ -1,0 +1,177 @@
+import type { SalaryItem } from './types'
+
+export type SalaryMethod = 'fixed' | 'days' | 'hours'
+
+export interface SalaryDeduction {
+  key: string
+  amountCents: number
+}
+
+/** 员工薪资档案：按员工和生效月份保存，调薪时新增版本 */
+export interface SalaryProfile {
+  employeeId: string
+  empNo: string
+  name: string
+  department: string
+  effectiveFrom: string
+  method: SalaryMethod
+  baseCents: number
+  positionCents: number
+  allowanceCents: number
+  fullAttendanceCents: number
+  deductions: SalaryDeduction[]
+  note: string
+  updatedAt: string
+}
+
+export interface AttendanceSlice {
+  expected: number
+  present: number
+  days: number
+  worked: number
+  absent: number
+  lateCount: number
+  earlyCount: number
+  pending: number
+}
+
+export interface PayrollAdjustment {
+  employeeId: string
+  key: string
+  amountCents: number
+  reason: string
+}
+
+export interface PayrollRow {
+  employeeId: string
+  empNo: string
+  name: string
+  department: string
+  profile: SalaryProfile
+  attendance: AttendanceSlice
+  adjustments: PayrollAdjustment[]
+  items: SalaryItem[]
+  gross: string
+  deduction: string
+  net: string
+}
+
+export interface PayrollRun {
+  id: string
+  month: string
+  version: number
+  status: 'draft' | 'locked'
+  source: { month: string; version: number; locked: string }
+  standardMinutes: number
+  rows: PayrollRow[]
+  createdAt: string
+  updatedAt: string
+  lockedAt?: string
+}
+
+export const METHODS: Record<SalaryMethod, string> = {
+  fixed: '固定月薪（缺勤单独扣款）',
+  days: '按出勤天数折算',
+  hours: '按出勤工时折算',
+}
+
+/** 元（字符串或数字）转整数分，只接受最多两位小数 */
+export function toCents(value: unknown): number {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw Error('金额必须是有效数字')
+    const n = Math.round((value + Number.EPSILON) * 100)
+    if (!Number.isSafeInteger(n)) throw Error('金额超出范围')
+    return n
+  }
+  const raw = String(value ?? '').trim().replace(/,/g, '').replace(/^[¥￥]/, '')
+  if (!/^-?\d+(\.\d{1,2})?$/.test(raw)) throw Error('金额格式无效，请填写最多两位小数')
+  const negative = raw.startsWith('-')
+  const [whole, decimal = ''] = raw.replace('-', '').split('.')
+  const n = Number(whole) * 100 + Number(decimal.padEnd(2, '0'))
+  if (!Number.isSafeInteger(n)) throw Error('金额超出范围')
+  return negative ? -n : n
+}
+
+export const money = (cents: number) => (cents < 0 ? '-' : '') + (Math.abs(cents) / 100).toFixed(2)
+
+export interface CalculatedRow {
+  items: SalaryItem[]
+  grossCents: number
+  deductionCents: number
+  netCents: number
+}
+
+/**
+ * 按整数分逐项计算工资条。考勤折算只作用于薪资项目本身，
+ * 固定月薪的缺勤扣款单独列出，避免重复扣减。
+ */
+export function calculateRow(input: {
+  profile: SalaryProfile
+  attendance: AttendanceSlice
+  adjustments: PayrollAdjustment[]
+  standardMinutes: number
+}): CalculatedRow {
+  const { profile, attendance, adjustments, standardMinutes } = input
+  if (!Number.isFinite(standardMinutes) || standardMinutes <= 0)
+    throw Error('出勤班次的日标准工时无效，请先核对考勤设置')
+
+  const factor = (cents: number) => {
+    if (profile.method === 'fixed') return cents
+    if (profile.method === 'days') {
+      if (!attendance.expected) return 0
+      return Math.round((cents * attendance.present) / attendance.expected)
+    }
+    const total = attendance.expected * standardMinutes
+    if (!total) return 0
+    return Math.round((cents * attendance.worked) / total)
+  }
+
+  const income: { key: string; cents: number }[] = [
+    { key: '基本工资', cents: factor(profile.baseCents) },
+    { key: '岗位工资', cents: factor(profile.positionCents) },
+    { key: '津贴', cents: factor(profile.allowanceCents) },
+  ]
+  const attended =
+    attendance.absent === 0 && attendance.lateCount === 0 && attendance.earlyCount === 0 && attendance.pending === 0
+  if (profile.fullAttendanceCents > 0) income.push({ key: '全勤奖', cents: attended ? profile.fullAttendanceCents : 0 })
+
+  const deduction: { key: string; cents: number }[] = profile.deductions
+    .filter((d) => d.key && d.amountCents > 0)
+    .map((d) => ({ key: d.key, cents: d.amountCents }))
+
+  if (profile.method === 'fixed' && attendance.expected && attendance.absent > 0) {
+    const total = attendance.expected * standardMinutes
+    const base = profile.baseCents + profile.positionCents + profile.allowanceCents
+    deduction.push({ key: '考勤扣款', cents: Math.min(base, Math.round((base * attendance.absent) / total)) })
+  }
+
+  for (const a of adjustments || []) {
+    if (!a.key || !a.amountCents) continue
+    if (a.amountCents > 0) income.push({ key: a.key, cents: a.amountCents })
+    else deduction.push({ key: a.key, cents: -a.amountCents })
+  }
+
+  const grossCents = income.reduce((n, i) => n + i.cents, 0)
+  const deductionCents = deduction.reduce((n, i) => n + i.cents, 0)
+  const netCents = grossCents - deductionCents
+  if (!Number.isSafeInteger(grossCents) || !Number.isSafeInteger(deductionCents) || netCents < 0)
+    throw Error('工资金额计算异常，请核对薪资档案与调整项')
+
+  const items: SalaryItem[] = [
+    { key: '工号', value: profile.empNo, bold: false },
+    { key: '姓名', value: profile.name, bold: false },
+    { key: '部门', value: profile.department, bold: false },
+    ...income.map((i) => ({ key: i.key, value: money(i.cents), bold: false })),
+    { key: '应发合计', value: money(grossCents), bold: true },
+    { key: '减', value: '', bold: false },
+    ...deduction.map((i) => ({ key: i.key, value: money(i.cents), bold: false })),
+    { key: '扣款合计', value: money(deductionCents), bold: true },
+    { key: '实发总计', value: money(netCents), bold: true },
+    {
+      key: '备注',
+      value: `计薪方式：${METHODS[profile.method]}；出勤：应 ${attendance.expected} 天 / 实 ${attendance.present} 天；缺勤 ${(attendance.absent / 60).toFixed(2)} 小时`,
+      bold: false,
+    },
+  ]
+  return { items, grossCents, deductionCents, netCents }
+}

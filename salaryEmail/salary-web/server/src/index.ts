@@ -11,6 +11,7 @@ import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApprove
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
 import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
+import { registerPayroll } from './payroll'
 import { parseWorkbook, type ParseOptions } from './excel'
 import { payroll } from '../../shared/payroll'
 import { mainValue, renderHtml, renderText, validateStyle } from './render'
@@ -634,6 +635,7 @@ app.get('/api/logs/export', (_req, res) => {
 // ------------------------------------------------------------------ 员工通讯录
 registerDirectory(app)
 registerAttendance(app, upload.single('file'), decodeUploadName)
+registerPayroll(app)
 
 /** 手动给某个人指定邮箱（直接填，或从通讯录选） */
 app.post('/api/employees/bind', (req, res) => {

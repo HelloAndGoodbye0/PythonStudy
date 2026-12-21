@@ -1,0 +1,193 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { METHODS, toCents, type SalaryProfile } from '../../shared/salary'
+import type { Contact } from '../../shared/types'
+import Icon from './Icon.vue'
+
+const props = defineProps<{
+  contact: Contact
+  profile: SalaryProfile | null
+  mode: 'create' | 'edit'
+  defaultMonth?: string
+  busy: boolean
+  error: string
+}>()
+const emit = defineEmits<{ save: [Record<string, unknown>]; cancel: []; 'clear-error': [] }>()
+
+const modal = ref<HTMLDialogElement>()
+const form = ref<HTMLFormElement>()
+const submitted = ref(false)
+const yuan = (cents: number) => (cents / 100).toFixed(2)
+const nextMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
+const initialMonth = /^20\d\d-(0[1-9]|1[0-2])$/.test(props.defaultMonth || '') ? props.defaultMonth! : nextMonth
+
+const draft = ref({
+  employeeId: props.contact.id,
+  effectiveFrom: props.profile?.effectiveFrom || initialMonth,
+  method: props.profile?.method || 'fixed',
+  base: props.profile ? yuan(props.profile.baseCents) : '0',
+  position: props.profile ? yuan(props.profile.positionCents) : '0',
+  allowance: props.profile ? yuan(props.profile.allowanceCents) : '0',
+  fullAttendance: props.profile ? yuan(props.profile.fullAttendanceCents) : '0',
+  note: props.profile?.note || '',
+})
+const deductions = ref(
+  (props.profile?.deductions || []).map((d) => ({ key: d.key, amount: yuan(d.amountCents) })),
+)
+const quickKeys = ['养老保险', '医疗保险', '失业保险', '住房公积金', '个人所得税']
+
+const errors = computed(() => {
+  const out: Record<string, string> = {}
+  if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(draft.value.effectiveFrom)) out.effectiveFrom = '请选择有效的生效月份'
+  for (const key of ['base', 'position', 'allowance', 'fullAttendance'] as const) {
+    try {
+      if (toCents(draft.value[key]) < 0) out[key] = '金额不能为负数'
+    } catch {
+      out[key] = '请填写最多两位小数的金额'
+    }
+  }
+  deductions.value.forEach((d, i) => {
+    if (!d.key.trim()) out['deduction-key-' + i] = '请填写扣款名称'
+    try {
+      if (toCents(d.amount) < 0) out['deduction-' + i] = '扣款金额不能为负数'
+    } catch {
+      out['deduction-' + i] = '金额格式无效'
+    }
+  })
+  if (new Set(deductions.value.map((d) => d.key.trim())).size !== deductions.value.length)
+    deductions.value.forEach((_, i) => (out['deduction-key-' + i] = '扣款项目不能重名'))
+  return out
+})
+const issue = (key: string) => (submitted.value ? errors.value[key] : undefined)
+
+function addDeduction(key = '') {
+  deductions.value.push({ key, amount: '0' })
+}
+function removeDeduction(i: number) {
+  deductions.value.splice(i, 1)
+}
+function cancel() {
+  if (!props.busy && confirm('放弃本次薪资档案修改？')) emit('cancel')
+}
+async function submit() {
+  if (props.busy) return
+  submitted.value = true
+  if (Object.keys(errors.value).length) {
+    await nextTick()
+    form.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
+    return
+  }
+  emit('save', {
+    ...draft.value,
+    deductions: deductions.value
+      .filter((d) => toCents(d.amount) > 0)
+      .map((d) => ({ key: d.key.trim(), amount: d.amount })),
+  })
+}
+onMounted(() => modal.value?.showModal())
+onBeforeUnmount(() => modal.value?.close())
+</script>
+
+<template>
+  <dialog ref="modal" class="editor" aria-labelledby="salary-editor-title" @cancel.prevent="cancel">
+    <header>
+      <span class="symbol"><Icon name="wallet" :size="22" /></span>
+      <div>
+        <h2 id="salary-editor-title">{{ mode === 'create' ? '新增薪资档案' : '编辑薪资档案' }}</h2>
+        <p>{{ contact.name }} · {{ contact.empNo }} · {{ contact.department }}</p>
+      </div>
+      <button class="dismiss" aria-label="关闭" :disabled="busy" @click="cancel">×</button>
+    </header>
+    <form id="salary-profile-form" ref="form" novalidate autocomplete="off" @submit.prevent="submit" @input="emit('clear-error')">
+      <fieldset :disabled="busy">
+        <legend>计薪方式</legend>
+        <div class="fields">
+          <label><span>计薪方式</span>
+            <select v-model="draft.method">
+              <option v-for="(label, key) in METHODS" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">按出勤天数/工时折算时，只折算下方薪资项目；固定月薪的缺勤会在扣款区单独列示。</p>
+      </fieldset>
+
+      <fieldset :disabled="busy">
+        <legend>固定薪资项目（元）</legend>
+        <div class="fields">
+          <label><span>基本工资</span><input v-model="draft.base" inputmode="decimal" :aria-invalid="!!issue('base')" />
+            <small v-if="issue('base')">{{ issue('base') }}</small></label>
+          <label><span>岗位工资</span><input v-model="draft.position" inputmode="decimal" :aria-invalid="!!issue('position')" />
+            <small v-if="issue('position')">{{ issue('position') }}</small></label>
+          <label><span>固定津贴</span><input v-model="draft.allowance" inputmode="decimal" :aria-invalid="!!issue('allowance')" />
+            <small v-if="issue('allowance')">{{ issue('allowance') }}</small></label>
+          <label><span>全勤奖</span><input v-model="draft.fullAttendance" inputmode="decimal" :aria-invalid="!!issue('fullAttendance')" />
+            <small v-if="issue('fullAttendance')">{{ issue('fullAttendance') }}</small></label>
+        </div>
+      </fieldset>
+
+      <fieldset :disabled="busy">
+        <legend>固定扣款（元，正数填写）</legend>
+        <div v-for="(d, i) in deductions" :key="i" class="deduction">
+          <input v-model="d.key" maxlength="30" placeholder="扣款名称" :aria-invalid="!!issue('deduction-key-' + i)" />
+          <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('deduction-' + i)" />
+          <button type="button" class="text-btn remove" @click="removeDeduction(i)">删除</button>
+          <small v-if="issue('deduction-key-' + i) || issue('deduction-' + i)">{{ issue('deduction-key-' + i) || issue('deduction-' + i) }}</small>
+        </div>
+        <div class="quick">
+          <button v-for="k in quickKeys" :key="k" type="button" class="btn sm" :disabled="deductions.some(d => d.key === k)" @click="addDeduction(k)">＋{{ k }}</button>
+          <button type="button" class="btn sm" @click="addDeduction()">＋自定义</button>
+        </div>
+      </fieldset>
+
+      <fieldset :disabled="busy">
+        <label><span>备注 <em>{{ draft.note.length }} / 200</em></span>
+          <textarea v-model="draft.note" rows="2" maxlength="200" placeholder="选填，例如调薪原因" /></label>
+      </fieldset>
+    </form>
+    <div v-if="error" class="warning" role="alert">{{ error }}</div>
+    <footer>
+      <span><i>*</i> 必填项</span>
+      <button class="btn" :disabled="busy" @click="cancel">取消</button>
+      <button class="btn primary" :disabled="busy" form="salary-profile-form">{{ busy ? '保存中…' : '保存档案' }}</button>
+    </footer>
+  </dialog>
+</template>
+
+<style scoped>
+.editor{padding:0;border:0;border-radius:18px;color:#20364a;width:min(680px,94vw);max-height:94dvh;box-shadow:0 22px 80px #10263338;font-size:14px}
+.editor[open]{display:flex;flex-direction:column}
+.editor::backdrop{background:#10243570}
+header,footer,.symbol{display:flex;align-items:center}
+header,footer{gap:12px;padding:18px 26px;flex:none}
+header{background:#f3faf8;border-bottom:1px solid #deeee8;overflow-wrap:anywhere}
+h2,p{margin:0}
+h2{font-size:19px}
+p,footer span,em{font-size:12px;color:#607487;line-height:1.55;font-weight:400}
+p{margin-top:3px}
+.symbol{background:#daf3eb;color:#007763;padding:11px;border-radius:13px}
+.dismiss{margin-left:auto;background:none;color:#607487;font-size:25px;border:0;cursor:pointer}
+form{padding:20px 26px;overflow:auto;overscroll-behavior:contain;min-height:0}
+fieldset{padding:0;border:0;margin:0;min-width:0}
+fieldset+fieldset{margin-top:20px}
+legend{font-size:15px;font-weight:650;border-left:3px solid var(--primary);padding-left:9px;margin-bottom:14px}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
+label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;font-weight:500}
+i{font-style:normal;color:#ba3f38}
+em{float:right;font-style:normal}
+.editor input,.editor select,.editor textarea{font:inherit;font-weight:400;font-size:14px;box-sizing:border-box;width:100%;border-radius:8px;border:1px solid #cbd8e1;min-width:0;padding:9px 11px;background:white;color:#20364a;min-height:40px}
+.editor textarea{resize:vertical}
+.editor :is(input,select,textarea):focus{border-color:var(--primary);outline:3px solid #def3ee}
+.editor [aria-invalid=true]{border-color:#cf5044}
+.editor input[readonly]{background:#f3f6f9;color:#607487;cursor:default}
+.editor small{color:#b23529;font-size:12px}
+.editor small.note{color:#607487}
+.hint{color:#607487;font-size:12px;margin-top:10px}
+.deduction{display:grid;grid-template-columns:1fr 120px auto;gap:8px;align-items:center;margin-bottom:8px}
+.deduction small{grid-column:1/-1}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.warning{padding:9px 26px;color:#914513;background:#fff6e7;font-size:13px}
+footer{border-top:1px solid #deeee8}
+footer span{margin-right:auto}
+.remove{color:#b23529}
+@media(max-width:540px){.fields{grid-template-columns:1fr}.deduction{grid-template-columns:1fr 100px auto}header,footer,form{padding:14px 16px}}
+</style>
