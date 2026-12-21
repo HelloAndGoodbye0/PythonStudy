@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import Icon from './components/Icon.vue'
+import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary, LogEntry } from '../shared/types'
@@ -80,12 +81,12 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'attendance' | 'payroll' | 'history' | 'send' | 'logs' | 'contacts' | 'settings'
+type Tab = 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'logs' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
 const loggedIn = ref(false)
-const tab = ref<Tab>('send')
+const tab = ref<Tab>('home')
 const employees = ref<EmployeeSummary[]>([])
 const source = ref<string | null>(null)
 const logs = ref<LogEntry[]>([])
@@ -99,12 +100,13 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 
 const sections = [
+  {id:'home',title:'工作台',icon:'home'},
   {id:'contacts',title:'员工管理',icon:'users'},
   {id:'attendance',title:'考勤管理',icon:'clock'},
   {id:'payroll',title:'薪资管理',icon:'wallet'},
   {id:'send',title:'工资发送',icon:'send'},
 ] as const
-const currentSection = computed(() => ['contacts', 'attendance', 'payroll'].includes(tab.value) ? tab.value : 'send')
+const currentSection = computed(() => ['home', 'contacts', 'attendance', 'payroll'].includes(tab.value) ? tab.value : 'send')
 const payrollPages = [
   {id:'send',title:'发送工资条'},
   {id:'logs',title:'发送日志'},
@@ -292,7 +294,7 @@ async function doLogout() {
 
     <header class="topbar">
       <div class="shell">
-        <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪邮</div>
+        <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
         <nav aria-label="主导航">
           <button v-for="entry in sections" :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
@@ -319,7 +321,8 @@ async function doLogout() {
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
       <button class="btn" @click="navigate('send')">← 返回工资发送</button>
     </div>
-    <template v-if="tab === 'send'">
+    <HomePanel v-if="tab === 'home'" @navigate="navigate($event)" />
+    <template v-else-if="tab === 'send'">
       <div class="walk" aria-label="工资发送步骤">
         <span v-for="(label,i) in ['选择工资条','检查数据','选择员工','确认发送','查看结果']" :key="label" :aria-current="stage===i+1?'step':undefined" :class="{current:stage===i+1,finished:stage>i+1}"><i>{{stage>i+1?'✓':i+1}}</i>{{label}}</span>
       </div>

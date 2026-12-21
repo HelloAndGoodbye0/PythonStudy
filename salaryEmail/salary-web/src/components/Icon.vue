@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{name:string,size?:number}>()
 const icons:Record<string,string>={
+ home:'M3 10.5 12 3l9 7.5V19q0 2-2 2H5q-2 0-2-2ZM9 21v-7h6v7',
  send:'M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3',
  users:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM16 4a3.5 3.5 0 0 1 0 7M18 14q4 1 4 6',
  history:'M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l3 2',
