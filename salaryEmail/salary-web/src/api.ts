@@ -1,6 +1,7 @@
 import type {
   CheckReport,
   Contact,
+  Directory,
   EmployeeSummary,
   ImportResult,
   JobStatus,
@@ -91,31 +92,22 @@ export const api = {
       method: 'POST',
     }),
 
-  contacts: () =>
-    req<{
-      contacts: Contact[]
-      columns: string[]
-      source: string | null
-      importedAt: string | null
-    }>('/api/contacts'),
-  importContacts: (file: File, mode: string) => {
-    const fd = new FormData()
-    fd.append('mode', mode) // 字段要在文件之前，multer 才能读到
-    fd.append('file', file)
-    return req<{
-      added: number
-      updated: number
-      skipped: number
-      disabled: number
-      removed: number
-      mode: string
-      warnings: string[]
-      contacts: Contact[]
-      columns: string[]
-      source: string | null
-      importedAt: string | null
-    }>('/api/contacts/import', { method: 'POST', body: fd })
-  },
+  contacts: () => req<Directory>('/api/contacts'),
+  deletionImpact: (id:string, revision:string) =>
+    req<{count:number; batchRevision:string|null; approved:boolean}>(
+      '/api/contacts/' + encodeURIComponent(id) + '/deletion?revision=' + encodeURIComponent(revision)),
+  deleteContact: (id:string, revision:string, batchRevision:string|null) =>
+    req<Directory>('/api/contacts', {
+      method:'DELETE', body:JSON.stringify({id, revision, batchRevision, confirmed:true}),
+    }),
+  saveContact: (person: Contact, revision: string, confirmRevision?: string) =>
+    req<Directory & {confirmRevision?:string}>('/api/contacts', {
+      method:'POST', body:JSON.stringify({...person, revision, confirmRevision}),
+    }),
+  saveDepartment: (revision:string, name:string, previous?:string, remove=false) =>
+    req<Directory>('/api/departments', {
+      method:'POST', body:JSON.stringify({revision, name, previous, remove}),
+    }),
 
   batch: (body: Partial<Batch> & { approve?: boolean }) =>
     req<{ ok: boolean; revision: string }>('/api/batch', { method: 'POST', body: JSON.stringify(body) }),

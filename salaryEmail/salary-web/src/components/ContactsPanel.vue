@@ -1,180 +1,268 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import EmployeeEditor from './EmployeeEditor.vue'
+import Icon from './Icon.vue'
 import { api } from '../api'
-import type { Contact } from '../../shared/types'
-import { headerField } from '../../shared/columns'
+import type { Contact, Directory } from '../../shared/types'
 
-const emit = defineEmits<{ (e: 'error', v: string): void; (e: 'changed'): void }>()
-
-const contacts = ref<Contact[]>([])
-const keyword = ref('')
-const loading = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
+const emit = defineEmits<{ (e:'changed'):void }>()
+const data = ref<Directory>({contacts:[], departments:[], revision:''})
+const busy = ref(false)
+const error = ref('')
 const message = ref('')
-
-/** 通讯录表格里的表头顺序，展示时沿用，和 Excel 里看到的列顺序一致 */
-const fileColumns = ref<string[]>([])
-/** 最近一次导入的通讯录是哪个表格 */
-const source = ref<string | null>(null)
-const importedAt = ref<string | null>(null)
-
-/** 重新导入时，表格里已经删掉的人怎么处理；记住上次选择 */
-const IMPORT_MODES = [
-  { value: 'sync-delete', label: '以表格为准：表格里没有的 → 删除（默认）' },
-  { value: 'sync-disable', label: '以表格为准：表格里没有的 → 停用' },
-  { value: 'merge', label: '增量更新：表格里没有的保留不动' },
-] as const
-const MODE_KEY = 'salary.contactImportMode.v2'
-const importMode = ref<string>(
-  IMPORT_MODES.some((m) => m.value === localStorage.getItem(MODE_KEY))
-    ? String(localStorage.getItem(MODE_KEY))
-    : 'sync-delete',
-)
-
-async function load() {
-  const r = await api.contacts()
-  contacts.value = r.contacts
-  if (r.columns?.length) fileColumns.value = r.columns
-  source.value = r.source ?? null
-  importedAt.value = r.importedAt ?? null
+const query = ref('')
+const department = ref('')
+const status = ref('')
+const draft = ref<Contact>()
+const managing = ref(false)
+const previous = ref<string>()
+const name = ref('')
+const page = ref(1)
+const size = 15
+const deletion = ref<HTMLDialogElement>()
+const removing = ref<{person: Contact; impact: Awaited<ReturnType<typeof api.deletionImpact>>}>()
+const tabs = computed(()=>{
+  const total=data.value.contacts.length
+  const active=data.value.contacts.filter(c=>c.active).length
+  return [
+    {id:'',label:'全部员工',count:total},
+    {id:'active',label:'在职',count:active},
+    {id:'inactive',label:'已停用',count:total-active},
+  ]
+})
+function resetFilters(){
+  status.value=department.value=query.value=''
 }
-
-onMounted(load)
-
-async function onFile(e: Event) {
-  const el = e.target as HTMLInputElement
-  const f = el.files?.[0]
-  el.value = ''
-  if (!f) return
-  loading.value = true
-  try {
-    const r = await api.importContacts(f, importMode.value)
-    localStorage.setItem(MODE_KEY, importMode.value)
-    contacts.value = r.contacts
-    if (r.columns?.length) fileColumns.value = r.columns
-    source.value = r.source ?? null
-    importedAt.value = r.importedAt ?? null
-    message.value = `导入完成：新增 ${r.added} 人，更新 ${r.updated} 人，跳过 ${r.skipped} 行`
-    if (r.disabled) message.value += `，停用 ${r.disabled} 人（表格里已不存在）`
-    if (r.removed) message.value += `，删除 ${r.removed} 人（表格里已不存在）`
-    if (r.warnings.length) message.value += `（${r.warnings.join('；')}）`
+function askDelete(person:Contact){
+  run(async()=>{
+    const impact=await api.deletionImpact(person.id,data.value.revision)
+    removing.value={person,impact}
+    await nextTick()
+    deletion.value?.showModal()
+  })
+}
+function deleteEmployee(){
+  const target=removing.value
+  if(!target)return
+  run(async()=>{
+    data.value=await api.deleteContact(target.person.id,data.value.revision,target.impact.batchRevision)
+    page.value=Math.max(1,Math.min(page.value,Math.ceil(filtered.value.length/size)))
+    deletion.value?.close()
+    message.value='已删除 '+target.person.name+' 的员工档案。'+(target.impact.count?'请回到工资发送核对收件人。':'')
     emit('changed')
-  } catch (err: any) {
-    emit('error', err.message)
-  } finally {
-    loading.value = false
-  }
-}
-
-/** 「在职 / 状态」是系统内部字段（active），不显示 */
-function isStatusCol(col: string) {
-  return headerField(col) === 'active'
-}
-
-/** 取某一列的值：先按共享的表头规则映射到字段，认不出来就去 extra（自定义列）里找 */
-function cell(c: Contact, col: string): string {
-  switch (headerField(col)) {
-    case 'name':
-      return c.name
-    case 'email':
-      return c.email
-    case 'empNo':
-      return c.empNo
-    case 'department':
-      return c.department
-    case 'note':
-      return c.note
-    case 'active':
-      return '' // 内部状态，界面不展示
-    default:
-      return c.extra?.[col] ?? ''
-  }
-}
-
-/** 展示的列：表格里的列（按原顺序）+ 自定义列 */
-const viewColumns = computed(() => {
-  // 列完全来自表格：导入时后端把表头顺序记在 contactColumns 里，这里直接用它
-  const cols = [...fileColumns.value].filter((c) => !isStatusCol(c))
-  // 备注：表里有这列就按表格顺序显示，否则只在有人填了备注时才补
-  if (!cols.some((c) => headerField(c) === 'note') && contacts.value.some((c) => c.note))
-    cols.push('备注')
-  const extras = new Set<string>()
-  contacts.value.forEach((c) => Object.keys(c.extra ?? {}).forEach((k) => extras.add(k)))
-  extras.forEach((k) => {
-    if (!cols.includes(k)) cols.push(k)
   })
-  return cols
-})
-
+}
 const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  return contacts.value.filter((c) => {
-    if (!kw) return true
-    return `${c.name} ${c.email} ${c.empNo} ${c.department}`.toLowerCase().includes(kw)
-  })
+  const term = query.value.trim().toLowerCase()
+  return data.value.contacts.filter(c =>
+    (!department.value || c.department === department.value) &&
+    (!status.value || c.active === (status.value === 'active')) &&
+    [c.name,c.empNo,c.department,c.phone,c.position,c.email].some(v=>v?.toLowerCase().includes(term)))
 })
+const counts = computed(() => {
+  const map = new Map<string,number>()
+  for(const c of data.value.contacts) map.set(c.department,(map.get(c.department)||0)+1)
+  return map
+})
+watch([query,department,status],()=>page.value=1,{flush:'sync'})
+function close() {
+  draft.value=undefined
+  managing.value=false
+  previous.value=undefined
+  name.value=''
+  error.value=''
+}
+async function run(task:()=>Promise<void>) {
+  if(busy.value)return
+  busy.value=true
+  error.value=message.value=''
+  try { await task() }
+  catch(e:any){ error.value=e.message }
+  finally { busy.value=false }
+}
+function load(){
+  return run(async()=>{data.value=await api.contacts(); close(); page.value=1})
+}
+onMounted(load)
+function edit(c?:Contact) {
+  error.value=message.value=''
+  draft.value=c ? {...c,phone:c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码'] ?? '',
+    position:c.position ?? c.extra?.['岗位'] ?? ''} :
+    {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true}
+}
+function save() {
+  const person = draft.value
+  if(!person)return
+  run(async()=>{
+    let result = await api.saveContact(person,data.value.revision)
+    if(result.confirmRevision){
+      if(!confirm('这次修改会影响当前工资表，继续将取消本批次确认及预约，并重新匹配相关员工。确定保存吗？'))return
+      result=await api.saveContact(person,data.value.revision,result.confirmRevision)
+      if(result.confirmRevision)throw Error('工资表已变动，请重新核对')
+    }
+    data.value=result
+    close()
+    status.value=department.value=query.value=''
+    page.value=Math.floor(result.contacts.findIndex(c=>c.empNo===person.empNo.trim())/size)+1
+    message.value='已保存 '+person.name+' 的资料'
+    emit('changed')
+  })
+}
+function manage(){
+  error.value=message.value=''
+  managing.value=true
+}
+function changeDepartment(target?:string){
+  const remove = !!target
+  const original = target ?? previous.value
+  if(remove && !confirm('确定删除空部门「'+original+'」？'))return
+  run(async()=>{
+    data.value=await api.saveDepartment(data.value.revision,name.value,original,remove)
+    if(department.value===original)department.value=remove?'':name.value.trim()
+    previous.value=undefined
+    name.value=''
+    message.value=remove?'已删除空部门':'部门已保存'
+  })
+}
 </script>
 
 <template>
-  <div class="card">
-    <h3>
-      员工通讯录
-      <span class="mini muted" style="font-weight: 400">
-        · 当前通讯录：<b>{{ source || '未导入' }}</b>
-        <span v-if="importedAt">
-          （{{ new Date(importedAt).toLocaleString('zh-CN') }} 导入）
-        </span>
-      </span>
-    </h3>
-
-    <div class="toolbar">
-      <input v-model="keyword" type="text" placeholder="搜索姓名 / 邮箱 / 工号 / 部门" style="width: 220px" />
-      <button class="btn primary sm" :disabled="loading" @click="fileInput?.click()">
-        {{ loading ? '导入中…' : '导入通讯录表格' }}
+  <section class="card directory">
+    <div class="panel-head">
+      <div><h3>员工档案</h3><small>维护员工资料及工资条接收邮箱</small></div>
+      <span class="spacer"/>
+      <button class="btn" :disabled="busy" @click="manage"><Icon name="users" :size="16"/>部门管理（{{data.departments.length}}）</button>
+      <button class="btn primary" :disabled="busy||!data.departments.length" @click="edit()">＋ 新增员工</button>
+    </div>
+    <div v-if="!data.departments.length && !busy" class="guide-line">
+      <b>请先创建部门，再为员工建档。</b><button class="btn primary" @click="manage">新增部门</button>
+    </div>
+    <div class="tabs" role="group" aria-label="员工状态筛选">
+      <button v-for="t in tabs" :key="t.id" :aria-pressed="status===t.id" @click="status=t.id">
+        {{t.label}} <span>{{t.count}}</span>
       </button>
-      <input
-        ref="fileInput"
-        type="file"
-        accept=".xlsx,.xlsm,.csv"
-        hidden
-        @change="onFile"
-      />
-      <span class="spacer" />
-      <span class="mini muted">共 {{ contacts.length }} 人</span>
     </div>
-
-    <div class="toolbar">
-      <span class="mini muted">重新导入时，表格里已删掉的人</span>
-      <select v-model="importMode" style="width: auto; min-width: 260px">
-        <option v-for="m in IMPORT_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
+    <div class="filters">
+      <label class="search"><Icon name="search"/><input type="text" v-model="query" placeholder="搜索姓名、工号、手机号或邮箱" aria-label="搜索员工"/></label>
+      <select v-model="department" aria-label="按部门筛选"><option value="">全部部门</option>
+        <option v-for="n in data.departments" :key="n">{{n}}</option>
       </select>
+      <button v-if="query||department||status" class="text-btn" @click="resetFilters">清空筛选</button>
+      <span class="spacer"/>
+      <span class="mini muted">共 {{filtered.length}} 人</span>
+      <button class="text-btn" :disabled="busy" @click="load"><Icon name="refresh" :size="15"/>刷新</button>
     </div>
-
-    <p v-if="message" class="mini" style="color: var(--success)">{{ message }}</p>
-    <p class="mini muted">
-      通讯录以你的表格为准：<b>有人员变动就在 Excel 里改好，回来重新导入</b>即可（按工号 / 姓名覆盖，不会产生重复）。
-      工资表可不填邮箱。系统优先核对<b>工号和姓名</b>，缺少工号时仅匹配唯一同名员工。
-      上面「重新导入时」可选择表格里已删掉的人是<b>停用</b>还是<b>直接删除</b>（选择会被记住）；停用的人不参与工资表匹配。
-    </p>
-
-    <div v-if="!contacts.length" class="empty">还没有通讯录，点「导入通讯录表格」</div>
-    <div v-else-if="!viewColumns.length" class="empty">这份表格里没有可显示的列</div>
-    <div v-else-if="!filtered.length" class="empty">没有符合搜索条件的人</div>
-    <div v-else class="table-wrap">
+    <div v-if="!draft&&!managing&&!removing" role="status"><p v-if="error" class="alerts">{{error}}</p><p v-else-if="message" class="notice">{{message}}</p></div>
+    <div class="table-wrap" v-if="filtered.length">
       <table class="grid">
-        <thead>
-          <tr>
-            <th v-for="col in viewColumns" :key="col">{{ col }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="c in filtered" :key="c.id">
-            <td v-for="col in viewColumns" :key="col" :class="cell(c, col) ? '' : 'muted'">
-              {{ cell(c, col) || '—' }}
-            </td>
-          </tr>
-        </tbody>
+        <thead><tr><th>姓名 / 工号</th><th>部门 / 岗位</th><th>手机号</th><th>工资接收邮箱</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="c in filtered.slice((page-1)*size,page*size)" :key="c.id">
+          <td class="who"><div class="identity"><span class="avatar" aria-hidden="true">{{c.name.slice(0,1)}}</span>
+            <div><b>{{c.name}}</b><small>{{c.empNo||'待补工号'}}</small></div></div></td>
+          <td class="unit">{{c.department||'待分配'}}<small>{{c.position ?? c.extra?.['岗位']}}</small></td>
+          <td class="phone">{{(c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码']) || '—'}}</td>
+          <td class="mail">{{c.email||'—'}}</td>
+          <td class="state"><span class="badge" :class="c.active?'success':'warn'">{{c.active?'在职':'已停用'}}</span></td>
+          <td class="actions">
+            <button class="text-btn" :disabled="busy" @click="edit(c)">编辑</button>
+            <button class="text-btn remove" :disabled="busy" @click="askDelete(c)">删除</button>
+          </td>
+        </tr></tbody>
       </table>
     </div>
-  </div>
+    <div v-else class="empty">{{busy?'正在读取员工…':data.contacts.length?'没有符合条件的员工':'暂无员工，请点击「新增员工」建档'}}</div>
+    <div class="toolbar" v-if="filtered.length>size">
+      第 {{page}} / {{Math.ceil(filtered.length/size)}} 页<span class="spacer"/>
+      <button class="btn sm" :disabled="page===1" @click="page--">上一页</button>
+      <button class="btn sm" :disabled="page*size>=filtered.length" @click="page++">下一页</button>
+    </div>
+    <dialog class="delete-dialog" ref="deletion" aria-labelledby="delete-title" @close="removing=undefined;error=''" @cancel="busy&&$event.preventDefault()">
+      <template v-if="removing">
+        <h3 id="delete-title">删除员工档案？</h3>
+        <p class="target"><b>{{removing.person.name}}</b> · {{removing.person.empNo}} · {{removing.person.department}}</p>
+        <p>删除后无法在列表中恢复。历史工资和发送记录会保留。员工离职时，建议编辑状态为「停用」。</p>
+        <p v-if="removing.impact.count" class="alerts">
+          当前工资表有 {{removing.impact.count}} 条关联记录，删除将清空这些记录的收件邮箱。
+          <b v-if="removing.impact.approved">本批次确认和已有预约也会取消。</b>
+        </p>
+        <p role="alert" v-if="error" class="alerts">{{error}}</p>
+        <div class="filters"><span class="spacer"/>
+          <button class="btn" autofocus :disabled="busy" @click="deletion?.close()">取消</button>
+          <button class="btn danger" :disabled="busy" @click="deleteEmployee">确认删除</button>
+        </div>
+      </template>
+    </dialog>
+    <EmployeeEditor v-if="draft" v-model="draft" :directory="data" :busy="busy" :error="error"
+      @cancel="close" @save="save" @clear-error="error=''" />
+    <div class="modal-mask" v-if="managing" @keydown.esc="!busy&&close()">
+      <section class="modal" role="dialog" aria-modal="true" aria-label="部门管理">
+        <header>部门管理<span class="spacer"/>
+          <button class="btn sm" :disabled="busy" @click="close">关闭</button>
+        </header>
+        <div class="body">
+            <form class="toolbar" @submit.prevent="changeDepartment()">
+              <input aria-label="部门名称" required maxlength="40" v-model.trim="name" placeholder="输入部门名称"/>
+              <button class="btn primary" :disabled="busy">{{previous?'保存改名':'新增部门'}}</button>
+              <button v-if="previous" type="button" class="btn" @click="previous=undefined;name=''">取消</button>
+            </form>
+            <p class="mini muted">改名会同步更新员工档案。仅空部门可删除，停用员工也计入人数。</p>
+            <div class="dept" v-for="n in data.departments" :key="n">
+              <b>{{n}}</b><span class="mini muted">{{counts.get(n)||0}} 人</span><span class="spacer"/>
+              <button class="text-btn" :disabled="busy" @click="previous=n;name=n;error=message=''">改名</button>
+              <button class="btn sm" :disabled="busy||counts.has(n)||!!previous" @click="changeDepartment(n)">删除</button>
+            </div>
+          <p v-if="error" role="alert" class="alerts">{{error}}</p><p v-else-if="managing&&message" role="status">{{message}}</p>
+        </div>
+        <footer>
+          <button class="btn primary" :disabled="busy" @click="close">完成</button>
+        </footer>
+      </section>
+    </div>
+  </section>
 </template>
+<style scoped>
+.directory small{display:block;color:var(--muted);margin-top:4px}
+.directory .panel-head h3{margin:0}
+.tabs,.filters,.identity,.tabs button{display:flex;align-items:center}
+.tabs{gap:24px;border-bottom:1px solid var(--border)}
+.tabs button{padding:12px 0;gap:7px;border:0;border-bottom:3px solid transparent;background:none;color:#58677b;cursor:pointer;font:inherit;font-size:14px}
+.tabs button[aria-pressed=true]{color:var(--primary);border-color:currentColor;font-weight:600}
+.tabs span{border-radius:12px;padding:2px 7px;font-size:12px;background:#eef2f6}
+.tabs button[aria-pressed=true] span,.notice,.avatar{background:#e5f6f1;color:#087264}
+.filters{gap:14px;margin:18px 0;flex-wrap:wrap}
+.filters .search{width:min(340px,100%);flex:none}
+.filters .search input{width:100%;min-width:0;padding-left:34px}
+.filters select{max-width:100%}
+.notice{border-radius:9px;padding:10px 14px;font-size:14px}
+.identity{gap:10px}
+.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;font-weight:600;flex:none;font-size:15px}
+tr:nth-child(3n+2) .avatar{background:#edf1ff;color:#4264aa}
+tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
+.directory .grid td{padding:15px 12px}
+.directory td.mail,.directory td.unit,.directory td.who{white-space:normal;overflow-wrap:anywhere;min-width:118px}
+.directory .actions,.directory th:last-child{text-align:right}
+.actions .text-btn{display:inline-flex;padding:6px}
+.actions .remove{color:#ba4141;margin-left:8px}
+.delete-dialog{padding:24px;border:0;border-radius:16px;width:min(430px,92vw);color:#34465a;font-size:14px;line-height:1.7}
+.delete-dialog::backdrop{background:#11243b70}
+dialog .target{padding:12px;background:#f4f7fa;border-radius:8px;overflow-wrap:anywhere}
+dialog .filters{margin-bottom:0}
+@media(max-width:850px){
+  .directory .table-wrap{max-height:none;overflow:visible;border:0}
+  .directory table,.directory tbody{display:block}
+  .directory thead{display:none}
+  .directory tr{display:grid;grid-template-columns:1fr auto;grid-template-areas:'who state' 'unit unit' 'phone phone' 'mail mail' 'actions actions';border:1px solid var(--border);padding:12px 14px;border-radius:12px;margin-bottom:12px}
+  .directory .grid td{border:0;padding:4px 0}
+  .who{grid-area:who}.state{grid-area:state}.unit{grid-area:unit}.phone{grid-area:phone}.mail{grid-area:mail}
+  .unit small{display:inline;margin-left:8px}
+  .phone:before,.mail:before,.unit:before{display:inline-block;width:56px;color:var(--muted)}
+  .phone:before{content:'手机号'}.mail:before{content:'邮箱'}.unit:before{content:'部门'}
+  .directory .grid td.actions{grid-area:actions;border-top:1px solid var(--border);margin-top:6px;padding-bottom:0}
+  .filters{gap:10px}.filters .search{width:100%}.tabs{gap:16px}
+  .directory .panel-head>div{width:100%}.directory .panel-head{flex-wrap:wrap;justify-content:flex-start}
+}
+@media(max-width:420px){.tabs{justify-content:space-between;gap:2px}.tabs button{gap:3px;font-size:13px}.filters .spacer{display:none}}
+.dept{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.dept b{overflow-wrap:anywhere}
+@media(max-width:540px){.directory .toolbar{flex-wrap:wrap}}
+</style>

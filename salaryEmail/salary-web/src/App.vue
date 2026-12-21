@@ -322,8 +322,8 @@ async function doLogout() {
         <span><Icon name="calendar" :size="16"/>{{today}}</span>
       </div>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
-      <div><b>{{tab==='contacts'?'导入员工通讯录':'保存设置后回到工资发送'}}</b>
-      <p>{{tab==='contacts'?'选择包含工号、姓名和邮箱的通讯录，导入后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
+      <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资发送'}}</b>
+      <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
       <button class="btn" @click="navigate('send')">← 返回工资发送</button>
     </div>
     <template v-if="tab === 'send'">
@@ -352,8 +352,8 @@ async function doLogout() {
           <b v-else-if="allSent">本期 {{employees.length}} 人的邮件均已被发件服务器接受，无需重复发送</b>
           <b v-else>请核对 {{batch.month}} 的工资月份、人数和实发合计</b>
           <p v-if="!batch.month||dirty">所属月份以工资表为准。正常发放保留默认版本即可。</p>
-          <p v-else-if="missing.length">可以逐人补邮箱，也可以批量导入通讯录。工号或姓名冲突时，请修正原表后重新导入。</p>
-          <p v-else-if="checkErrors.length">查看下方红色提示，修正工资表或通讯录后重新导入。即使只发给部分员工，也需要整张表通过检查。</p>
+          <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请修正原表后重新导入。</p>
+          <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或修正工资表后重新导入。即使只发给部分员工，也需要整张表通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
           <p v-else-if="allSent">可前往「批次与审计」查看记录，或更换工资表开始下一期。服务器接受不代表已经送达。</p>
           <p v-else>展开「工资对比」查看人员和金额变化。确认无误后，点击「下一步：选择员工」，此时不会发送邮件。</p>
@@ -367,7 +367,7 @@ async function doLogout() {
       <div class="toolbar">
         <button class="btn sm" @click="step(1)">← 更换工资表</button>
         <b>{{source}}</b><span class="spacer"/>
-        <button class="text-btn" @click="assist('contacts')">导入通讯录</button>
+        <button class="text-btn" @click="assist('contacts')">员工管理</button>
         <button class="text-btn" @click="editTemplate">编辑工资条模板</button>
       </div>
       <section class="card batch">
@@ -456,7 +456,7 @@ async function doLogout() {
 
     <HistoryPanel v-else-if="tab === 'history'" :masked="masked" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
-    <ContactsPanel v-else-if="tab === 'contacts'" @changed="loadEmployees" @error="notify($event, 'err')" />
+    <ContactsPanel v-else-if="tab === 'contacts'" @changed="loadEmployees" />
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"

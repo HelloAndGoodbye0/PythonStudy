@@ -9,7 +9,8 @@ import multer from 'multer'
 import { loadSettings, saveSettings, toView, MASK } from './config'
 import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
-import { parseContacts, parseWorkbook, type ParseOptions } from './excel'
+import { registerDirectory } from './directory'
+import { parseWorkbook, type ParseOptions } from './excel'
 import { payroll } from '../../shared/payroll'
 import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
@@ -17,7 +18,6 @@ import { initScheduler, runScheduled, saveSchedule, scheduleState } from './sche
 import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
 import { verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
-  Contact,
   Employee,
   EmployeeSummary,
   ImportResult,
@@ -631,138 +631,7 @@ app.get('/api/logs/export', (_req, res) => {
 })
 
 // ------------------------------------------------------------------ 员工通讯录
-app.get('/api/contacts', (_req, res) =>
-  res.json({
-    contacts: store.contacts,
-    columns: store.contactColumns,
-    source: store.contactsMeta.source,
-    importedAt: store.contactsMeta.importedAt,
-  }),
-)
-
-// 通讯录是只读的：财务在 Excel 里维护好，人员变动直接重新导入。
-// 所以这里只保留「列表查看」和「导入」，不提供增删改 / 导出 / 同步回写。
-
-app.post(
-  '/api/contacts/import',
-  upload.single('file'),
-  wrap(async (req, res) => {
-    const file = req.file
-    if (!file) throw new Error('没有收到文件')
-    const ext = path.extname(file.originalname).toLowerCase().slice(1)
-    const { rows, warnings, columns } = await parseContacts(file.buffer, ext)
-    idle()
-    if (!rows.length) throw Error('通讯录为空')
-    if (warnings.length && req.body?.mode?.startsWith('sync-'))
-      throw Error('通讯录有未识别的工作表，请修正后再同步')
-    const numbers = rows.map((r) => r.empNo).filter(Boolean)
-    if (new Set(numbers).size !== numbers.length) throw Error('通讯录工号重复')
-    let added = 0,
-      updated = 0,
-      skipped = 0,
-      disabled = 0,
-      removed = 0
-    const mode = String(req.body?.mode || 'merge')
-    if (!['merge', 'sync-disable', 'sync-delete'].includes(mode)) throw Error('导入模式不正确')
-    store.changeContacts(() => {
-      if (columns.length) store.setContactColumns(columns) // 列顺序跟着表格走
-      store.setContactsMeta(decodeUploadName(file.originalname)) // 记住这次导入的是哪个表
-
-      // 导入方式：merge=增量（保留表格外的人）
-      //           sync-disable=以表格为准，表格里没有的停用
-      //           sync-delete=以表格为准，表格里没有的删除
-      /** 本次表格里出现过的人，用于判断"表格外的人" */
-      const touched = new Set<string>()
-
-      for (const r of rows) {
-        // 有工号：只按工号匹配（同名但工号不同 = 两个人，必须各自新增）
-        // 无工号：按姓名匹配，同名且多于一人则跳过
-        let exist = r.empNo ? store.contacts.find((c) => c.empNo && c.empNo === r.empNo) : undefined
-        const byName = !exist && !r.empNo ? store.contacts.filter((c) => c.name === r.name) : []
-        if (!exist && !r.empNo) exist = byName[0]
-
-        // 邮箱为空/不合法：不更新，但只要人还在表格里出现，就不能当成"已删除"
-        if (r.active === false && r.name && !EMAIL_RE.test(r.email) && !exist && !byName.length) {
-          const c = store.addContact({ ...r, active: false, email: '' })
-          touched.add(c.id)
-          added++
-          continue
-        }
-        if (!r.name || !EMAIL_RE.test(r.email)) {
-          skipped++
-          if (exist && r.active === false) store.updateContact(exist.id, { active: false })
-          if (exist) touched.add(exist.id)
-          if (byName.length > 1) byName.forEach((c) => touched.add(c.id))
-          continue
-        }
-        if (byName.length > 1) {
-          skipped++
-          warnings.push(`存在多个同名「${r.name}」且无工号区分，已跳过（请补工号后重新导入）`)
-          byName.forEach((c) => touched.add(c.id))
-          continue
-        }
-        if (exist) {
-          // 重新导入 = 覆盖更新（按工号/姓名定位），不会产生重复
-          // 注意：姓名必须一起更新，否则改名后界面还是旧名字
-          store.updateContact(exist.id, {
-            name: r.name,
-            email: r.email,
-            empNo: r.empNo || exist.empNo,
-            // 以表格为准：部门/备注也覆盖（表格里清空就清空）
-            department: r.department,
-            note: r.note,
-            active: r.active ?? exist.active,
-            // 自定义列以表格为准（表格里清空就清空），不残留上一次导入的旧值
-            extra: r.extra,
-          })
-          touched.add(exist.id)
-          updated++
-        } else {
-          const c = store.addContact({
-            name: r.name,
-            email: r.email,
-            empNo: r.empNo,
-            department: r.department,
-            active: r.active ?? true,
-            note: r.note,
-            extra: r.extra,
-          })
-          touched.add(c.id)
-          added++
-        }
-      }
-
-      // 处理"表格里已经没有的人"
-
-      if (mode !== 'merge' && touched.size) {
-        for (const c of store.contacts.filter((x) => !touched.has(x.id))) {
-          if (mode === 'sync-delete') {
-            store.removeContact(c.id)
-            removed++
-          } else {
-            store.updateContact(c.id, { active: false })
-            disabled++
-          }
-        }
-      }
-
-      resolveEmails(store.employees, loadSettings())
-    })
-    res.json({
-      added,
-      updated,
-      skipped,
-      disabled,
-      removed,
-      mode,
-      warnings,
-      contacts: store.contacts,
-      columns: store.contactColumns,
-      source: store.contactsMeta.source,
-      importedAt: store.contactsMeta.importedAt,
-    })
-  }),
-)
+registerDirectory(app)
 
 /** 手动给某个人指定邮箱（直接填，或从通讯录选） */
 app.post('/api/employees/bind', (req, res) => {

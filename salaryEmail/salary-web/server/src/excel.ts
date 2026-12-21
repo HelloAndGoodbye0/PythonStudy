@@ -2,7 +2,7 @@ import { classify, separator } from '../../shared/payroll'
 import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import ExcelJS from 'exceljs'
-import type { Contact, Employee, SalaryItem } from '../../shared/types'
+import type { Employee, SalaryItem } from '../../shared/types'
 import { HEADER_RULES, type HeaderField } from '../../shared/columns'
 
 /** 除表头 <b> 标记外，这些关键字也自动加粗 */
@@ -229,97 +229,3 @@ export async function parseWorkbook(
     usedEmpNoColumn,
   }
 }
-
-export interface ContactRow {
-  name: string
-  email: string
-  empNo: string
-  department: string
-  note: string
-  /** 表里没写「在职」列时为 undefined，表示不改这个字段 */
-  active?: boolean
-  /** 表里其它列（如入职日期、岗位）原样带过来，导出时不丢 */
-  extra: Record<string, string>
-}
-
-/** 解析通讯录表格：需要「姓名」「邮箱」列，工号/部门列可选 */
-export async function parseContacts(buffer: Buffer, ext: string): Promise<{
-  rows: ContactRow[]
-  headers: string[]
-  /** 原始表头顺序（用于展示与导出时保持列顺序一致） */
-  columns: string[]
-  warnings: string[]
-}> {
-  const wb = new ExcelJS.Workbook()
-  if (ext === 'csv') {
-    let text = buffer.toString('utf-8')
-    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
-    await wb.csv.read(Readable.from(text) as any, { map: (value: string) => value })
-  } else {
-    await wb.xlsx.load(buffer as any)
-  }
-
-  const rows: ContactRow[] = []
-  const warnings: string[] = []
-  const headerSet = new Set<string>()
-  const columns: string[] = []
-
-  for (const ws of wb.worksheets) {
-    const grid: string[][] = []
-    for (let i = 1; i <= ws.rowCount; i++) {
-      const row = ws.getRow(i)
-      const vals: string[] = []
-      for (let j = 1; j <= ws.columnCount; j++) vals.push(cellText(row.getCell(j).value))
-      grid.push(vals)
-    }
-    const headerIdx = grid.findIndex((r) => r.some((c) => c !== ''))
-    if (headerIdx < 0) continue
-    const headers = grid[headerIdx].map((h) => h.trim())
-    headers.forEach((h) => h && headerSet.add(h))
-    // 记录表头顺序：展示与导出都按这个顺序，和你在 Excel 里看到的一致
-    if (!columns.length) headers.forEach((h) => h && !columns.includes(h) && columns.push(h))
-
-    // 表头 → 字段（精确优先、一列只归一个字段，避免「员工编号」被当成姓名列）
-    const col = assignHeaderColumns(headers)
-    const nIdx = col.name ?? -1
-    const eIdx = col.email ?? -1
-    if (nIdx < 0 || eIdx < 0) {
-      warnings.push(`工作表[${ws.name}]缺少姓名或邮箱列，已跳过`)
-      continue
-    }
-    const noIdx = col.empNo ?? -1
-    const dIdx = col.department ?? -1
-    const noteIdx = col.note ?? -1
-    const activeIdx = col.active ?? -1
-    const used = new Set([nIdx, eIdx, noIdx, dIdx, noteIdx, activeIdx].filter((i) => i >= 0))
-
-    for (const r of grid.slice(headerIdx + 1)) {
-      const name = (r[nIdx] ?? '').trim()
-      const email = (r[eIdx] ?? '').trim()
-      if (!name && !email) continue
-      const extra: Record<string, string> = {}
-      headers.forEach((h, i) => {
-        if (!h || used.has(i)) return
-        const v = (r[i] ?? '').trim()
-        if (v) extra[h] = v
-      })
-      const activeRaw = activeIdx >= 0 ? (r[activeIdx] ?? '').trim() : ''
-      rows.push({
-        name,
-        email,
-        empNo: noIdx >= 0 ? (r[noIdx] ?? '').trim() : '',
-        department: dIdx >= 0 ? (r[dIdx] ?? '').trim() : '',
-        note: noteIdx >= 0 ? (r[noteIdx] ?? '').trim() : '',
-        active: activeIdx >= 0 ? !/^(否|停用|离职|false|0|n|no)$/i.test(activeRaw) : undefined,
-        extra,
-      })
-    }
-  }
-
-  if (!rows.length) warnings.push('通讯录中没有解析到任何员工')
-  return { rows, headers: [...headerSet], columns, warnings }
-}
-
-
-
-

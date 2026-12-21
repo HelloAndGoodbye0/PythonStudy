@@ -96,14 +96,17 @@ test('production login and migration', async () => {
   assert.ok(existsSync(join(dir, 'backups', store.backup())))
 })
 test('conflicting employee number, inactive contact and duplicate address block confirmation', async () => {
-  await upload('姓名,工号,邮箱,状态\n甲,002,b@example.org,正常', 'contacts/import')
+  const initial=await call('contacts')
+  const dir=await call('departments',{revision:initial.revision,name:'技术部'})
+  const person={name:'甲',empNo:'002',department:'技术部',email:'b@example.org',active:true,phone:'10000000001'}
+  const added=await call('contacts',{...person,revision:dir.revision})
   await upload(pay)
   assert.equal(store.employees[0].empNo, '001')
   await call('batch', { ...(await current()), approve: true }, 400)
-  await upload('姓名,工号,邮箱,状态\n甲,001,a@example.org,停用', 'contacts/import')
+  const inactive=await call('contacts',{...added.contacts[0],empNo:'001',email:'a@example.org',active:false,revision:added.revision})
   await upload(pay)
   assert.equal(store.employees[0].valid, false)
-  await upload('姓名,工号,邮箱,状态\n甲,001,a@example.org,正常', 'contacts/import')
+  await call('contacts',{...inactive.contacts[0],active:true,revision:inactive.revision})
   await upload(pay + '\n乙,003,a@example.org,1500')
   assert.equal((await call('check')).ok, false)
   assert.equal(calls, 0)
@@ -428,4 +431,61 @@ test('mail header shows the localized subject once without an automatic sheet su
   const body=renderHtml(e,subject).split('<body')[1]
   assert.equal(body.split('2026年10月').length,2)
   assert.equal(renderSubject('{month} {type} {sheet} {name}','研发','甲','2026-03','补发工资'),'2026年3月 补发工资 研发 甲')
+})
+
+test('manual directory validates department, identity, stale edits and payroll impact', async()=>{
+  let dir=await call('contacts')
+  const member=dir.contacts[0]
+  const save=(patch,status=200)=>call('contacts',{...member,revision:dir.revision,...patch},status)
+  await save({department:'未创建的部门'},400)
+  await save({phone:'abc'},400)
+  await save({id:'',email:'other@example.org'},400)
+  await save({id:'',empNo:'NEW'},400)
+  await call('departments',{revision:dir.revision,previous:member.department,remove:true},400)
+  dir=await call('departments',{revision:dir.revision,previous:member.department,name:'研发部'})
+  assert.equal(dir.contacts[0].department,'研发部')
+  await call('departments',{revision:dir.revision,name:'研发部'},400)
+  const stale=dir.revision
+  dir=await call('departments',{revision:dir.revision,name:'行政部'})
+  await save({revision:stale,department:'行政部'},400)
+  await upload(pay,'import','2028-04.csv')
+  const batch=await approve()
+  dir=await save({department:'行政部',position:'工程师',phone:'10000000002'})
+  assert.equal((await current()).revision,batch.revision)
+  assert.equal(dir.contacts[0].phone,'10000000002')
+  const change={department:'行政部',email:'changed@example.org'}
+  const prompt=await save(change)
+  assert.equal(prompt.confirmRevision,batch.revision)
+  assert.equal(store.contacts[0].email,'a@example.org')
+  dir=await save({...change,confirmRevision:batch.revision})
+  assert.equal(store.employees[0].email,change.email)
+  assert.equal(store.batch.approved,false)
+  const result=await call('departments',{revision:dir.revision,previous:'研发部',remove:true})
+  assert.deepEqual(result.departments,['行政部'])
+})
+
+test('employee removal requires confirmation, protects history and invalidates affected recipients',async()=>{
+  await upload('姓名,工号,邮箱,实发工资\n甲,001,changed@example.org,1000','import','2028-05.csv')
+  const batch=await approve()
+  const dir=await call('contacts')
+  const id=dir.contacts[0].id
+  const info=await call('contacts/'+id+'/deletion?revision='+dir.revision)
+  assert.equal(info.count,1)
+  assert.equal(info.approved,true)
+  const payload={id,revision:dir.revision,confirmed:true,batchRevision:info.batchRevision}
+  for(const patch of [{confirmed:false},{revision:'stale'},{batchRevision:'old'}])
+    await call('contacts',{...payload,...patch},400,'DELETE')
+  assert.equal(store.contacts.length,1)
+  assert.equal(store.batch.revision,batch.revision)
+  const oldId=store.batch.id
+  const history=store.logs.length
+  const removed=await call('contacts',payload,200,'DELETE')
+  assert.equal(removed.contacts.length,0)
+  assert.deepEqual(removed.departments,['行政部'])
+  assert.equal(store.employees[0].email,'')
+  assert.equal(store.employees[0].valid,false)
+  assert.equal(store.batch.approved,false)
+  assert.notEqual(store.batch.id,oldId)
+  assert.equal(store.logs.length,history)
+  await call('send',batch,400)
 })

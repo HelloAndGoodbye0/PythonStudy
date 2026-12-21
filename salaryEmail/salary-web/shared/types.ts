@@ -47,6 +47,8 @@ export interface EmployeeSummary {
 
 /** 通讯录中的员工档案 */
 export interface Contact {
+  phone?: string
+  position?: string
   id: string
   name: string
   email: string
@@ -57,6 +59,12 @@ export interface Contact {
   note: string
   /** 导入表里除标准列以外的自定义列，导出时原样带回 */
   extra?: Record<string, string>
+}
+
+export interface Directory {
+  contacts: Contact[]
+  departments: string[]
+  revision: string
 }
 
 export type ContactInput = Omit<Contact, 'id'>

@@ -99,7 +99,7 @@ async function clearData() {
       <div v-if="!source" class="file-help">
         <h4>上传前请检查表头</h4>
         <p>新增收入放在「应发合计」前，新增扣款放在「减」与「实发总计」之间。「减」列留空，扣款填正数。</p>
-        <p>模板不含邮箱列，请按工号匹配邮箱。还没有通讯录？<button class="text-btn" @click="emit('contacts')">先导入员工通讯录 →</button></p>
+        <p>模板不含邮箱列，请按工号匹配邮箱。还没有员工？<button class="text-btn" @click="emit('contacts')">先添加员工 →</button></p>
       </div>
       <div v-else><p>更换后保留历史记录，取消当前预约。</p><button class="text-btn remove" @click="clearData">移除工作表</button></div>
     </div>

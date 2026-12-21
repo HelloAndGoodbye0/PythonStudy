@@ -38,6 +38,8 @@ interface DB {
   batch: Batch | null
   employees: Employee[]
   logs: LogEntry[]
+  departments?: string[]
+  directoryRevision?: string
   contacts: Contact[]
   /** 通讯录导入时的表头顺序，展示与导出都沿用 */
   contactColumns: string[]
@@ -306,11 +308,19 @@ export const store = {
   batchLogs(id: string) {
     return logs('WHERE batch=?', id)
   },
-  changeContacts(fn: () => void) {
+  get departments() {
+    return [...new Set([...(db.departments ?? []), ...db.contacts.map(c => c.department)].filter(Boolean))]
+  },
+  get directoryRevision() {
+    return db.directoryRevision || 'initial'
+  },
+  changeContacts(fn: () => void, affectsPayroll: boolean) {
     editing = true
     try {
+      db.departments = this.departments
       fn()
-      invalidate()
+      db.directoryRevision = crypto.randomUUID()
+      if (affectsPayroll) invalidate()
     } catch (e) {
       restore()
       throw e
@@ -330,6 +340,9 @@ export const store = {
   },
   get logs() {
     return logs()
+  },
+  setDepartments(names: string[]) {
+    db.departments = names
   },
   get contacts() {
     return db.contacts
