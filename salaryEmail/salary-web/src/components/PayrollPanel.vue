@@ -71,11 +71,22 @@ function deductionDetail(p: SalaryProfile) {
     })
     .join('、')
 }
+function incomesOf(p: SalaryProfile) {
+  return (p.incomes ?? []).filter((d) => d.key && d.amountCents > 0)
+}
 function incomeTotal(p: SalaryProfile) {
-  return (p.incomes ?? []).reduce((n, d) => n + d.amountCents, 0)
+  return incomesOf(p).reduce((n, d) => n + d.amountCents, 0)
 }
 function incomeDetail(p: SalaryProfile) {
-  return (p.incomes ?? []).map((d) => `${d.key} ${money(d.amountCents)} 元`).join('、')
+  return incomesOf(p).map((d) => `${d.key} ${money(d.amountCents)} 元`).join('、')
+}
+function incomeSummary(p: SalaryProfile) {
+  const list = incomesOf(p)
+  if (!list.length) return null
+  return {
+    first: `${list[0].key} ${money(list[0].amountCents)}`,
+    more: list.length > 1 ? `等 ${list.length} 项` : '',
+  }
 }
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -341,7 +352,7 @@ onMounted(load)
 
       <div v-if="filtered.length" class="table-wrap">
         <table class="grid">
-          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th>基本工资</th><th>岗位 / 津贴</th><th>全勤奖</th><th>自定义薪资</th><th>固定扣款</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th class="money">基本工资</th><th class="money">岗位 / 津贴</th><th class="money">全勤奖</th><th class="money">自定义薪资</th><th class="money">固定扣款</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             <template v-for="c in filtered.slice((pageNo - 1) * size, pageNo * size)" :key="c.id">
               <tr>
@@ -353,8 +364,17 @@ onMounted(load)
                   <td class="money" data-label="基本工资">{{ money(profileOf(c)!.baseCents) }}</td>
                   <td class="money" data-label="岗位 / 津贴">{{ money(profileOf(c)!.positionCents) }} / {{ money(profileOf(c)!.allowanceCents) }}</td>
                   <td class="money" data-label="全勤奖">{{ money(profileOf(c)!.fullAttendanceCents) }}</td>
-                  <td class="money" data-label="自定义薪资" :title="incomeDetail(profileOf(c)!)">{{ money(incomeTotal(profileOf(c)!)) }}</td>
-                  <td class="money" data-label="固定扣款" :title="deductionDetail(profileOf(c)!)">{{ money(deductionTotal(profileOf(c)!)) }}</td>
+                  <td class="money income-cell" data-label="自定义薪资" :title="incomeDetail(profileOf(c)!) || undefined">
+                    <template v-if="incomeSummary(profileOf(c)!)">
+                      <span class="income-line">{{ incomeSummary(profileOf(c)!)!.first }}</span>
+                      <span v-if="incomeSummary(profileOf(c)!)!.more" class="income-more">{{ incomeSummary(profileOf(c)!)!.more }}</span>
+                    </template>
+                    <span v-else class="muted">—</span>
+                  </td>
+                  <td class="money" data-label="固定扣款" :title="deductionDetail(profileOf(c)!) || undefined">
+                    <template v-if="deductionTotal(profileOf(c)!)">{{ money(deductionTotal(profileOf(c)!)) }}</template>
+                    <span v-else class="muted">—</span>
+                  </td>
                   <td class="state" data-label="状态"><span class="badge success">已设置</span></td>
                   <td class="actions">
                     <button class="text-btn" @click="startEditor(c, 'edit')">编辑</button>
@@ -583,6 +603,10 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
 .payroll td.who,.payroll td.unit{white-space:normal;overflow-wrap:anywhere;min-width:112px}
 .payroll .actions,.payroll th:last-child{text-align:right}
 .payroll td.money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.payroll th.money{text-align:right}
+.payroll td.income-cell{white-space:normal}
+.income-line,.income-more{display:block;white-space:nowrap}
+.income-more{color:var(--muted);font-size:12px}
 .payroll .actions .text-btn{display:inline-flex;padding:6px}
 .payroll .actions .remove,.payroll .text-btn.remove{color:#ba4141;margin-left:8px}
 .payroll .tip{margin:16px 0 0}
