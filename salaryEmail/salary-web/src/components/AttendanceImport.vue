@@ -4,6 +4,7 @@ import { req } from '../api'
 import type { Period, Preview, View } from '../../shared/attendance'
 const props = defineProps<{ period: Period; url: string; switchMonth: (target:string) => Promise<void> }>()
 const emit = defineEmits<{ done: [v: View]; loading: [busy: boolean] }>()
+const replacing = computed(() => props.period.punches.length > 0 || props.period.resolutions.length > 0)
 const file = ref<File>()
 const line = ref(1),
   sheet = ref(''),
@@ -160,19 +161,24 @@ async function read(commit = false) {
           <div v-for="(e, i) in result.errors" :key="i">{{ e }}</div>
         </div>
         <p v-if="!result.suggestedMonth">
-          新增涉及 {{ result.matched }} 人 · 将新增 {{ result.added }} 条 · 跳过重复
+          表内员工 {{ result.matched }} 人 · 有效打卡 {{ result.added }} 条 · 跳过表内重复
           {{ result.duplicates }} 条
         </p>
+        <div v-if="replacing && !result.errors.length && result.added" class="alerts" role="alert">
+          <b>将覆盖 {{ period.month }} 整月数据</b>
+          <p>确认后清除原有 {{ period.punches.length }} 条打卡（含补卡和作废记录）及
+            {{ period.resolutions.length }} 条异常核对。新表未包含的员工和日期也会清空。其他月份不受影响。</p>
+        </div>
         <div class="samples" v-if="result.sample.length">
           <span v-for="(v, i) in result.sample" :key="i"
-            >{{ period.people.find((c) => c.id === v.person)?.name }}　{{ v.date }} {{ v.time }}</span
+            >{{ v.name }}　{{ v.date }} {{ v.time }}</span
           >
         </div>
         <div class="toolbar" v-if="!result.suggestedMonth">
           <label v-if="!period.demo"><input type="checkbox" v-model="remember" />记住本次列名匹配</label>
           <span class="spacer" />
           <button class="btn primary" :disabled="!!result.errors.length || !result.added" @click="read(true)">
-            确认导入 {{ result.added }} 条
+            {{ replacing ? '确认覆盖整月' : '确认导入' }} {{ result.added }} 条
           </button>
         </div>
       </template>

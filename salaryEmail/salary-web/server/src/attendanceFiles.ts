@@ -91,9 +91,9 @@ export async function readAttendance(
           ? 'pair'
           : 'wide'
   const errors: string[] = [],
-    sample: Punch[] = [],
+    sample: Preview['sample'] = [],
     added: Punch[] = []
-  const seen = new Set(p.punches.filter((v) => !v.voidReason).map(punchKey))
+  const seen = new Set<string>()
   const matched = new Set<string>()
   const people = new Map(p.people.map((c) => [c.empNo, c]))
   const days = dates(p.month)
@@ -152,6 +152,7 @@ export async function readAttendance(
       }
       if (!person || !no || (get('name') && get('name') !== person.name))
         return bad('工号或姓名未匹配，请核对员工档案和当月名单')
+      matched.add(person.id)
       function add(date: string, t: string) {
         const parts = t.trim().split(/[T\s]+/)
         if (parts.length > 2 || (parts.length === 2 && dateOf(parts[0], p.month) !== date))
@@ -175,9 +176,8 @@ export async function readAttendance(
           return
         }
         seen.add(punchKey(v))
-        matched.add(person.id)
         added.push(v)
-        if (sample.length < 8) sample.push(v)
+        if (sample.length < 8) sample.push({ ...v, name: person.name })
       }
       if (format === 'wide') {
         dayCols.forEach((day, i) => {
@@ -218,7 +218,7 @@ export async function readAttendance(
       .filter(([, idx]) => idx >= 0)
       .map(([k, i]) => [k, headers[i]]),
   )
-  return { preview, added, remember }
+  return { preview, added, remember, importedIds: [...matched] }
 }
 
 export async function workbook(p: Period, a: Analysis, template: boolean) {

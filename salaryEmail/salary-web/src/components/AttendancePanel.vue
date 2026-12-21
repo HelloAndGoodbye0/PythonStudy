@@ -74,7 +74,7 @@ function slice<T>(rows: T[]) {
 }
 watch([page, day, query], () => (current.value = 1))
 const metrics = computed(() => [
-  { name: '当月员工', n: p.value?.people.length || 0, target: 4, icon: 'users' },
+  { name: '本次导入员工', n: p.value?.importedPeople ?? 0, target: 1, icon: 'users' },
   {
     name: '有效打卡',
     n: p.value?.punches.filter((v) => !v.voidReason).length || 0,
@@ -89,6 +89,10 @@ function go(n: number) {
   day.value = query.value = message.value = error.value = ''
   importing.value = false
   current.value = 1
+}
+function finishImport(value: View) {
+  day.value = query.value = ''
+  apply(value)
 }
 function apply(value: View) {
   if (value.period.month !== month.value || value.period.demo !== demo.value) return
@@ -253,7 +257,7 @@ function startImport() {
             <b>本月已完成考勤确认</b>
             <p>可导出汇总和明细。解锁后算薪接口将暂停提供本月数据。</p>
           </div>
-          <div v-else-if="!p.people.length">
+          <div v-else-if="!state?.hasRoster">
             <b>请先在员工管理中建立在职档案</b>
             <p>可先体验模拟数据，或在考勤设置中同步最新在职名单。</p>
           </div>
@@ -269,7 +273,7 @@ function startImport() {
             <b>当前没有待处理事项</b>
             <p>核对每位员工的出勤天数和工时，正式月份结束后可锁定。</p>
           </div>
-          <button v-if="!p.locked && !p.people.length" class="btn primary" @click="go(5)">考勤设置</button>
+          <button v-if="!p.locked && !state?.hasRoster" class="btn primary" @click="go(5)">考勤设置</button>
           <button v-else-if="!p.locked && !p.punches.length" class="btn primary" @click="startImport">
             导入打卡记录
           </button>
@@ -297,11 +301,11 @@ function startImport() {
             <div v-if="!unresolved.length" class="empty">没有待核对日期</div>
           </section>
           <section class="card">
-            <h3>当月操作记录</h3>
+            <h3>本次操作记录</h3>
             <div v-for="(e, i) in p.events.slice(0, 6)" :key="i" class="event">
               {{ e.action }}<small>{{ new Date(e.time).toLocaleString('zh-CN') }}</small>
             </div>
-            <div v-if="!p.events.length" class="empty">当月暂无操作记录</div>
+            <div v-if="!p.events.length" class="empty">暂无操作记录</div>
             <details v-if="p.events.length > 6">
               <summary>查看更早记录</summary>
               <div class="event" v-for="(e, i) in p.events.slice(6)" :key="i">
@@ -344,10 +348,12 @@ function startImport() {
           :period="p"
           :url="url"
           :switch-month="switchImportMonth"
-          @done="apply"
+          @done="finishImport"
           @loading="busy = $event"
         />
-        <p class="muted" v-if="page === 1">保留原始打卡记录。再次导入仅追加新时间，错误记录可单独作废。</p>
+        <p class="muted" v-if="page === 1">
+          每次导入都会替换所选月份的全部打卡和核对结果，请上传完整的月度打卡表。
+        </p>
         <p class="muted" v-if="page === 2 || page === 3">
           仅统计班次内的工时，扣除午休。宽限仅影响迟到、早退判定。
         </p>

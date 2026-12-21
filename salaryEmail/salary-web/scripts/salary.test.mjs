@@ -522,7 +522,8 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   assert.equal(preview.duplicates,1)
   assert.equal((await call(path)).period.punches.length,0)
   let v=await file(0,preview.token)
-  assert.equal((await file(1)).added,0)
+  assert.equal(v.period.importedPeople,1)
+  assert.equal((await file(1)).added,2)
   const act=async(action,body={},status=200)=>{
     const res=await call(path,{version:v.period.version,action,...body},status)
     if(status===200)v=res
@@ -560,6 +561,35 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   assert.equal(v.analysis.daily[1].status,'缺卡')
   await act('void',{person,date:'2024-04-02',time:'09:00',reason:'误录'})
   assert.equal(v.analysis.daily[1].status,'无打卡')
+  await act('resolve',{person,date:'2024-04-02',kind:'确认缺勤',reason:'核实'})
+  await act('punch',{person,date:'2024-04-01',time:'12:30',reason:'补卡'})
+  const version=v.period.version
+  const again=await file(version)
+  assert.equal(again.added,2)
+  assert.equal(again.duplicates,1)
+  assert.deepEqual((await call(path)).period,v.period)
+  const replace=(csv,token,status=200)=>{
+    const fd=new FormData()
+    fd.append('file',new Blob([csv]),'new.csv')
+    fd.append('version',String(version))
+    if(token)fd.append('token',token)
+    return call(path+'/import',fd,status)
+  }
+  const invalid='工号,打卡时间\n001,2024-04-01 08:55\n999,2024-04-01 18:00'
+  const bad=await replace(invalid)
+  assert.ok(bad.errors.length)
+  await replace(invalid,bad.token,400)
+  assert.deepEqual((await call(path)).period,v.period)
+  const csv='工号,打卡时间\n001,2024-04-01 08:55'
+  const next=await replace(csv)
+  const replaced=await replace(csv,next.token)
+  assert.deepEqual(replaced.period.punches.map(p=>p.time),['08:55:00'])
+  assert.deepEqual(replaced.period.resolutions,[])
+  assert.equal(replaced.period.importedPeople,1)
+  assert.deepEqual(replaced.period.calendar,v.period.calendar)
+  assert.equal(replaced.analysis.daily[0].status,'缺卡')
+  assert.equal(replaced.analysis.daily[1].status,'无打卡')
+  assert.equal(replaced.analysis.pending,2)
   assert.deepEqual(await current(),before)
 })
 test('attendance formats: daily pair, monthly matrix, mapping, invalid dates and unknown employee',async()=>{
@@ -601,4 +631,33 @@ test('demo roster is isolated, grace and four-punch checks retain actual minutes
   assert.equal(row.early,10)
   p.punches.pop()
   assert.match(analyze(p,'2024-05-01').daily[0].status,/缺卡/)
+})
+
+test('attendance scope follows the latest file while the full roster remains available for matching',async()=>{
+  const path='attendance/demo-2024-11'
+  let v=await call(path)
+  async function replace(rows){
+    const send=token=>{
+      const fd=new FormData()
+      fd.append('version',String(v.period.version))
+      if(token)fd.append('token',token)
+      fd.append('file',new Blob(['工号,日期,上班时间,下班时间\n'+rows]),'scope.csv')
+      return call(path+'/import',fd)
+    }
+    const preview=await send()
+    assert.deepEqual(preview.errors,[])
+    assert.ok(preview.sample[0].name)
+    v=await send(preview.token)
+  }
+  await replace('SIM001,2024-11-01,08:55,18:03')
+  assert.deepEqual(v.period.people.map(c=>c.empNo),['SIM001'])
+  assert.equal(v.analysis.daily.length,30)
+  assert.equal(v.analysis.summary.length,1)
+  assert.equal(v.analysis.pending,v.analysis.summary[0].expected-1)
+  await call(path,{action:'punch',person:'sample-1',date:'2024-11-01',time:'09:00',reason:'测试',version:v.period.version},400)
+  await replace('SIM002,2024-11-01,08:55,18:03\nSIM003,2024-11-01,,')
+  assert.deepEqual(v.analysis.summary.map(c=>c.empNo),['SIM002','SIM003'])
+  assert.equal(v.analysis.summary[1].pending,v.analysis.summary[1].expected)
+  assert.equal(v.period.importedPeople,2)
+  assert.ok(v.period.punches.every(r=>r.person==='sample-1'))
 })

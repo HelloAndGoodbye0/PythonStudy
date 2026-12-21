@@ -80,9 +80,9 @@ function save() {
       <button class="btn primary" @click="save">保存规则并重新计算</button>
     </section>
     <section class="card">
-      <h3>月度员工名单</h3>
+      <h3>本次导入员工</h3>
       <p class="muted">
-        首次保存时保留当月在职名单。新建或变更员工后可手动同步，有考勤记录的离职员工仍保留。月中入离职请调整在岗区间。
+        仅显示本次导入的员工。同步在职员工可更新导入匹配名单，不会增加本次考勤人数。
       </p>
       <button v-if="!p.demo" class="btn" @click="emit('save', { action: 'sync' })">同步在职员工</button>
       <div class="toolbar" v-if="p.people.length">

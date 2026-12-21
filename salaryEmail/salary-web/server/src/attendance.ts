@@ -14,6 +14,24 @@ import { clock, punchKey, readAttendance, workbook } from './attendanceFiles'
 import { store } from './store'
 
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+// 完整名单只用于匹配下一份文件。旧月份从原始导入记录还原范围，作废打卡不移除员工。
+function attendanceScope(p: Period): Period {
+  const ids = new Set(
+    p.snapshot?.summary.map((c) => c.id) ??
+      p.importedIds ??
+      p.punches.filter((v) => v.source.startsWith('文件导入')).map((v) => v.person),
+  )
+  if (!ids.size) for (const v of p.punches) ids.add(v.person)
+  const lastImport = p.events.findIndex((e) => e.action.startsWith('整月导入 '))
+  return {
+    ...p,
+    people: p.people.filter((c) => ids.has(c.id)),
+    punches: p.punches.filter((v) => ids.has(v.person)),
+    resolutions: p.resolutions.filter((v) => ids.has(v.person)),
+    events: lastImport < 0 ? p.events : p.events.slice(0, lastImport + 1),
+    importedPeople: ids.size,
+  }
+}
 function currentAnalysis(p: Period) {
   const local = new Date(Date.now() + 8 * 3600000).toISOString()
   return analyze(p, local.slice(0, 10), minutes(local.slice(11, 16)))
@@ -92,12 +110,14 @@ function results(p: Period) {
     })),
   }
 }
-function view(p: Period) {
+function view(raw: Period) {
+  const p = attendanceScope(raw)
   const rosterChanged =
     !p.demo &&
     !p.locked &&
-    roster().some((c) => !p.people.some((x) => x.id === c.id && x.empNo === c.empNo && x.name === c.name))
+    roster().some((c) => !raw.people.some((x) => x.id === c.id && x.empNo === c.empNo && x.name === c.name))
   return {
+    hasRoster: raw.people.length > 0,
     rosterChanged,
     period: {
       ...p,
@@ -135,7 +155,8 @@ function rules(r: Shift) {
 function change(p: Period, b: any): string {
   const d = b.date,
     days = dates(p.month),
-    person = p.people.find((c) => c.id === b.person)
+    scope = attendanceScope(p),
+    person = scope.people.find((c) => c.id === b.person)
   const clear = (id: string, from: string, to: string) => {
     p.resolutions = p.resolutions.filter((r) => r.person !== id || r.date < from || r.date > to)
   }
@@ -154,7 +175,7 @@ function change(p: Period, b: any): string {
   if (b.action === 'sync') {
     ensure(!p.demo, '演示环境不能同步正式员工')
     const active = roster()
-    const keep = new Set([...p.punches, ...p.resolutions].map((v) => v.person))
+    const keep = new Set(scope.people.map((c) => c.id))
     p.people = [
       ...active.map((c) => ({ ...p.people.find((x) => x.id === c.id), ...c })),
       ...p.people.filter((c) => keep.has(c.id) && !active.some((x) => x.id === c.id)),
@@ -162,17 +183,18 @@ function change(p: Period, b: any): string {
     return '同步在职员工，保留本月已有记录的离职人员'
   }
   if (b.action === 'lock') {
-    ensure(p.people.length, '没有员工可供结算')
+    ensure(scope.people.length, '没有员工可供结算')
     ensure(p.demo || p.month < today().slice(0, 7), '自然月结束后才可锁定正式考勤')
     ensure(
-      p.people.every((c) => c.empNo) && new Set(p.people.map((c) => c.empNo)).size === p.people.length,
+      scope.people.every((c) => c.empNo) &&
+        new Set(scope.people.map((c) => c.empNo)).size === scope.people.length,
       '请先补全员工工号并排除重复',
     )
     ensure(
-      p.people.some((c) => dates(p.month).some((d) => employed(c, d) && workday(p, d))),
+      scope.people.some((c) => dates(p.month).some((d) => employed(c, d) && workday(p, d))),
       '没有有效工作日，请核对当月名单及工作日历',
     )
-    const a = currentAnalysis(p)
+    const a = currentAnalysis(scope)
     ensure(!a.pending, '仍有考勤异常待核对')
     ensure(b.confirmed === true, '请先核对汇总')
     p.locked = new Date().toISOString()
@@ -203,7 +225,7 @@ function change(p: Period, b: any): string {
   const why = reason(b.reason)
   const label = person.empNo + ' ' + d + ' '
   if (b.action === 'resolve') {
-    const row = currentAnalysis(p).daily.find((v) => v.person === person.id && v.date === d)
+    const row = currentAnalysis(scope).daily.find((v) => v.person === person.id && v.date === d)
     ensure(row?.pending, '请刷新异常列表')
     ensure(['确认出勤', '确认缺勤', '认可打卡'].includes(b.kind), '请选择处理方式')
     if (b.kind === '认可打卡')
@@ -248,7 +270,7 @@ export function registerAttendance(app: Express, upload: RequestHandler) {
   })
   app.get(url + '/export', async (req, res, next) => {
     try {
-      const p = load(req.params.key),
+      const p = attendanceScope(load(req.params.key)),
         template = req.query.template === '1'
       const bytes = await workbook(p, results(p), template)
       res
@@ -269,27 +291,29 @@ export function registerAttendance(app: Express, upload: RequestHandler) {
         p = load(key)
       ensure(!p.locked && Number(req.body.version) === p.version, '月份已锁定或数据已变化，请刷新')
       ensure(req.file, '请选择考勤表')
-      const { preview, added, remember } = await readAttendance(
+      const { preview, added, remember, importedIds } = await readAttendance(
         p,
         req.file,
         req.body,
         p.demo ? undefined : store.attendanceMapping(),
       )
       const token = createHash('sha256')
-        .update(JSON.stringify([p.people, preview, added]))
+        .update(JSON.stringify(['replace-month', key, p.version, p.people, preview, added, importedIds]))
         .digest('hex')
       if (!req.body.token) {
         res.json({ ...preview, token })
         return
       }
       ensure(token === req.body.token && !preview.errors.length && added.length, '请重新预览并修正问题后导入')
-      const changed = new Set(added.map((v) => v.person + '|' + v.date))
-      p.resolutions = p.resolutions.filter((r) => !changed.has(r.person + '|' + r.date))
-      p.punches.push(...added)
+      const previous = p.punches.length
+      const reviewed = p.resolutions.length
+      p.punches = added
+      p.importedIds = importedIds
+      p.resolutions = []
       save(
         key,
         p,
-        '导入 ' + added.length + ' 条打卡，跳过 ' + preview.duplicates + ' 条重复记录',
+        `整月导入 ${added.length} 条打卡，替换旧记录 ${previous} 条，重置核对 ${reviewed} 条`,
         !p.demo && req.body.remember === 'true' ? remember : undefined,
       )
       res.json(view(p))

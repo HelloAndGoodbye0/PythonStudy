@@ -49,6 +49,8 @@ export type Period = {
   rules: Shift
   calendar: Record<string, boolean>
   punches: Punch[]
+  importedPeople?: number
+  importedIds?: string[]
   resolutions: Resolution[]
   events: { time: string; action: string }[]
   version: number
@@ -65,10 +67,11 @@ export type Preview = {
   errors: string[]
   duplicates: number
   added: number
-  sample: Punch[]
+  sample: (Punch & { name: string })[]
   matched: number
 }
 export type View = {
+  hasRoster: boolean
   rosterChanged: boolean
   period: Period
   analysis: Analysis
