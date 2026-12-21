@@ -4,7 +4,7 @@ import ComparisonTable from './ComparisonTable.vue'
 import { api } from '../api'
 import type { CheckReport } from '../../shared/types'
 
-const props = defineProps<{ version:number;masked:boolean }>()
+const props = defineProps<{ version:number }>()
 const emit = defineEmits<{ (e:'checked', value:CheckReport|null):void; (e: 'error', v: string): void }>()
 
 const report = ref<CheckReport | null>(null)
@@ -49,7 +49,7 @@ const warns = computed(() => report.value?.issues.filter((i) => i.level === 'war
         </span>
         <span class="mini muted">共 {{ report.stats.total }} 人</span>
         <span class="mini muted">
-          实发合计 <b class="sensitive">{{report.stats.amount.toLocaleString('zh-CN')}}</b>
+          实发合计 <b>{{report.stats.amount.toLocaleString('zh-CN')}}</b>
         </span>
         <span v-if="report.stats.month" class="mini muted">月份 {{ report.stats.month }}</span>
         <span v-if="report.compare" class="mini muted">
@@ -68,18 +68,18 @@ const warns = computed(() => report.value?.issues.filter((i) => i.level === 'war
           <p v-if="entry.other.length">其他信息（不计入扣款） {{entry.other.join('、')}}</p>
         </section>
       </details>
-      <ComparisonTable :report="report" :masked="masked"/>
+      <ComparisonTable :report="report"/>
       <div id="check-errors" v-if="errors.length" class="alerts" style="border-color: #fecaca; background: #fef2f2; color: #b91c1c">
         <b>必须处理（{{ errors.length }}）</b>
         <ul>
-          <li v-for="(i, k) in errors" :key="k"><span :class="{sensitive:i.text.includes('金额')}">{{ i.text }}</span></li>
+          <li v-for="(i, k) in errors" :key="k"><span>{{ i.text }}</span></li>
         </ul>
       </div>
 
       <details v-if="warns.length" class="alerts">
         <summary>有 {{warns.length}} 项提醒，点击查看</summary>
         <ul>
-          <li v-for="(i, k) in warns" :key="k"><span :class="{sensitive:i.text.includes('金额')}">{{ i.text }}</span></li>
+          <li v-for="(i, k) in warns" :key="k"><span>{{ i.text }}</span></li>
         </ul>
       </details>
     </template>

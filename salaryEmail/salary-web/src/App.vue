@@ -112,7 +112,6 @@ const payrollPages = [
   {id:'settings',title:'邮件设置'}
 ] as const
 const today=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})
-const masked=ref(false)
 const filter=ref('all')
 const metrics=computed(()=>{
   const rows=employees.value
@@ -137,7 +136,7 @@ async function editTemplate(){
 }
 function preview(id:string){
   if(dirty.value){notify('请先保存月份和工资类型，再预览或测试','err');return}
-  if(!masked.value || confirm('预览将显示完整工资明细，是否继续？')) previewId.value=id
+  previewId.value=id
 }
 function showRows(key:string){
   selected.value=[]
@@ -300,12 +299,11 @@ async function doLogout() {
           </button>
         </nav>
         <div class="account">
-          <button class="text-btn" @click="masked=!masked" :aria-pressed="masked" title="切换列表与统计中的工资金额显示"><Icon :name="masked?'hidden':'eye'"/>{{masked?'显示金额':'隐藏金额'}}</button>
           <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
         </div>
       </div>
     </header>
-    <main class="shell" :class="{masked}">
+    <main class="shell">
       <div class="page-title">
         <h1>{{sections.find(x=>x.id===currentSection)?.title}}</h1>
         <span><Icon name="calendar" :size="16"/>{{today}}</span>
@@ -384,7 +382,7 @@ async function doLogout() {
         <div v-if="problem" role="alert" class="alerts">{{problem}}</div>
         <div v-if="!batch.month" class="alerts" role="alert">{{problem||'未识别到月份，请选择本次工资所属月份。'}}</div>
         <div v-else-if="dirty" class="mini muted">点击上方「保存并检查」后继续。</div>
-        <CheckPanel v-else @checked="check=$event" :masked="masked" :version="checkVersion" @error="notify($event,'err')"/>
+        <CheckPanel v-else @checked="check=$event" :version="checkVersion" @error="notify($event,'err')"/>
         <div v-for="e in employees.filter((x) => x.lastStatus === 'unknown')" :key="e.id" class="toolbar">
           {{ e.name }} · {{ e.email }} 提交结果未知
           <button class="btn sm" @click="reconcile(e.id, 'success')">已核实提交</button>
@@ -434,7 +432,7 @@ async function doLogout() {
       </template>
     <SendDialog
       v-if="sendIds.length && batch"
-      :batch="batch" :bcc="bcc" :masked="masked" :smtp-ready="smtpReady"
+      :batch="batch" :bcc="bcc" :smtp-ready="smtpReady"
       @settings="openSettings"
       :key="sendIds.join(',')+'-'+retryCount"
       @stage="step"
@@ -449,7 +447,7 @@ async function doLogout() {
 
     </template>
 
-    <HistoryPanel v-else-if="tab === 'history'" :masked="masked" @error="notify($event, 'err')" />
+    <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
     <AttendancePanel v-else-if="tab === 'attendance'" />
     <PayrollPanel v-else-if="tab === 'payroll'" @loaded="step(2); loadEmployees(); notify('工资条已载入，请核对后发送')" />

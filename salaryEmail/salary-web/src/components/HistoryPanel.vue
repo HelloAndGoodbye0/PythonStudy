@@ -5,7 +5,6 @@ import type { LogEntry } from '../../shared/types'
 import Icon from './Icon.vue'
 import SentMailModal from './SentMailModal.vue'
 
-defineProps<{ masked: boolean }>()
 const emit = defineEmits<{ (e: 'error', message: string): void }>()
 type History = Awaited<ReturnType<typeof api.history>>
 type Batch = History['batches'][number]
@@ -433,7 +432,7 @@ onMounted(() => load())
                   ><small>{{ e.empNo || '—' }} · {{ e.email || '未填写邮箱' }}</small>
                 </td>
                 <td v-if="!attempts" data-label="实发金额" class="num">
-                  {{ masked ? '••••••' : amount(e.total) }}
+                  {{ amount(e.total) }}
                 </td>
                 <td data-label="结果">
                   <span

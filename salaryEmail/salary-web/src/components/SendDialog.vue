@@ -7,7 +7,6 @@ import type { CheckReport, EmployeeSummary, JobStatus } from '../../shared/types
 const props = defineProps<{
   batch: Batch
   bcc: string
-  masked: boolean
   smtpReady: boolean
   ids: string[]
   employees: EmployeeSummary[]
@@ -123,16 +122,14 @@ async function cancel() {
         <template v-if="!started">
           <div class="summary-box">
             <div>{{ batch.month }} · {{ batch.type }} · 第 {{ batch.version }} 版</div>
-            <strong>本次发送 {{ outgoing.length }} 人 · 实发合计 {{ masked ? '••••••' : total }}</strong>
+            <strong>本次发送 {{ outgoing.length }} 人 · 实发合计 {{ total }}</strong>
             <div v-if="bcc">每封邮件还将密送给 {{ bcc }}</div>
           </div>
           <p class="mini muted">请逐行核对姓名、邮箱和实发金额。每人只收到自己的工资条。首次使用建议先模拟，再返回本页点击「正式发送」。</p>
           <div class="result-list">
             <div v-for="t in recipients" :key="t.id" class="row">
               <b>{{ t.name }}</b
-              ><span class="muted">{{ t.email || '缺少邮箱' }}</span> <span class="spacer" /><span>{{
-                masked ? '••••••' : t.total
-              }}</span>
+              ><span class="muted">{{ t.email || '缺少邮箱' }}</span> <span class="spacer" /><span>{{ t.total }}</span>
               <span v-if="t.lastStatus === 'success'" class="badge warn">{{
                 force ? '重复发送' : '将跳过'
               }}</span>
@@ -155,7 +152,7 @@ async function cancel() {
             <b>{{ report.ok ? '请留意以下提醒' : '整张工资表需通过检查，请先返回处理以下问题' }}</b>
             <ul>
               <li v-for="(issue, i) in report.issues" :key="i" :class="{ blocking: issue.level === 'error' }">
-                {{ masked && issue.text.includes('金额') ? '金额有异常，请显示金额后核对' : issue.text }}
+                {{ issue.text }}
               </li>
             </ul>
           </div>

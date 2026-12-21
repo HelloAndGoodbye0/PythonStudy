@@ -147,7 +147,7 @@ const selectedCount = computed(() => props.selected.length)
               </span>
             </td>
             <td>{{ e.sheet }}</td>
-            <td class="num sensitive">{{ e.total || '—' }}</td>
+            <td class="num">{{ e.total || '—' }}</td>
             <td>
               <span v-if="!e.valid" class="badge warn">待处理</span>
               <span

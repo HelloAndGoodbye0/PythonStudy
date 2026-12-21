@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { CheckReport, Comparison } from '../../shared/types'
-const props = defineProps<{ report: CheckReport; masked: boolean }>()
+const props = defineProps<{ report: CheckReport }>()
 const keyword = ref('')
 const filter = ref('')
 const all = computed(() => props.report.changes ?? [])
@@ -23,17 +23,11 @@ function delta(e: Comparison) {
 function money(n: number | null) {
   return n === null
     ? '—'
-    : props.masked
-      ? '••••••'
-      : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 function percent(e: Comparison) {
   const d = delta(e)
-  return d === null || !e.previous
-    ? '—'
-    : props.masked
-      ? '••••'
-      : ((100 * d) / Math.abs(e.previous)).toFixed(1) + '%'
+  return d === null || !e.previous ? '—' : ((100 * d) / Math.abs(e.previous)).toFixed(1) + '%'
 }
 </script>
 <template>
