@@ -48,9 +48,15 @@ function parseProfile(body: any): SalaryProfile {
   const deductions = deductionsRaw.map((d: any) => {
     const key = String(d?.key ?? '').trim()
     ensure(key && key.length <= 30, '请填写扣款项目名称')
+    if (d?.mode === 'baseRate') {
+      const rate = Number(d?.rate)
+      ensure(Number.isFinite(rate) && rate > 0 && rate <= 100, '请填写 0~100 之间的缴纳比例')
+      ensure(Math.abs(rate * 100 - Math.round(rate * 100)) < 1e-6, '缴纳比例最多保留两位小数')
+      return { key, mode: 'baseRate' as const, rate, amountCents: 0 }
+    }
     const amountCents = toCents(d?.amountCents ?? d?.amount ?? 0)
     ensure(amountCents >= 0, '扣款金额不能为负数')
-    return { key, amountCents }
+    return { key, mode: 'fixed' as const, amountCents }
   })
   const incomesRaw = Array.isArray(body?.incomes) ? body.incomes : []
   ensure(incomesRaw.length <= 30, '自定义薪资项目最多 30 项')

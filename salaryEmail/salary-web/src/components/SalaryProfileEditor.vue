@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { METHODS, toCents, type SalaryProfile } from '../../shared/salary'
+import { METHODS, deductionAmountCents, toCents, type SalaryProfile } from '../../shared/salary'
 import type { Contact } from '../../shared/types'
 import Icon from './Icon.vue'
 
@@ -31,15 +31,43 @@ const draft = ref({
   fullAttendance: props.profile ? yuan(props.profile.fullAttendanceCents) : '0',
   note: props.profile?.note || '',
 })
+type DeductionMode = 'fixed' | 'baseRate'
+type DeductionRow = { key: string; mode: DeductionMode; amount: string; rate: string }
+
 const incomes = ref(
   (props.profile?.incomes || []).map((d) => ({ key: d.key, amount: yuan(d.amountCents) })),
 )
-const deductions = ref(
-  (props.profile?.deductions || []).map((d) => ({ key: d.key, amount: yuan(d.amountCents) })),
+const deductions = ref<DeductionRow[]>(
+  (props.profile?.deductions || []).map((d) => ({
+    key: d.key,
+    mode: d.mode === 'baseRate' ? 'baseRate' : 'fixed',
+    amount: yuan(d.amountCents || 0),
+    rate: d.mode === 'baseRate' && d.rate ? String(d.rate) : '',
+  })),
 )
 const incomeKeys = ['绩效奖金', '交通补贴', '住房补贴', '工龄工资']
-const quickKeys = ['养老保险', '医疗保险', '失业保险', '住房公积金', '个人所得税']
+const quickDeductions: { key: string; mode: DeductionMode }[] = [
+  { key: '养老保险', mode: 'baseRate' },
+  { key: '医疗保险', mode: 'baseRate' },
+  { key: '失业保险', mode: 'baseRate' },
+  { key: '住房公积金', mode: 'baseRate' },
+  { key: '个人所得税', mode: 'fixed' },
+]
 const builtinIncomes = ['基本工资', '岗位工资', '津贴', '全勤奖']
+
+function safeBaseCents() {
+  try {
+    return Math.max(0, toCents(draft.value.base))
+  } catch {
+    return 0
+  }
+}
+function deductionPreview(d: DeductionRow) {
+  if (d.mode !== 'baseRate') return ''
+  const rate = Number(d.rate)
+  if (!String(d.rate).trim() || !Number.isFinite(rate) || rate <= 0 || rate > 100) return ''
+  return yuan(deductionAmountCents(safeBaseCents(), { key: d.key, mode: 'baseRate', amountCents: 0, rate }))
+}
 
 const errors = computed(() => {
   const out: Record<string, string> = {}
@@ -69,10 +97,18 @@ const errors = computed(() => {
     })
   deductions.value.forEach((d, i) => {
     if (!d.key.trim()) out['deduction-key-' + i] = '请填写扣款名称'
-    try {
-      if (toCents(d.amount) < 0) out['deduction-' + i] = '扣款金额不能为负数'
-    } catch {
-      out['deduction-' + i] = '金额格式无效'
+    if (d.mode === 'baseRate') {
+      const rate = Number(d.rate)
+      if (!String(d.rate).trim() || !Number.isFinite(rate) || rate <= 0 || rate > 100)
+        out['deduction-rate-' + i] = '请填写 0~100 之间的缴纳比例'
+      else if (Math.abs(rate * 100 - Math.round(rate * 100)) > 1e-6)
+        out['deduction-rate-' + i] = '缴纳比例最多保留两位小数'
+    } else {
+      try {
+        if (toCents(d.amount) < 0) out['deduction-' + i] = '扣款金额不能为负数'
+      } catch {
+        out['deduction-' + i] = '金额格式无效'
+      }
     }
   })
   if (new Set(deductions.value.map((d) => d.key.trim())).size !== deductions.value.length)
@@ -87,8 +123,8 @@ function addIncome(key = '') {
 function removeIncome(i: number) {
   incomes.value.splice(i, 1)
 }
-function addDeduction(key = '') {
-  deductions.value.push({ key, amount: '0' })
+function addDeduction(key = '', mode: DeductionMode = 'fixed') {
+  deductions.value.push({ key, mode, amount: '0', rate: '' })
 }
 function removeDeduction(i: number) {
   deductions.value.splice(i, 1)
@@ -110,8 +146,14 @@ async function submit() {
       .filter((d) => toCents(d.amount) > 0)
       .map((d) => ({ key: d.key.trim(), amount: d.amount })),
     deductions: deductions.value
-      .filter((d) => toCents(d.amount) > 0)
-      .map((d) => ({ key: d.key.trim(), amount: d.amount })),
+      .filter((d) =>
+        d.mode === 'baseRate' ? Number(d.rate) > 0 : toCents(d.amount) > 0,
+      )
+      .map((d) =>
+        d.mode === 'baseRate'
+          ? { key: d.key.trim(), mode: 'baseRate', rate: Number(d.rate) }
+          : { key: d.key.trim(), mode: 'fixed', amount: d.amount },
+      ),
   })
 }
 onMounted(() => modal.value?.showModal())
@@ -153,7 +195,7 @@ onBeforeUnmount(() => modal.value?.close())
           <label><span>全勤奖</span><input v-model="draft.fullAttendance" inputmode="decimal" :aria-invalid="!!issue('fullAttendance')" />
             <small v-if="issue('fullAttendance')">{{ issue('fullAttendance') }}</small></label>
         </div>
-        <div v-for="(d, i) in incomes" :key="i" class="deduction extra-income">
+        <div v-for="(d, i) in incomes" :key="i" class="line-item income-row extra-income">
           <input v-model="d.key" maxlength="30" placeholder="自定义薪资项目名称" :aria-invalid="!!issue('income-key-' + i)" />
           <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('income-' + i)" />
           <button type="button" class="text-btn remove" @click="removeIncome(i)">删除</button>
@@ -166,17 +208,53 @@ onBeforeUnmount(() => modal.value?.close())
       </fieldset>
 
       <fieldset :disabled="busy">
-        <legend>固定扣款（元，正数填写）</legend>
-        <div v-for="(d, i) in deductions" :key="i" class="deduction">
+        <legend>扣款项（五险一金可按基本工资比例）</legend>
+        <div v-for="(d, i) in deductions" :key="i" class="line-item deduction-row">
           <input v-model="d.key" maxlength="30" placeholder="扣款名称" :aria-invalid="!!issue('deduction-key-' + i)" />
-          <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('deduction-' + i)" />
+          <select v-model="d.mode" aria-label="扣款计算方式">
+            <option value="fixed">固定金额</option>
+            <option value="baseRate">基本工资 × 比例</option>
+          </select>
+          <span v-if="d.mode === 'baseRate'" class="rate-input">
+            <input
+              v-model="d.rate"
+              inputmode="decimal"
+              placeholder="比例"
+              aria-label="缴纳比例"
+              :aria-invalid="!!issue('deduction-rate-' + i)"
+            /><em>%</em>
+          </span>
+          <input
+            v-else
+            v-model="d.amount"
+            inputmode="decimal"
+            placeholder="0.00"
+            aria-label="扣款金额"
+            :aria-invalid="!!issue('deduction-' + i)"
+          />
           <button type="button" class="text-btn remove" @click="removeDeduction(i)">删除</button>
-          <small v-if="issue('deduction-key-' + i) || issue('deduction-' + i)">{{ issue('deduction-key-' + i) || issue('deduction-' + i) }}</small>
+          <small v-if="issue('deduction-key-' + i) || issue('deduction-' + i) || issue('deduction-rate-' + i)">
+            {{ issue('deduction-key-' + i) || issue('deduction-' + i) || issue('deduction-rate-' + i) }}
+          </small>
+          <small v-else-if="d.mode === 'baseRate' && deductionPreview(d)" class="note">
+            按基本工资 {{ yuan(safeBaseCents()) }} 元 × {{ d.rate }}% = {{ deductionPreview(d) }} 元
+          </small>
         </div>
         <div class="quick">
-          <button v-for="k in quickKeys" :key="k" type="button" class="btn sm" :disabled="deductions.some(d => d.key === k)" @click="addDeduction(k)">＋{{ k }}</button>
-          <button type="button" class="btn sm" @click="addDeduction()">＋自定义</button>
+          <button
+            v-for="q in quickDeductions"
+            :key="q.key"
+            type="button"
+            class="btn sm"
+            :disabled="deductions.some(d => d.key === q.key)"
+            @click="addDeduction(q.key, q.mode)"
+          >＋{{ q.key }}</button>
+          <button type="button" class="btn sm" @click="addDeduction()">＋自定义扣款</button>
         </div>
+        <p class="hint">
+          五险一金选择「基本工资 × 比例」后按上方基本工资自动计算（养老 8%、医疗 2%、公积金 7% 等按个人缴纳比例填写）；
+          其它扣款按固定金额填写。
+        </p>
       </fieldset>
 
       <fieldset :disabled="busy">
@@ -222,13 +300,24 @@ em{float:right;font-style:normal}
 .editor small{color:#b23529;font-size:12px}
 .editor small.note{color:#607487}
 .hint{color:#607487;font-size:12px;margin-top:10px}
-.deduction{display:grid;grid-template-columns:1fr 120px auto;gap:8px;align-items:center;margin-bottom:8px}
+.line-item{display:grid;gap:8px;align-items:center;margin-bottom:8px}
+.income-row{grid-template-columns:1fr 120px auto}
+.deduction-row{grid-template-columns:minmax(0,1fr) 132px 104px auto}
 .extra-income{margin-top:12px}
-.deduction small{grid-column:1/-1}
+.line-item small{grid-column:1/-1}
+.rate-input{position:relative;display:block;min-width:0}
+.rate-input input{padding-right:28px}
+.rate-input em{position:absolute;right:11px;top:50%;transform:translateY(-50%);float:none;color:#607487;font-size:13px;pointer-events:none}
 .quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .warning{padding:9px 26px;color:#914513;background:#fff6e7;font-size:13px}
 footer{border-top:1px solid #deeee8}
 footer span{margin-right:auto}
 .remove{color:#b23529}
-@media(max-width:540px){.fields{grid-template-columns:1fr}.deduction{grid-template-columns:1fr 100px auto}header,footer,form{padding:14px 16px}}
+@media(max-width:540px){
+  .fields{grid-template-columns:1fr}
+  .income-row{grid-template-columns:1fr 90px auto}
+  .deduction-row{grid-template-columns:1fr 96px auto}
+  .deduction-row>input:first-child{grid-column:1/-1}
+  header,footer,form{padding:14px 16px}
+}
 </style>

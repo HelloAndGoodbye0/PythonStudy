@@ -77,7 +77,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       { key: '餐补', amount: '600' },
     ],
     deductions: [
-      { key: '养老保险', amount: '400' },
+      { key: '养老保险', mode: 'baseRate', rate: 8 },
       { key: '医疗保险', amount: '100' },
       { key: '住房公积金', amount: '500' },
     ],
@@ -87,6 +87,11 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.deepEqual(savedProfile.incomes, [
     { key: '交通补贴', amountCents: 40000 },
     { key: '餐补', amountCents: 60000 },
+  ])
+  assert.deepEqual(savedProfile.deductions, [
+    { key: '养老保险', mode: 'baseRate', rate: 8, amountCents: 0 },
+    { key: '医疗保险', mode: 'fixed', amountCents: 10000 },
+    { key: '住房公积金', mode: 'fixed', amountCents: 50000 },
   ])
 
   const locked = new Date().toISOString()
@@ -158,7 +163,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       { key: '餐补', amount: '600' },
     ],
     deductions: [
-      { key: '养老保险', amount: '400' },
+      { key: '养老保险', mode: 'baseRate', rate: 8 },
       { key: '医疗保险', amount: '100' },
       { key: '住房公积金', amount: '500' },
     ],
@@ -167,18 +172,24 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(history.history.length, 2)
   assert.equal(history.history[0].baseCents, 600000)
   assert.equal(history.history[0].incomes.length, 2)
+  assert.deepEqual(history.history[0].deductions[0], {
+    key: '养老保险',
+    mode: 'baseRate',
+    rate: 8,
+    amountCents: 0,
+  })
   assert.equal(history.history[1].baseCents, 500000)
 
   const recalculated = await call('payroll/generate', { month: '2026-11' })
   assert.equal(recalculated.rows[0].gross, '10000.00')
-  assert.equal(recalculated.rows[0].net, '9000.00')
+  assert.equal(recalculated.rows[0].net, '8920.00')
 
   const removed = await call('payroll/runs/' + generated.id + '/adjust/remove', {
     employeeId: contact.id,
     key: '绩效奖金',
   })
   assert.equal(removed.row.gross, '9500.00')
-  assert.equal(removed.row.net, '8500.00')
+  assert.equal(removed.row.net, '8420.00')
 
   await call('payroll/profiles', {
     employeeId: contact.id,
@@ -196,6 +207,20 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     method: 'fixed',
     base: '6000',
     incomes: [{ key: '基本工资', amount: '100' }],
+  }, 400)
+  await call('payroll/profiles', {
+    employeeId: contact.id,
+    effectiveFrom: '2026-11',
+    method: 'fixed',
+    base: '6000',
+    deductions: [{ key: '养老保险', mode: 'baseRate', rate: 0 }],
+  }, 400)
+  await call('payroll/profiles', {
+    employeeId: contact.id,
+    effectiveFrom: '2026-11',
+    method: 'fixed',
+    base: '6000',
+    deductions: [{ key: '养老保险', mode: 'baseRate', rate: 8.555 }],
   }, 400)
 
   await call('payroll/runs/' + generated.id + '/lock', {})
@@ -216,7 +241,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(used.month, '2026-11')
   const { employees, meta } = await call('employees')
   assert.equal(employees.length, 1)
-  assert.equal(employees[0].total, '8500.00')
+  assert.equal(employees[0].total, '8420.00')
   assert.match(meta.source, /薪资管理系统/)
   assert.equal(meta.batch.month, '2026-11')
 
@@ -239,6 +264,6 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.ok(stored.mail.html.includes('测试甲'))
   assert.ok(stored.mail.text.includes('测试甲'))
   assert.ok(stored.mail.text.length > 20)
-  assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '8500.00'))
+  assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '8420.00'))
   assert.equal(stored.mail.version, 1)
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, req } from '../api'
-import { METHODS, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
+import { METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
@@ -60,7 +60,16 @@ function profileOf(contact: { id: string }) {
     )[0]
 }
 function deductionTotal(p: SalaryProfile) {
-  return p.deductions.reduce((n, d) => n + d.amountCents, 0)
+  return (p.deductions ?? []).reduce((n, d) => n + deductionAmountCents(p.baseCents, d), 0)
+}
+function deductionDetail(p: SalaryProfile) {
+  return (p.deductions ?? [])
+    .filter((d) => d.key && deductionAmountCents(p.baseCents, d) > 0)
+    .map((d) => {
+      const value = money(deductionAmountCents(p.baseCents, d))
+      return d.mode === 'baseRate' ? `${d.key} ${value} 元（基本工资×${d.rate}%）` : `${d.key} ${value} 元`
+    })
+    .join('、')
 }
 function incomeTotal(p: SalaryProfile) {
   return (p.incomes ?? []).reduce((n, d) => n + d.amountCents, 0)
@@ -345,7 +354,7 @@ onMounted(load)
                   <td class="money" data-label="岗位 / 津贴">{{ money(profileOf(c)!.positionCents) }} / {{ money(profileOf(c)!.allowanceCents) }}</td>
                   <td class="money" data-label="全勤奖">{{ money(profileOf(c)!.fullAttendanceCents) }}</td>
                   <td class="money" data-label="自定义薪资" :title="incomeDetail(profileOf(c)!)">{{ money(incomeTotal(profileOf(c)!)) }}</td>
-                  <td class="money" data-label="固定扣款">{{ money(deductionTotal(profileOf(c)!)) }}</td>
+                  <td class="money" data-label="固定扣款" :title="deductionDetail(profileOf(c)!)">{{ money(deductionTotal(profileOf(c)!)) }}</td>
                   <td class="state" data-label="状态"><span class="badge success">已设置</span></td>
                   <td class="actions">
                     <button class="text-btn" @click="startEditor(c, 'edit')">编辑</button>
@@ -372,7 +381,7 @@ onMounted(load)
                     <span>津贴 {{ money(p.allowanceCents) }} 元</span>
                     <span>全勤奖 {{ money(p.fullAttendanceCents) }} 元</span>
                     <span v-if="incomeTotal(p)" :title="incomeDetail(p)">自定义薪资 {{ money(incomeTotal(p)) }} 元</span>
-                    <span>扣款 {{ money(deductionTotal(p)) }} 元</span>
+                    <span :title="deductionDetail(p)">扣款 {{ money(deductionTotal(p)) }} 元</span>
                     <span v-if="p.note">备注：{{ p.note }}</span>
                   </div>
                 </td>

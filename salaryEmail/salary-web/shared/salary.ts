@@ -2,9 +2,25 @@ import type { SalaryItem } from './types'
 
 export type SalaryMethod = 'fixed' | 'days' | 'hours'
 
+export type DeductionMode = 'fixed' | 'baseRate'
+
 export interface SalaryDeduction {
   key: string
+  /** 计算方式：fixed 固定金额；baseRate 基本工资 × 个人比例（缺省按 fixed 兼容旧档案） */
+  mode?: DeductionMode
+  /** fixed 时为固定金额（分）；baseRate 时为 0，算薪时按基本工资 × 比例计算 */
   amountCents: number
+  /** baseRate 时的个人缴纳比例（%），例如 8 表示 8% */
+  rate?: number
+}
+
+/** 计算单个扣款项的实际金额（分）；旧档案没有 mode 时按固定金额处理 */
+export function deductionAmountCents(baseCents: number, item: SalaryDeduction) {
+  if (item.mode === 'baseRate') {
+    const bp = Math.round((Number(item.rate) || 0) * 100)
+    return bp > 0 ? Math.round((baseCents * bp) / 10000) : 0
+  }
+  return item.amountCents > 0 ? item.amountCents : 0
 }
 
 /** 自定义固定薪资项目（金额为正） */
@@ -147,9 +163,9 @@ export function calculateRow(input: {
     income.push({ key: item.key, cents: factor(item.amountCents) })
   }
 
-  const deduction: { key: string; cents: number }[] = profile.deductions
-    .filter((d) => d.key && d.amountCents > 0)
-    .map((d) => ({ key: d.key, cents: d.amountCents }))
+  const deduction: { key: string; cents: number }[] = (profile.deductions ?? [])
+    .map((d) => ({ key: d.key, cents: deductionAmountCents(profile.baseCents, d) }))
+    .filter((d) => d.key && d.cents > 0)
 
   if (profile.method === 'fixed' && attendance.expected && attendance.absent > 0) {
     const total = attendance.expected * standardMinutes
