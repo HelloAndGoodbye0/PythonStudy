@@ -84,7 +84,7 @@ function save() {
       <p class="muted">
         仅显示本次导入的员工。同步在职员工可更新导入匹配名单，不会增加本次考勤人数。
       </p>
-      <button v-if="!p.demo" class="btn" @click="emit('save', { action: 'sync' })">同步在职员工</button>
+      <button class="btn" @click="emit('save', { action: 'sync' })">同步在职员工</button>
       <div class="toolbar" v-if="p.people.length">
         <select aria-label="调整员工" v-model="person" @change="select">
           <option v-for="c in p.people" :key="c.id" :value="c.id">{{ c.name }} · {{ c.empNo }}</option>

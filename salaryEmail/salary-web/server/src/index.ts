@@ -633,7 +633,7 @@ app.get('/api/logs/export', (_req, res) => {
 
 // ------------------------------------------------------------------ 员工通讯录
 registerDirectory(app)
-registerAttendance(app, upload.single('file'))
+registerAttendance(app, upload.single('file'), decodeUploadName)
 
 /** 手动给某个人指定邮箱（直接填，或从通讯录选） */
 app.post('/api/employees/bind', (req, res) => {

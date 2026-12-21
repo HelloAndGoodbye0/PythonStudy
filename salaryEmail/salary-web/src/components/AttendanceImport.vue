@@ -175,7 +175,7 @@ async function read(commit = false) {
           >
         </div>
         <div class="toolbar" v-if="!result.suggestedMonth">
-          <label v-if="!period.demo"><input type="checkbox" v-model="remember" />记住本次列名匹配</label>
+          <label><input type="checkbox" v-model="remember" />记住本次列名匹配</label>
           <span class="spacer" />
           <button class="btn primary" :disabled="!!result.errors.length || !result.added" @click="read(true)">
             {{ replacing ? '确认覆盖整月' : '确认导入' }} {{ result.added }} 条

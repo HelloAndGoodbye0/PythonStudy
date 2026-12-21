@@ -48,10 +48,9 @@ function roster() {
     .filter((c) => c.active)
     .map(({ id, empNo, name, department }) => ({ id, empNo, name, department }))
 }
-function initial(month: string, demo: boolean): Period {
+function initial(month: string): Period {
   const p: Period = {
     month,
-    demo,
     people: roster(),
     rules: structuredClone(defaults),
     calendar: {},
@@ -60,31 +59,11 @@ function initial(month: string, demo: boolean): Period {
     events: [],
     version: 0,
   }
-  if (!demo) return p
-  p.people = ['林小样', '陈小样', '吴小样', '周小样'].map((name, i) => ({
-    name,
-    id: 'sample-' + i,
-    empNo: 'SIM00' + (i + 1),
-    department: ['研发部', '运营部', '人事部', '财务部'][i],
-  }))
-  const days = dates(month).filter((d) => workday(p, d))
-  p.people[3].from = days[5]
-  for (const [i, c] of p.people.entries()) {
-    for (const d of days) {
-      if (!employed(c, d) || (i === 0 && d === days[0]) || (i === 2 && d === days[2])) continue
-      const start = i === 1 && d === days[1] ? '09:16:00' : '08:55:00'
-      const end = i === 2 && d === days[1] ? '17:30:00' : i === 0 && d === days[3] ? '19:00:00' : '18:02:00'
-      for (const time of i === 1 && d === days[0] ? [start] : [start, end])
-        p.punches.push({ date: d, time, person: c.id, source: '模拟' })
-    }
-  }
-  const rest = dates(month).find((d) => !workday(p, d))!
-  p.punches.push({ date: rest, time: '10:00:00', person: 'sample-0', source: '模拟' })
   return p
 }
 function load(key: string) {
-  ensure(/^(demo-)?20\d\d-(0[1-9]|1[0-2])$/.test(key), '请选择有效考勤月份')
-  return store.attendance(key) ?? initial(key.slice(-7), key.startsWith('demo-'))
+  ensure(/^20\d\d-(0[1-9]|1[0-2])$/.test(key), '请选择有效考勤月份')
+  return store.attendance(key) ?? initial(key)
 }
 // 旧月份保留原始记录，接口只返回考勤字段。
 function attendanceRules(r: Shift) {
@@ -113,7 +92,6 @@ function results(p: Period) {
 function view(raw: Period) {
   const p = attendanceScope(raw)
   const rosterChanged =
-    !p.demo &&
     !p.locked &&
     roster().some((c) => !raw.people.some((x) => x.id === c.id && x.empNo === c.empNo && x.name === c.name))
   return {
@@ -129,7 +107,7 @@ function view(raw: Period) {
       ),
     },
     analysis: results(p),
-    mapping: p.demo ? undefined : store.attendanceMapping(),
+    mapping: store.attendanceMapping(),
   }
 }
 function save(key: string, p: Period, action: string, mapping?: Record<string, string>) {
@@ -173,7 +151,6 @@ function change(p: Period, b: any): string {
     return '更新考勤规则和工作日历，重新核对异常'
   }
   if (b.action === 'sync') {
-    ensure(!p.demo, '演示环境不能同步正式员工')
     const active = roster()
     const keep = new Set(scope.people.map((c) => c.id))
     p.people = [
@@ -184,7 +161,7 @@ function change(p: Period, b: any): string {
   }
   if (b.action === 'lock') {
     ensure(scope.people.length, '没有员工可供结算')
-    ensure(p.demo || p.month < today().slice(0, 7), '自然月结束后才可锁定正式考勤')
+    ensure(p.month < today().slice(0, 7), '自然月结束后才可锁定正式考勤')
     ensure(
       scope.people.every((c) => c.empNo) &&
         new Set(scope.people.map((c) => c.empNo)).size === scope.people.length,
@@ -253,12 +230,16 @@ function change(p: Period, b: any): string {
   return label + time + (old ? ' 作废' : ' 补卡') + ' · ' + why
 }
 
-export function registerAttendance(app: Express, upload: RequestHandler) {
+export function registerAttendance(
+  app: Express,
+  upload: RequestHandler,
+  decodeUploadName: (name: string) => string,
+) {
   const url = '/api/attendance/:key'
   app.get(url, (req, res) => res.json(view(load(req.params.key))))
   app.get(url + '/payroll', (req, res) => {
     const p = load(req.params.key)
-    ensure(!p.demo && p.locked && p.snapshot, '仅提供正式、已锁定的月度考勤')
+    ensure(p.locked && p.snapshot, '仅提供正式、已锁定的月度考勤')
     res.json({
       month: p.month,
       version: p.version,
@@ -275,9 +256,7 @@ export function registerAttendance(app: Express, upload: RequestHandler) {
       const bytes = await workbook(p, results(p), template)
       res
         .attachment(
-          (template
-            ? 'attendance-template'
-            : (p.demo ? 'demo-' : '') + 'attendance-' + p.month + (p.locked ? '-locked' : '-draft')) +
+          (template ? 'attendance-template' : 'attendance-' + p.month + (p.locked ? '-locked' : '-draft')) +
             '.xlsx',
         )
         .send(Buffer.from(bytes))
@@ -295,10 +274,13 @@ export function registerAttendance(app: Express, upload: RequestHandler) {
         p,
         req.file,
         req.body,
-        p.demo ? undefined : store.attendanceMapping(),
+        store.attendanceMapping(),
       )
+      const filename = decodeUploadName(req.file.originalname).split(/[\\/]/).pop()!
       const token = createHash('sha256')
-        .update(JSON.stringify(['replace-month', key, p.version, p.people, preview, added, importedIds]))
+        .update(
+          JSON.stringify(['replace-month', filename, key, p.version, p.people, preview, added, importedIds]),
+        )
         .digest('hex')
       if (!req.body.token) {
         res.json({ ...preview, token })
@@ -307,6 +289,7 @@ export function registerAttendance(app: Express, upload: RequestHandler) {
       ensure(token === req.body.token && !preview.errors.length && added.length, '请重新预览并修正问题后导入')
       const previous = p.punches.length
       const reviewed = p.resolutions.length
+      p.importFile = { name: filename, sheet: preview.sheet }
       p.punches = added
       p.importedIds = importedIds
       p.resolutions = []
@@ -314,7 +297,7 @@ export function registerAttendance(app: Express, upload: RequestHandler) {
         key,
         p,
         `整月导入 ${added.length} 条打卡，替换旧记录 ${previous} 条，重置核对 ${reviewed} 条`,
-        !p.demo && req.body.remember === 'true' ? remember : undefined,
+        req.body.remember === 'true' ? remember : undefined,
       )
       res.json(view(p))
     } catch (e) {

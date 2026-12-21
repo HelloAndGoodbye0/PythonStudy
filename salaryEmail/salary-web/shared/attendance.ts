@@ -44,7 +44,7 @@ export type Resolution = {
 }
 export type Period = {
   month: string
-  demo: boolean
+  importFile?: { name: string; sheet: string }
   people: Person[]
   rules: Shift
   calendar: Record<string, boolean>

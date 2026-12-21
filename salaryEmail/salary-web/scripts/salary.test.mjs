@@ -617,12 +617,10 @@ test('attendance formats: daily pair, monthly matrix, mapping, invalid dates and
   const mixed=await preview('工号,日期,上班,下班\n'+'001,2024-04-01,09:00,18:00\n'.repeat(31)+'001,2024-05-02,09:00,18:00')
   assert.equal(mixed.suggestedMonth,undefined)
 })
-test('demo roster is isolated, grace and four-punch checks retain actual minutes',async()=>{
-  const demo=await call('attendance/demo-2024-04')
-  assert.equal(demo.period.people.length,4)
-  await call('attendance/demo-2024-04/payroll',undefined,400)
+test('grace and four-punch checks retain actual minutes',async()=>{
   const {analyze}=await import('../shared/attendance.ts')
-  const p=demo.period
+  const p=(await call('attendance/2024-04')).period
+  p.rules.grace=5
   p.rules.punches=4
   p.punches=['09:05:00','12:00:00','13:00:00','17:50:00'].map(time=>({date:'2024-04-01',time,person:p.people[0].id}))
   const row=analyze(p,'2024-05-01').daily[0]
@@ -634,30 +632,37 @@ test('demo roster is isolated, grace and four-punch checks retain actual minutes
 })
 
 test('attendance scope follows the latest file while the full roster remains available for matching',async()=>{
-  const path='attendance/demo-2024-11'
+  const path='attendance/2024-11'
+  let dir=await call('contacts')
+  for(const empNo of ['002','003']){
+    dir=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤'+empNo,empNo,active:true,email:empNo+'@example.org'})
+  }
+  const second=dir.contacts.find(c=>c.empNo==='002').id
   let v=await call(path)
   async function replace(rows){
     const send=token=>{
       const fd=new FormData()
       fd.append('version',String(v.period.version))
       if(token)fd.append('token',token)
-      fd.append('file',new Blob(['工号,日期,上班时间,下班时间\n'+rows]),'scope.csv')
+      fd.append('file',new Blob(['工号,日期,上班时间,下班时间\n'+rows]),'考勤-'+rows.slice(0,3)+'.csv')
       return call(path+'/import',fd)
     }
     const preview=await send()
     assert.deepEqual(preview.errors,[])
     assert.ok(preview.sample[0].name)
+    assert.deepEqual((await call(path)).period.importFile,v.period.importFile)
     v=await send(preview.token)
+    assert.equal((await call(path)).period.importFile.name,'考勤-'+rows.slice(0,3)+'.csv')
   }
-  await replace('SIM001,2024-11-01,08:55,18:03')
-  assert.deepEqual(v.period.people.map(c=>c.empNo),['SIM001'])
+  await replace('001,2024-11-01,08:55,18:03')
+  assert.deepEqual(v.period.people.map(c=>c.empNo),['001'])
   assert.equal(v.analysis.daily.length,30)
   assert.equal(v.analysis.summary.length,1)
   assert.equal(v.analysis.pending,v.analysis.summary[0].expected-1)
-  await call(path,{action:'punch',person:'sample-1',date:'2024-11-01',time:'09:00',reason:'测试',version:v.period.version},400)
-  await replace('SIM002,2024-11-01,08:55,18:03\nSIM003,2024-11-01,,')
-  assert.deepEqual(v.analysis.summary.map(c=>c.empNo),['SIM002','SIM003'])
+  await call(path,{action:'punch',person:second,date:'2024-11-01',time:'09:00',reason:'测试',version:v.period.version},400)
+  await replace('002,2024-11-01,08:55,18:03\n003,2024-11-01,,')
+  assert.deepEqual(v.analysis.summary.map(c=>c.empNo),['002','003'])
   assert.equal(v.analysis.summary[1].pending,v.analysis.summary[1].expected)
   assert.equal(v.period.importedPeople,2)
-  assert.ok(v.period.punches.every(r=>r.person==='sample-1'))
+  assert.ok(v.period.punches.every(r=>r.person===second))
 })

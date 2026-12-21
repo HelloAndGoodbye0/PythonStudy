@@ -251,7 +251,7 @@ export async function workbook(p: Period, a: Analysis, template: boolean) {
     const byId = new Map(p.people.map((c) => [c.id, c]))
     const who = (id: string) => [byId.get(id)!.empNo, byId.get(id)!.name]
     table(
-      (p.demo ? '模拟' : '') + p.month + (p.locked ? '已锁定' : '草稿'),
+      p.month + (p.locked ? '已锁定' : '草稿'),
       [
         '工号',
         '姓名',

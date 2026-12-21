@@ -6,12 +6,11 @@ import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
 
-const pages = ['考勤概览', '打卡记录', '员工月历', '异常处理', '月度汇总', '考勤设置']
+const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
 const month = ref(now.toISOString().slice(0, 7))
-const demo = ref(false)
-const url = computed(() => '/api/attendance/' + (demo.value ? 'demo-' : '') + month.value)
+const url = computed(() => '/api/attendance/' + month.value)
 const state = ref<View>()
 const p = computed(() => state.value?.period)
 const a = computed(() => state.value?.analysis)
@@ -21,7 +20,7 @@ const busy = ref(false),
 const query = ref(''),
   day = ref(''),
   current = ref(1)
-const importing = ref(false)
+const importKey = ref(0)
 const days = computed(() => dates(month.value))
 const people = computed(() => new Map(p.value?.people.map((c) => [c.id, c])))
 const employee = ref('')
@@ -66,7 +65,7 @@ const punches = computed(
 const summary = computed(() => a.value?.summary.filter((v) => hit(v.id)) || [])
 const count = computed(
   () =>
-    [0, punches.value.length, daily.value.length, daily.value.length, summary.value.length, 0][page.value],
+    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0][page.value],
 )
 const size = 31
 function slice<T>(rows: T[]) {
@@ -74,11 +73,11 @@ function slice<T>(rows: T[]) {
 }
 watch([page, day, query], () => (current.value = 1))
 const metrics = computed(() => [
-  { name: '本次导入员工', n: p.value?.importedPeople ?? 0, target: 1, icon: 'users' },
+  { name: '本次导入员工', n: p.value?.importedPeople ?? 0, target: 0, icon: 'users' },
   {
     name: '有效打卡',
     n: p.value?.punches.filter((v) => !v.voidReason).length || 0,
-    target: 1,
+    target: 0,
     icon: 'clock',
   },
   { name: '待核对人次', n: unresolved.value.length, target: 3, icon: 'alert' },
@@ -87,18 +86,17 @@ const metrics = computed(() => [
 function go(n: number) {
   page.value = n
   day.value = query.value = message.value = error.value = ''
-  importing.value = false
   current.value = 1
 }
 function finishImport(value: View) {
+  importKey.value++
   day.value = query.value = ''
   apply(value)
 }
 function apply(value: View) {
-  if (value.period.month !== month.value || value.period.demo !== demo.value) return
+  if (value.period.month !== month.value) return
   state.value = value
   current.value = 1
-  importing.value = false
   message.value = value.period.events[0]?.action || ''
 }
 async function load() {
@@ -117,7 +115,7 @@ async function load() {
   }
 }
 async function switchImportMonth(target: string) {
-  const path = '/api/attendance/' + (demo.value ? 'demo-' : '') + target
+  const path = '/api/attendance/' + target
   const next = await req<View>(path)
   if (next.period.locked) throw Error(target + ' 已锁定，无法导入。')
   month.value = target
@@ -125,14 +123,6 @@ async function switchImportMonth(target: string) {
   day.value = query.value = message.value = error.value = ''
   current.value = 1
   await nextTick()
-}
-function switchMode() {
-  demo.value = !demo.value
-  if (demo.value)
-    month.value = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7)
-  else month.value = now.toISOString().slice(0, 7)
-  go(0)
-  load()
 }
 onMounted(load)
 async function save(body: Record<string, unknown>) {
@@ -189,10 +179,6 @@ function lock() {
   if (confirm('确认本月人员、日历和出勤数据均已核实？锁定后修改需解锁并注明原因。'))
     save({ action: 'lock', confirmed: true })
 }
-function startImport() {
-  go(1)
-  importing.value = true
-}
 </script>
 <template>
   <section class="attendance">
@@ -218,13 +204,17 @@ function startImport() {
       <span class="badge" :class="p?.locked ? 'success' : 'warn'">{{ p?.locked ? '已锁定' : '未锁定' }}</span>
       <span class="spacer" />
       <button class="text-btn" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
-      <button class="btn" :disabled="busy" @click="switchMode">
-        {{ demo ? '返回正式考勤' : '体验模拟数据' }}
-      </button>
     </div>
-    <p v-if="demo" class="alerts">
-      演示环境 · 使用虚构员工。修改仅保存在模拟月份，不能用于算薪。请勿上传真实考勤。
-    </p>
+    <div v-if="p" class="current-file" role="status">
+      <span>当前导入文件</span>
+      <template v-if="p.importFile">
+        <strong>{{ p.importFile.name }}</strong>
+        <span v-if="!p.importFile.name.toLowerCase().endsWith('.csv')"
+          >工作表 · {{ p.importFile.sheet }}</span
+        >
+      </template>
+      <span v-else>{{ p.punches.length ? '历史记录未保存文件名' : '本月尚未导入' }}</span>
+    </div>
     <nav aria-label="考勤管理子导航" class="att-tabs">
       <button
         v-for="(label, i) in pages"
@@ -243,7 +233,7 @@ function startImport() {
       <p class="alerts" v-if="state?.rosterChanged">
         当前在职档案与本月名单有差异。请先核对人员，确需加入本月时到「考勤设置」同步。
       </p>
-      <template v-if="page === 0">
+      <template v-if="page === 1">
         <div class="stats">
           <button v-for="m in metrics" :key="m.name" @click="go(m.target)">
             <span><Icon :name="m.icon" :size="22" /></span>
@@ -259,7 +249,7 @@ function startImport() {
           </div>
           <div v-else-if="!state?.hasRoster">
             <b>请先在员工管理中建立在职档案</b>
-            <p>可先体验模拟数据，或在考勤设置中同步最新在职名单。</p>
+            <p>已有在职员工时，请在考勤设置中同步最新名单。</p>
           </div>
           <div v-else-if="!p.punches.length">
             <b>先核对工作日历，再导入打卡表</b>
@@ -274,7 +264,7 @@ function startImport() {
             <p>核对每位员工的出勤天数和工时，正式月份结束后可锁定。</p>
           </div>
           <button v-if="!p.locked && !state?.hasRoster" class="btn primary" @click="go(5)">考勤设置</button>
-          <button v-else-if="!p.locked && !p.punches.length" class="btn primary" @click="startImport">
+          <button v-else-if="!p.locked && !p.punches.length" class="btn primary" @click="go(0)">
             导入打卡记录
           </button>
           <button v-else-if="a.pending" class="btn primary" @click="go(3)">核对异常</button>
@@ -320,12 +310,9 @@ function startImport() {
         <div class="panel-head">
           <h3>{{ pages[page] }}</h3>
           <span class="spacer" />
-          <template v-if="page === 1 && !p.locked">
+          <template v-if="page === 0 && !p.locked">
             <button class="btn" :disabled="busy || !p.people.length" @click="open('punch', '手动添加打卡')">
               手动补卡
-            </button>
-            <button class="btn primary" :disabled="busy" @click="importing = !importing">
-              {{ importing ? '收起导入' : '导入打卡记录' }}
             </button>
           </template>
           <template v-if="page === 4">
@@ -334,9 +321,7 @@ function startImport() {
             <button
               v-else
               class="btn primary"
-              :disabled="
-                busy || !!a.pending || !p.people.length || (!demo && month >= now.toISOString().slice(0, 7))
-              "
+              :disabled="busy || !!a.pending || !p.people.length || month >= now.toISOString().slice(0, 7)"
               @click="lock"
             >
               确认并锁定
@@ -344,14 +329,15 @@ function startImport() {
           </template>
         </div>
         <AttendanceImport
-          v-if="page === 1 && importing && !p.locked"
+          v-if="page === 0 && !p.locked"
+          :key="importKey"
           :period="p"
           :url="url"
           :switch-month="switchImportMonth"
           @done="finishImport"
           @loading="busy = $event"
         />
-        <p class="muted" v-if="page === 1">
+        <p class="muted" v-if="page === 0">
           每次导入都会替换所选月份的全部打卡和核对结果，请上传完整的月度打卡表。
         </p>
         <p class="muted" v-if="page === 2 || page === 3">
@@ -364,7 +350,6 @@ function startImport() {
           </p>
           <p v-else class="notice">
             已锁定 · 版本 {{ p.version }} · {{ new Date(p.locked).toLocaleString('zh-CN') }}
-            {{ demo ? ' · 模拟结果不进入算薪接口' : '' }}
           </p>
         </template>
         <template v-if="page === 2 && p.people.length">
@@ -416,7 +401,7 @@ function startImport() {
         </div>
         <div v-if="!count" class="empty">{{ page === 3 ? '没有待处理的异常' : '暂无符合条件的记录' }}</div>
         <div v-else class="table-wrap">
-          <table class="grid" v-if="page === 1">
+          <table class="grid" v-if="page === 0">
             <thead>
               <tr>
                 <th>员工 / 工号</th>
@@ -873,5 +858,21 @@ dialog h3 {
   .month-grid strong {
     font-size: 11px;
   }
+}
+.current-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 16px;
+  background: #edf7f5;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #496661;
+}
+.current-file strong {
+  color: #075e55;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 </style>
