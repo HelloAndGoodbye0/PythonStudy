@@ -9,6 +9,7 @@ import multer from 'multer'
 import { loadSettings, saveSettings, toView, MASK } from './config'
 import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
+import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
 import { parseWorkbook, type ParseOptions } from './excel'
 import { payroll } from '../../shared/payroll'
@@ -632,6 +633,7 @@ app.get('/api/logs/export', (_req, res) => {
 
 // ------------------------------------------------------------------ 员工通讯录
 registerDirectory(app)
+registerAttendance(app, upload.single('file'))
 
 /** 手动给某个人指定邮箱（直接填，或从通讯录选） */
 app.post('/api/employees/bind', (req, res) => {

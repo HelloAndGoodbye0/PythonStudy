@@ -489,3 +489,116 @@ test('employee removal requires confirmation, protects history and invalidates a
   assert.equal(store.logs.length,history)
   await call('send',batch,400)
 })
+
+test('attendance round trip: imported punches, anomalies and monthly lock',async()=>{
+  const {default:ExcelJS}=await import('exceljs')
+  const dir=await call('contacts')
+  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org'})
+  const person=added.contacts[0].id
+  const path='attendance/2024-04'
+  const before=await current()
+  const getBook=async(suffix)=>{
+    const r=await fetch(base+path+'/export'+suffix,{headers:{cookie}})
+    assert.equal(r.status,200)
+    const wb=new ExcelJS.Workbook()
+    await wb.xlsx.load(Buffer.from(await r.arrayBuffer()))
+    return wb
+  }
+  const template=await getBook('?template=1')
+  const sheet=template.worksheets[0]
+  assert.equal(sheet.name,'打卡流水')
+  for(const time of ['08:55','18:05','18:05'])sheet.addRow(['001','考勤甲','2024-04-01 '+time])
+  const bytes=await template.xlsx.writeBuffer()
+  async function file(version,token){
+    const fd=new FormData()
+    fd.append('file',new Blob([bytes]),'attendance.xlsx')
+    fd.append('version',String(version))
+    if(token)fd.append('token',token)
+    return call(path+'/import',fd)
+  }
+  const preview=await file(0)
+  assert.equal(preview.added,2)
+  assert.deepEqual(preview.errors,[])
+  assert.equal(preview.duplicates,1)
+  assert.equal((await call(path)).period.punches.length,0)
+  let v=await file(0,preview.token)
+  assert.equal((await file(1)).added,0)
+  const act=async(action,body={},status=200)=>{
+    const res=await call(path,{version:v.period.version,action,...body},status)
+    if(status===200)v=res
+  }
+  await act('lock',{confirmed:true},400)
+  await act('range',{person,from:'2024-04-01',to:'2024-04-03'})
+  await act('settings',{rules:v.period.rules,calendar:{'2024-04-03':false}})
+  assert.equal(v.analysis.summary[0].expected,2)
+  const leave={person,start:'2024-04-02T09:00',end:'2024-04-02T18:00',kind:'请假',type:'年假',reason:'休假'}
+  await act('request',leave,400)
+  await act('decision',{id:'old',status:'已通过',reason:'核实'},400)
+  assert.equal(v.period.requests,undefined)
+  assert.equal(v.analysis.daily[1].status,'无打卡')
+  assert.equal(v.analysis.summary[0].days,1)
+  assert.equal(v.analysis.pending,1)
+  await act('request',{...leave,kind:'加班'},400)
+  await act('resolve',{date:'2024-04-02',person,kind:'确认缺勤',reason:'核实'})
+  await act('lock',{confirmed:true})
+  await act('punch',{person,date:'2024-04-01',time:'17:00',reason:'补卡'},400)
+  await act('sync',{version:0},400)
+  const pay=await call(path+'/payroll')
+  assert.equal(pay.employees[0].worked,480)
+  assert.equal(pay.employees[0].absent,480)
+  assert.equal(pay.employees[0].leave,undefined)
+  assert.equal(pay.employees[0].ot,undefined)
+  assert.equal((await getBook('')).getWorksheet('审批记录'),undefined)
+  assert.equal((await getBook('')).worksheets[0].getCell('A2').value,'001')
+  await act('unlock',{reason:'更正申请'})
+  await call(path+'/payroll',undefined,400)
+  await act('undo',{person,date:'2024-04-02',reason:'重新核实'})
+  assert.equal(v.analysis.pending,1)
+  await act('resolve',{date:'2024-04-02',person,kind:'确认缺勤',reason:'核实'})
+  assert.equal(v.analysis.summary[0].absent,480)
+  await act('punch',{person,date:'2024-04-02',time:'09:00',reason:'补卡'})
+  assert.equal(v.analysis.daily[1].status,'缺卡')
+  await act('void',{person,date:'2024-04-02',time:'09:00',reason:'误录'})
+  assert.equal(v.analysis.daily[1].status,'无打卡')
+  assert.deepEqual(await current(),before)
+})
+test('attendance formats: daily pair, monthly matrix, mapping, invalid dates and unknown employee',async()=>{
+  const path='attendance/2024-05/import'
+  const preview=(csv,options={})=>{
+    const fd=new FormData()
+    fd.append('version','0')
+    for(const [k,v] of Object.entries(options))fd.append(k,v)
+    fd.append('file',new Blob([csv]),'punch.csv')
+    return call(path,fd)
+  }
+  const pair=await preview('工号,日期,上班时间,下班时间\n001,2024-05-02,08:55,18:00')
+  assert.equal(pair.format,'pair')
+  assert.equal(pair.added,2)
+  const wide=await preview('工号,1日,2日\n001,08:55 18:01,休息')
+  assert.equal(wide.added,2)
+  const flow=await preview('说明\nID,时刻\n001,2024-05-02 09:00:15',{line:'2',mapping:'{"empNo":0,"stamp":1}'})
+  assert.equal(flow.added,1)
+  const invalid=await preview('工号,打卡时间\n001,2024-04-30 09:00\n002,2024-05-01 09:00')
+  assert.equal(invalid.errors.length,2)
+  assert.equal(invalid.suggestedMonth,undefined)
+  const other=await preview('工号,打卡时间\n001,2024-04-30 09:00')
+  assert.equal(other.suggestedMonth,'2024-04')
+  assert.equal(other.added,0)
+  const mixed=await preview('工号,日期,上班,下班\n'+'001,2024-04-01,09:00,18:00\n'.repeat(31)+'001,2024-05-02,09:00,18:00')
+  assert.equal(mixed.suggestedMonth,undefined)
+})
+test('demo roster is isolated, grace and four-punch checks retain actual minutes',async()=>{
+  const demo=await call('attendance/demo-2024-04')
+  assert.equal(demo.period.people.length,4)
+  await call('attendance/demo-2024-04/payroll',undefined,400)
+  const {analyze}=await import('../shared/attendance.ts')
+  const p=demo.period
+  p.rules.punches=4
+  p.punches=['09:05:00','12:00:00','13:00:00','17:50:00'].map(time=>({date:'2024-04-01',time,person:p.people[0].id}))
+  const row=analyze(p,'2024-05-01').daily[0]
+  assert.equal(row.worked,465)
+  assert.equal(row.late,0)
+  assert.equal(row.early,10)
+  p.punches.pop()
+  assert.match(analyze(p,'2024-05-01').daily[0].status,/缺卡/)
+})

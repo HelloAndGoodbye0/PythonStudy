@@ -103,6 +103,8 @@ const sql = new DatabaseSync(path.join(DATA_DIR, 'salary.sqlite'))
 sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   PRAGMA synchronous=FULL;
   BEGIN EXCLUSIVE;
+  CREATE TABLE IF NOT EXISTS attendance(period TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS attendance_config(key TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, month TEXT, kind TEXT, data TEXT);
   CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, batch TEXT, period TEXT, data TEXT);
@@ -224,6 +226,20 @@ setInterval(() => {
 }, 3600000).unref()
 
 export const store = {
+  attendance(key:string):import('../../shared/attendance').Period|undefined {
+    const row=sql.prepare('SELECT data FROM attendance WHERE period=?').get(key)
+    return row ? JSON.parse(String(row.data)) : undefined
+  },
+  attendanceMapping():Record<string,string>|undefined {
+    const row=sql.prepare("SELECT data FROM attendance_config WHERE key='mapping'").get()
+    return row ? JSON.parse(String(row.data)) : undefined
+  },
+  saveAttendance(key:string,period:import('../../shared/attendance').Period,mapping?:Record<string,string>){
+    transaction(()=>{
+      sql.prepare('INSERT OR REPLACE INTO attendance VALUES(?,?)').run(key,JSON.stringify(period))
+      if(mapping)sql.prepare("INSERT OR REPLACE INTO attendance_config VALUES('mapping',?)").run(JSON.stringify(mapping))
+    })
+  },
   get batch() {
     return db.batch
   },

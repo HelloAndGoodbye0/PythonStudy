@@ -11,6 +11,7 @@ import PreviewModal from './components/PreviewModal.vue'
 import SendDialog from './components/SendDialog.vue'
 import LogPanel from './components/LogPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import AttendancePanel from './components/AttendancePanel.vue'
 import ContactsPanel from './components/ContactsPanel.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
 import CheckPanel from './components/CheckPanel.vue'
@@ -78,7 +79,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'history' | 'send' | 'logs' | 'contacts' | 'settings'
+type Tab = 'attendance' | 'history' | 'send' | 'logs' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -99,9 +100,10 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 const sections = [
   {id:'contacts',title:'员工管理',icon:'users'},
+  {id:'attendance',title:'考勤管理',icon:'clock'},
   {id:'send',title:'工资发送',icon:'send'},
 ] as const
-const currentSection = computed(() => tab.value === 'contacts' ? 'contacts' : 'send')
+const currentSection = computed(() => tab.value === 'contacts' || tab.value === 'attendance' ? tab.value : 'send')
 const payrollPages = [
   {id:'send',title:'发送工资条'},
   {id:'logs',title:'发送日志'},
@@ -466,6 +468,7 @@ async function doLogout() {
 
     <HistoryPanel v-else-if="tab === 'history'" :masked="masked" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
+    <AttendancePanel v-else-if="tab === 'attendance'" />
     <ContactsPanel v-else-if="tab === 'contacts'" @changed="loadEmployees" />
     <SettingsPanel
       v-else

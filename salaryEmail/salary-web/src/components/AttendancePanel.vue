@@ -1,0 +1,871 @@
+<script setup lang="ts">
+import { computed, ref, watch, nextTick, onMounted } from 'vue'
+import { req } from '../api'
+import { dates, type View, type Daily } from '../../shared/attendance'
+import AttendanceImport from './AttendanceImport.vue'
+import AttendanceSettings from './AttendanceSettings.vue'
+import Icon from './Icon.vue'
+
+const pages = ['考勤概览', '打卡记录', '员工月历', '异常处理', '月度汇总', '考勤设置']
+const page = ref(0)
+const now = new Date(Date.now() + 8 * 3600000)
+const month = ref(now.toISOString().slice(0, 7))
+const demo = ref(false)
+const url = computed(() => '/api/attendance/' + (demo.value ? 'demo-' : '') + month.value)
+const state = ref<View>()
+const p = computed(() => state.value?.period)
+const a = computed(() => state.value?.analysis)
+const busy = ref(false),
+  message = ref(''),
+  error = ref('')
+const query = ref(''),
+  day = ref(''),
+  current = ref(1)
+const importing = ref(false)
+const days = computed(() => dates(month.value))
+const people = computed(() => new Map(p.value?.people.map((c) => [c.id, c])))
+const employee = ref('')
+const employeeDays = computed(() => a.value?.daily.filter((d) => d.person === employee.value) || [])
+const firstColumn = computed(() => ((new Date(days.value[0] + 'T00:00:00').getDay() + 6) % 7) + 1)
+watch(people, (list) => {
+  if (list.size && !list.has(employee.value)) employee.value = list.keys().next().value || ''
+})
+watch(employee, () => {
+  day.value = ''
+  current.value = 1
+})
+function showMonth(id: string) {
+  go(2)
+  employee.value = id
+}
+const unresolved = computed(() => a.value?.daily.filter((d) => d.pending) || [])
+const hours = (n: number) => Number((n / 60).toFixed(2))
+function who(id: string) {
+  const c = people.value.get(id)
+  return c ? c.name + ' · ' + c.empNo : ''
+}
+function hit(id: string) {
+  return (who(id) + ' ' + people.value.get(id)?.department)
+    .toLowerCase()
+    .includes(query.value.trim().toLowerCase())
+}
+const daily = computed(() =>
+  (page.value === 3 ? unresolved.value : a.value?.daily || []).filter(
+    (d) =>
+      (!day.value || d.date === day.value) &&
+      (page.value === 2 ? d.person === employee.value : hit(d.person)),
+  ),
+)
+const punches = computed(
+  () =>
+    p.value?.punches
+      .filter((v) => (!day.value || day.value === v.date) && hit(v.person))
+      .slice()
+      .reverse() || [],
+)
+const summary = computed(() => a.value?.summary.filter((v) => hit(v.id)) || [])
+const count = computed(
+  () =>
+    [0, punches.value.length, daily.value.length, daily.value.length, summary.value.length, 0][page.value],
+)
+const size = 31
+function slice<T>(rows: T[]) {
+  return rows.slice((current.value - 1) * size, current.value * size)
+}
+watch([page, day, query], () => (current.value = 1))
+const metrics = computed(() => [
+  { name: '当月员工', n: p.value?.people.length || 0, target: 4, icon: 'users' },
+  {
+    name: '有效打卡',
+    n: p.value?.punches.filter((v) => !v.voidReason).length || 0,
+    target: 1,
+    icon: 'clock',
+  },
+  { name: '待核对人次', n: unresolved.value.length, target: 3, icon: 'alert' },
+  { name: '已核对人次', n: p.value?.resolutions.length || 0, target: 2, icon: 'logs' },
+])
+function go(n: number) {
+  page.value = n
+  day.value = query.value = message.value = error.value = ''
+  importing.value = false
+  current.value = 1
+}
+function apply(value: View) {
+  if (value.period.month !== month.value || value.period.demo !== demo.value) return
+  state.value = value
+  current.value = 1
+  importing.value = false
+  message.value = value.period.events[0]?.action || ''
+}
+async function load() {
+  const path = url.value
+  if (!/^20\d\d-\d\d$/.test(month.value)) return
+  busy.value = true
+  error.value = message.value = ''
+  state.value = undefined
+  try {
+    const res = await req<View>(path)
+    if (url.value === path) state.value = res
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function switchImportMonth(target: string) {
+  const path = '/api/attendance/' + (demo.value ? 'demo-' : '') + target
+  const next = await req<View>(path)
+  if (next.period.locked) throw Error(target + ' 已锁定，无法导入。')
+  month.value = target
+  state.value = next
+  day.value = query.value = message.value = error.value = ''
+  current.value = 1
+  await nextTick()
+}
+function switchMode() {
+  demo.value = !demo.value
+  if (demo.value)
+    month.value = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7)
+  else month.value = now.toISOString().slice(0, 7)
+  go(0)
+  load()
+}
+onMounted(load)
+async function save(body: Record<string, unknown>) {
+  if (!p.value || busy.value) return
+  busy.value = true
+  message.value = error.value = ''
+  try {
+    const value = await req<View>(url.value, {
+      method: 'POST',
+      body: JSON.stringify({ ...body, version: p.value.version }),
+    })
+    apply(value)
+    dialog.value?.close()
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+const dialog = ref<HTMLDialogElement>()
+const action = ref(''),
+  heading = ref('')
+const form = ref({
+  person: '',
+  date: '',
+  time: '',
+  reason: '',
+  kind: '',
+})
+const selected = ref<Daily>()
+async function open(op: string, title: string, person = '', date = '', time = '') {
+  error.value = message.value = ''
+  selected.value = a.value?.daily.find((d) => d.person === person && d.date === date)
+  heading.value = title
+  action.value = op
+  const d = date || days.value[0]
+  const r = p.value!.rules
+  form.value = {
+    person: person || p.value!.people[0]?.id || '',
+    date: d,
+    time: time || r.start,
+    reason: '',
+    kind:
+      op === 'resolve'
+        ? !selected.value?.work || (selected.value?.worked && !selected.value?.status.includes('缺卡'))
+          ? '认可打卡'
+          : '确认出勤'
+        : '',
+  }
+  await nextTick()
+  dialog.value?.showModal()
+}
+function lock() {
+  if (confirm('确认本月人员、日历和出勤数据均已核实？锁定后修改需解锁并注明原因。'))
+    save({ action: 'lock', confirmed: true })
+}
+function startImport() {
+  go(1)
+  importing.value = true
+}
+</script>
+<template>
+  <section class="attendance">
+    <div class="bar controls">
+      <input
+        type="month"
+        aria-label="考勤月份"
+        min="2000-01"
+        max="2099-12"
+        :value="month"
+        :disabled="busy"
+        @change="
+          (e) => {
+            const v = (e.target as HTMLInputElement).value
+            if (/^20\d\d-\d\d$/.test(v)) {
+              month = v
+              go(0)
+              load()
+            }
+          }
+        "
+      />
+      <span class="badge" :class="p?.locked ? 'success' : 'warn'">{{ p?.locked ? '已锁定' : '未锁定' }}</span>
+      <span class="spacer" />
+      <button class="text-btn" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
+      <button class="btn" :disabled="busy" @click="switchMode">
+        {{ demo ? '返回正式考勤' : '体验模拟数据' }}
+      </button>
+    </div>
+    <p v-if="demo" class="alerts">
+      演示环境 · 使用虚构员工。修改仅保存在模拟月份，不能用于算薪。请勿上传真实考勤。
+    </p>
+    <nav aria-label="考勤管理子导航" class="att-tabs">
+      <button
+        v-for="(label, i) in pages"
+        :key="label"
+        :disabled="busy"
+        :aria-current="page === i ? 'page' : undefined"
+        @click="go(i)"
+      >
+        {{ label }}
+      </button>
+    </nav>
+    <p v-if="error && !dialog?.open" class="alerts" role="alert">{{ error }}</p>
+    <p v-if="message" class="notice" role="status">{{ message }}</p>
+    <div v-if="busy && !p" class="empty">正在读取考勤…</div>
+    <template v-if="p && a">
+      <p class="alerts" v-if="state?.rosterChanged">
+        当前在职档案与本月名单有差异。请先核对人员，确需加入本月时到「考勤设置」同步。
+      </p>
+      <template v-if="page === 0">
+        <div class="stats">
+          <button v-for="m in metrics" :key="m.name" @click="go(m.target)">
+            <span><Icon :name="m.icon" :size="22" /></span>
+            <div>
+              {{ m.name }}<strong>{{ m.n }}</strong>
+            </div>
+          </button>
+        </div>
+        <section class="guide-line">
+          <div v-if="p.locked">
+            <b>本月已完成考勤确认</b>
+            <p>可导出汇总和明细。解锁后算薪接口将暂停提供本月数据。</p>
+          </div>
+          <div v-else-if="!p.people.length">
+            <b>请先在员工管理中建立在职档案</b>
+            <p>可先体验模拟数据，或在考勤设置中同步最新在职名单。</p>
+          </div>
+          <div v-else-if="!p.punches.length">
+            <b>先核对工作日历，再导入打卡表</b>
+            <p>当前班次 {{ p.rules.start }}–{{ p.rules.end }}，节假日与调休需在考勤设置中确认。</p>
+          </div>
+          <div v-else-if="a.pending">
+            <b>本月还有 {{ a.pending }} 项待处理</b>
+            <p>核对缺卡、迟到、早退等异常，也可在员工月历逐日查看打卡时间。</p>
+          </div>
+          <div v-else>
+            <b>当前没有待处理事项</b>
+            <p>核对每位员工的出勤天数和工时，正式月份结束后可锁定。</p>
+          </div>
+          <button v-if="!p.locked && !p.people.length" class="btn primary" @click="go(5)">考勤设置</button>
+          <button v-else-if="!p.locked && !p.punches.length" class="btn primary" @click="startImport">
+            导入打卡记录
+          </button>
+          <button v-else-if="a.pending" class="btn primary" @click="go(3)">核对异常</button>
+          <button v-else class="btn primary" @click="go(4)">查看月度汇总</button>
+        </section>
+        <div class="overview">
+          <section class="card">
+            <h3>异常处理</h3>
+            <p class="muted">缺卡和无打卡需人工核实，不直接认定为旷工。</p>
+            <button
+              class="task"
+              v-for="d in unresolved.slice(0, 5)"
+              :key="d.person + d.date"
+              @click="
+                () => {
+                  go(3)
+                  day = d.date
+                  query = people.get(d.person)?.empNo || ''
+                }
+              "
+            >
+              <b>{{ who(d.person) }}</b> {{ d.date.slice(5) }} <span class="badge warn">{{ d.status }}</span>
+            </button>
+            <div v-if="!unresolved.length" class="empty">没有待核对日期</div>
+          </section>
+          <section class="card">
+            <h3>当月操作记录</h3>
+            <div v-for="(e, i) in p.events.slice(0, 6)" :key="i" class="event">
+              {{ e.action }}<small>{{ new Date(e.time).toLocaleString('zh-CN') }}</small>
+            </div>
+            <div v-if="!p.events.length" class="empty">当月暂无操作记录</div>
+            <details v-if="p.events.length > 6">
+              <summary>查看更早记录</summary>
+              <div class="event" v-for="(e, i) in p.events.slice(6)" :key="i">
+                {{ e.action }}<small>{{ new Date(e.time).toLocaleString('zh-CN') }}</small>
+              </div>
+            </details>
+          </section>
+        </div>
+      </template>
+      <AttendanceSettings v-else-if="page === 5" :key="p.version" :p="p" :busy="busy" @save="save" />
+      <section v-else class="card records">
+        <div class="panel-head">
+          <h3>{{ pages[page] }}</h3>
+          <span class="spacer" />
+          <template v-if="page === 1 && !p.locked">
+            <button class="btn" :disabled="busy || !p.people.length" @click="open('punch', '手动添加打卡')">
+              手动补卡
+            </button>
+            <button class="btn primary" :disabled="busy" @click="importing = !importing">
+              {{ importing ? '收起导入' : '导入打卡记录' }}
+            </button>
+          </template>
+          <template v-if="page === 4">
+            <a class="btn" :href="url + '/export'">导出 Excel{{ p.locked ? '' : ' 草稿' }}</a>
+            <button v-if="p.locked" class="btn" @click="open('unlock', '解锁本月考勤')">解锁月份</button>
+            <button
+              v-else
+              class="btn primary"
+              :disabled="
+                busy || !!a.pending || !p.people.length || (!demo && month >= now.toISOString().slice(0, 7))
+              "
+              @click="lock"
+            >
+              确认并锁定
+            </button>
+          </template>
+        </div>
+        <AttendanceImport
+          v-if="page === 1 && importing && !p.locked"
+          :period="p"
+          :url="url"
+          :switch-month="switchImportMonth"
+          @done="apply"
+          @loading="busy = $event"
+        />
+        <p class="muted" v-if="page === 1">保留原始打卡记录。再次导入仅追加新时间，错误记录可单独作废。</p>
+        <p class="muted" v-if="page === 2 || page === 3">
+          仅统计班次内的工时，扣除午休。宽限仅影响迟到、早退判定。
+        </p>
+        <template v-if="page === 4">
+          <p class="muted">到岗天数按有正常工时的日期计数，折算天数按正常工时除以标准日工时计算。</p>
+          <p v-if="!p.locked" class="alerts">
+            锁定前请核对工作日历与当月名单。剩余 {{ a.pending }} 项待处理，正式月份需结束后才能锁定。
+          </p>
+          <p v-else class="notice">
+            已锁定 · 版本 {{ p.version }} · {{ new Date(p.locked).toLocaleString('zh-CN') }}
+            {{ demo ? ' · 模拟结果不进入算薪接口' : '' }}
+          </p>
+        </template>
+        <template v-if="page === 2 && p.people.length">
+          <div class="bar">
+            <label
+              >选择员工
+              <select v-model="employee" aria-label="选择员工">
+                <option v-for="c in p.people" :key="c.id" :value="c.id">
+                  {{ who(c.id) }} · {{ c.department }}
+                </option>
+              </select></label
+            >
+            <strong>{{ p.month }}</strong>
+            <span>到岗 {{ employeeDays.filter((d) => d.worked > 0).length }} 天</span>
+            <span class="pending-count">待核对 {{ employeeDays.filter((d) => d.pending).length }} 天</span>
+          </div>
+          <p class="muted">点击日期查看下方明细，再次点击显示整月。橙色标出待核对日期。</p>
+          <div class="month-grid">
+            <strong v-for="w in '一二三四五六日'" :key="w">周{{ w }}</strong>
+            <button
+              v-for="(d, i) in employeeDays"
+              :key="d.date"
+              :style="i === 0 ? { gridColumnStart: firstColumn } : {}"
+              :class="{ rest: !d.work, pending: d.pending }"
+              :aria-pressed="day === d.date"
+              @click="day = day === d.date ? '' : d.date"
+            >
+              <b>{{ Number(d.date.slice(-2)) }}</b>
+              <span>{{ d.status }}</span>
+              <small v-if="d.times.length">{{ d.times.map((t) => t.slice(0, 5)).join(' · ') }}</small>
+              <small v-if="d.worked">{{ hours(d.worked) }} h</small>
+            </button>
+          </div>
+        </template>
+        <div class="bar">
+          <input
+            v-if="page !== 2"
+            type="text"
+            v-model="query"
+            aria-label="查找员工"
+            placeholder="姓名、工号或部门"
+          />
+          <select v-if="page <= 3" v-model="day" aria-label="按日筛选">
+            <option value="">全部日期</option>
+            <option v-for="d in days" :key="d">{{ d }}</option>
+          </select>
+          <span class="muted">共 {{ count }} 条</span>
+          <button class="text-btn" v-if="day || query" @click="day = query = ''">清空筛选</button>
+        </div>
+        <div v-if="!count" class="empty">{{ page === 3 ? '没有待处理的异常' : '暂无符合条件的记录' }}</div>
+        <div v-else class="table-wrap">
+          <table class="grid" v-if="page === 1">
+            <thead>
+              <tr>
+                <th>员工 / 工号</th>
+                <th>日期</th>
+                <th>时间</th>
+                <th>打卡类型 / 设备</th>
+                <th>来源</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(v, i) in slice(punches)" :key="i">
+                <td>{{ who(v.person) }}</td>
+                <td>{{ v.date }}</td>
+                <td>{{ v.time }}</td>
+                <td>
+                  {{ v.punchType || '—' }}<small>{{ v.device }}</small>
+                </td>
+                <td class="reason">
+                  {{ v.source }}<small>{{ v.note }}</small>
+                </td>
+                <td>
+                  <span v-if="v.voidReason">已作废 · {{ v.voidReason }}</span
+                  ><button
+                    v-else-if="!p.locked"
+                    class="text-btn"
+                    @click="open('void', '作废打卡', v.person, v.date, v.time)"
+                  >
+                    作废
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <table v-else-if="page <= 3" class="grid">
+            <thead>
+              <tr>
+                <th>员工 / 工号</th>
+                <th>日期</th>
+                <th>打卡时间</th>
+                <th>状态</th>
+                <th>正常工时</th>
+                <th>迟到 / 早退（分）</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="v in slice(daily)" :key="v.person + v.date">
+                <td>
+                  <button v-if="page === 3" class="text-btn" @click="showMonth(v.person)">
+                    {{ who(v.person) }}</button
+                  ><template v-else>{{ who(v.person) }}</template>
+                </td>
+                <td>{{ v.date }}</td>
+                <td>{{ v.times.join('　') || '—' }}</td>
+                <td>
+                  <span class="badge" :class="v.pending ? 'warn' : 'success'">{{ v.status }}</span>
+                </td>
+                <td>{{ hours(v.worked) }} h</td>
+                <td>{{ v.late }} / {{ v.early }}</td>
+                <td>
+                  <div class="buttons" v-if="!p.locked">
+                    <button class="text-btn" @click="open('punch', '手动补卡', v.person, v.date)">
+                      补卡
+                    </button>
+                    <button
+                      v-if="v.pending"
+                      class="text-btn"
+                      @click="open('resolve', '核对异常', v.person, v.date)"
+                    >
+                      核对
+                    </button>
+                    <button
+                      v-if="p.resolutions.some((r) => r.date === v.date && r.person === v.person)"
+                      class="text-btn"
+                      @click="open('undo', '撤回核对', v.person, v.date)"
+                    >
+                      撤回核对
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <table v-else class="grid">
+            <thead>
+              <tr>
+                <th>员工 / 工号</th>
+                <th>应出勤</th>
+                <th>到岗</th>
+                <th>折算天数</th>
+                <th>工时</th>
+                <th>迟到 / 早退</th>
+                <th>缺勤</th>
+                <th>待核对</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in slice(summary)" :key="s.id">
+                <td>
+                  <button class="text-btn" @click="showMonth(s.id)">
+                    {{ who(s.id) }}</button
+                  ><small>{{ s.department }}</small>
+                </td>
+                <td>{{ s.expected }}</td>
+                <td>{{ s.present }}</td>
+                <td>{{ s.days }}</td>
+                <td>{{ hours(s.worked) }} h</td>
+                <td>
+                  {{ s.lateCount }} 次 / {{ s.earlyCount }} 次<small
+                    >{{ s.late }} 分 / {{ s.early }} 分</small
+                  >
+                </td>
+                <td>{{ hours(s.absent) }} h</td>
+                <td>{{ s.pending }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="bar" v-if="count > size">
+          <span class="spacer" />第 {{ current }} / {{ Math.ceil(count / size) }} 页
+          <button class="btn sm" :disabled="current === 1" @click="current--">上一页</button>
+          <button class="btn sm" :disabled="current * size >= count" @click="current++">下一页</button>
+        </div>
+      </section>
+      <dialog
+        ref="dialog"
+        :aria-label="heading"
+        @cancel="busy && $event.preventDefault()"
+        @close="error = ''"
+      >
+        <form @submit.prevent="save({ ...form, action })">
+          <h3>{{ heading }}</h3>
+          <div class="inputs">
+            <label class="wide" v-if="action === 'punch'"
+              >员工
+              <select required v-model="form.person">
+                <option v-for="c in p.people" :key="c.id" :value="c.id">{{ who(c.id) }}</option>
+              </select>
+            </label>
+            <b v-else-if="action !== 'unlock'" class="wide"
+              >{{ who(form.person) }} {{ form.date }} {{ action === 'void' ? form.time : '' }}</b
+            >
+            <template v-if="action === 'punch'">
+              <label
+                >日期<input type="date" required v-model="form.date" :min="days[0]" :max="days.at(-1)"
+              /></label>
+              <label>打卡时间<input type="time" required step="1" v-model="form.time" /></label>
+            </template>
+            <template v-if="action === 'resolve' && selected">
+              <div class="wide">{{ selected.status }} · {{ selected.times.join('、') || '无打卡' }}</div>
+              <label class="wide"
+                >核对结果<select v-model="form.kind">
+                  <option v-if="selected.work">确认出勤</option>
+                  <option v-if="selected.work">确认缺勤</option>
+                  <option v-if="!selected.work || (selected.worked && !selected.status.includes('缺卡'))">
+                    认可打卡
+                  </option>
+                </select></label
+              >
+              <small class="wide"
+                >确认出勤按整段班次计时。仅缺一次卡时建议先补卡。认可打卡保留原计算结果。</small
+              >
+            </template>
+            <p v-if="action === 'unlock'" class="alerts wide">
+              解锁后该月停止提供算薪数据。请在修正后重新锁定。
+            </p>
+            <label class="wide"
+              >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
+            </label>
+          </div>
+          <div v-if="error" class="alerts" role="alert">{{ error }}</div>
+          <div class="bar">
+            <span class="spacer" /><button
+              type="button"
+              class="btn"
+              :disabled="busy"
+              @click="dialog?.close()"
+            >
+              取消
+            </button>
+            <button class="btn primary" :disabled="busy">确认{{ heading }}</button>
+          </div>
+        </form>
+      </dialog>
+    </template>
+  </section>
+</template>
+<style scoped>
+.attendance {
+  min-width: 0;
+}
+.bar,
+.buttons,
+.att-tabs,
+.stats button,
+.task {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bar {
+  margin: 16px 0;
+  flex-wrap: wrap;
+}
+.bar input,
+.bar select {
+  max-width: 100%;
+}
+.controls {
+  margin-top: 0;
+}
+.att-tabs {
+  order: initial;
+  width: 100%;
+  margin: 16px 0;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  padding: 5px;
+  background: white;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.att-tabs button {
+  height: 40px;
+  border-radius: 8px;
+  justify-content: center;
+  font-size: 14px;
+}
+.att-tabs [aria-current] {
+  background: #e1f5f0;
+  color: #076e60;
+  font-weight: 650;
+}
+.stats,
+.overview,
+.inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.stats button,
+.task {
+  border: 1px solid var(--border);
+  background: white;
+  text-align: left;
+}
+.stats button {
+  border-radius: 14px;
+  padding: 18px;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.stats button:hover,
+.task:hover {
+  background: #f7fcfb;
+}
+.stats button > span {
+  background: #e1f5f0;
+  color: #087763;
+  padding: 13px;
+  border-radius: 14px;
+  display: flex;
+}
+.stats button:nth-child(3) > span {
+  background: #fff3db;
+  color: #a55a05;
+}
+.stats button:nth-child(4) > span {
+  background: #edf0ff;
+  color: #4868a4;
+}
+.stats strong {
+  display: block;
+  font-size: 25px;
+  color: var(--text);
+  margin-top: 6px;
+}
+.overview,
+.inputs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.task {
+  padding: 12px 0;
+  width: 100%;
+  border-width: 0 0 1px;
+  justify-content: space-between;
+  color: #526477;
+  flex-wrap: wrap;
+}
+.event {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+small {
+  display: block;
+  color: var(--muted);
+}
+.notice {
+  background: #e4f6f1;
+  color: #105c50;
+  border-radius: 10px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+a {
+  text-decoration: none;
+}
+.records .reason {
+  max-width: 250px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.records .panel-head {
+  flex-wrap: wrap;
+}
+dialog {
+  border: 0;
+  padding: 22px;
+  border-radius: 16px;
+  color: var(--text);
+  width: min(94vw, 590px);
+}
+dialog::backdrop {
+  background: #11243b70;
+}
+dialog h3 {
+  margin-top: 0;
+}
+.inputs label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+.inputs input,
+.inputs select,
+.inputs textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #cbd8e1;
+  border-radius: 8px;
+  padding: 9px;
+  background: white;
+  font: inherit;
+  box-sizing: border-box;
+}
+.wide {
+  grid-column: 1/-1;
+}
+@media (max-width: 900px) {
+  .att-tabs {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .overview,
+  .inputs {
+    grid-template-columns: 1fr;
+  }
+  .stats {
+    gap: 8px;
+  }
+  .stats button {
+    padding: 12px;
+    gap: 9px;
+  }
+  .stats button > span {
+    padding: 7px;
+  }
+  .att-tabs button {
+    font-size: 12px;
+  }
+  .controls {
+    gap: 8px;
+  }
+  .bar .spacer {
+    display: none;
+  }
+  .guide-line {
+    flex-wrap: wrap;
+  }
+  .panel-head {
+    gap: 7px;
+  }
+}
+
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin: 14px 0;
+}
+.month-grid strong {
+  text-align: center;
+  font-size: 13px;
+  color: #536777;
+}
+.month-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 94px;
+  padding: 9px;
+  border: 1px solid #dbe5e6;
+  border-radius: 9px;
+  background: white;
+  color: #12665e;
+  cursor: pointer;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.month-grid small {
+  color: #536777;
+  text-align: left;
+}
+.month-grid .rest {
+  background: #f3f6f8;
+  color: #657685;
+}
+.month-grid .pending,
+.pending-count {
+  color: #a14409;
+}
+.month-grid .pending {
+  background: #fff4e4;
+  border-color: #f3bf84;
+}
+.month-grid button:hover,
+.month-grid button[aria-pressed='true'] {
+  outline: 2px solid #008478;
+}
+@media (max-width: 760px) {
+  .month-grid {
+    gap: 3px;
+  }
+  .month-grid button {
+    padding: 4px 2px;
+    font-size: 11px;
+    min-height: 62px;
+  }
+  .month-grid small {
+    display: none;
+  }
+  .month-grid strong {
+    font-size: 11px;
+  }
+}
+</style>

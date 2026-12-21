@@ -12,7 +12,7 @@ import type {
   SyncState,
 } from '../shared/types'
 
-async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     credentials: 'same-origin',
     ...init,
