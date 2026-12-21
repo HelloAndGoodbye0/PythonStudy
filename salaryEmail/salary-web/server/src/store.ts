@@ -12,6 +12,7 @@ import type {
   MonthSnapshot,
   Schedule,
   SendStatus,
+  SentMail,
 } from '../../shared/types'
 import type { PayrollRun, SalaryProfile } from '../../shared/salary'
 
@@ -122,6 +123,10 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
     id TEXT PRIMARY KEY, month TEXT NOT NULL, version INTEGER NOT NULL,
     status TEXT NOT NULL, data TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS salary_profile_history(
+    id TEXT PRIMARY KEY, employee_id TEXT NOT NULL, saved_at TEXT NOT NULL, data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS salary_profile_history_employee ON salary_profile_history(employee_id);
   COMMIT;`)
 // 每位员工只保留最新一份薪资档案（兼容旧的多版本数据）
 sql.exec(`DELETE FROM salary_profiles WHERE rowid NOT IN (
@@ -132,6 +137,11 @@ sql.exec(`DELETE FROM salary_profiles WHERE rowid NOT IN (
     ) AS rn FROM salary_profiles
   ) WHERE rn = 1
 )`)
+// 当前档案补录到历史记录，保证每位员工在历史中至少有一条当前版本
+sql.exec(`INSERT OR IGNORE INTO salary_profile_history(id, employee_id, saved_at, data)
+  SELECT employee_id || ':' || COALESCE(json_extract(data, '$.updatedAt'), ''),
+    employee_id, COALESCE(json_extract(data, '$.updatedAt'), ''), data
+  FROM salary_profiles`)
 function transaction<T>(fn: () => T) {
   sql.exec('BEGIN IMMEDIATE')
   try {
@@ -171,11 +181,17 @@ function record(l: LogEntry) {
     .prepare('INSERT INTO deliveries VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
     .run(l.id, l.batchId, l.period || '', JSON.stringify(l))
 }
+function sanitizeLog(raw: string): LogEntry {
+  const log = JSON.parse(raw)
+  const hasMail = !!log.sent
+  delete log.sent
+  return hasMail ? { ...log, hasMail: true } : log
+}
 function logs(where = '', arg?: string): LogEntry[] {
   return sql
     .prepare('SELECT data FROM deliveries ' + where + ' ORDER BY rowid DESC')
     .all(...(arg === undefined ? [] : [arg]))
-    .map((r) => JSON.parse(String(r.data)))
+    .map((r) => sanitizeLog(String(r.data)))
 }
 function draft(source: string): Batch {
   return {
@@ -370,7 +386,12 @@ export const store = {
     return sql
       .prepare('SELECT data FROM deliveries ORDER BY rowid DESC LIMIT 1000')
       .all()
-      .map((r) => JSON.parse(String(r.data)))
+      .map((r) => sanitizeLog(String(r.data)))
+  },
+  sentMail(id: string): SentMail | undefined {
+    const row = sql.prepare('SELECT data FROM deliveries WHERE id=?').get(id)
+    if (!row) return undefined
+    return JSON.parse(String(row.data)).sent
   },
   get logs() {
     return logs()
@@ -485,9 +506,19 @@ export const store = {
   },
   savePayrollProfile(profile: SalaryProfile) {
     sql.prepare('DELETE FROM salary_profiles WHERE employee_id=?').run(profile.employeeId)
+    const data = JSON.stringify(profile)
     sql
       .prepare('INSERT OR REPLACE INTO salary_profiles VALUES(?,?,?)')
-      .run(profile.employeeId, profile.effectiveFrom, JSON.stringify(profile))
+      .run(profile.employeeId, profile.effectiveFrom, data)
+    sql
+      .prepare('INSERT OR REPLACE INTO salary_profile_history(id, employee_id, saved_at, data) VALUES(?,?,?,?)')
+      .run(`${profile.employeeId}:${profile.updatedAt}`, profile.employeeId, profile.updatedAt, data)
+  },
+  payrollProfileHistory(employeeId: string): SalaryProfile[] {
+    return sql
+      .prepare('SELECT data FROM salary_profile_history WHERE employee_id=? ORDER BY saved_at DESC')
+      .all(employeeId)
+      .map((r) => JSON.parse(String(r.data)))
   },
   removePayrollProfile(employeeId: string, effectiveFrom: string) {
     sql.prepare('DELETE FROM salary_profiles WHERE employee_id=? AND effective_from=?').run(employeeId, effectiveFrom)

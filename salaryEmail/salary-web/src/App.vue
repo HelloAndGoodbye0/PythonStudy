@@ -3,9 +3,9 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import Icon from './components/Icon.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import { api, type Batch } from './api'
-import type { CheckReport, EmployeeSummary, ImportResult, LogEntry } from '../shared/types'
+import type { CheckReport, EmployeeSummary, LogEntry } from '../shared/types'
 import LoginView from './components/LoginView.vue'
-import ImportPanel from './components/ImportPanel.vue'
+import PayrollPicker from './components/PayrollPicker.vue'
 import EmployeeTable from './components/EmployeeTable.vue'
 import PreviewModal from './components/PreviewModal.vue'
 import SendDialog from './components/SendDialog.vue'
@@ -88,7 +88,6 @@ const loggedIn = ref(false)
 const tab = ref<Tab>('send')
 const employees = ref<EmployeeSummary[]>([])
 const source = ref<string | null>(null)
-const importedAt = ref<string | null>(null)
 const logs = ref<LogEntry[]>([])
 const selected = ref<string[]>([])
 const previewId = ref<string | null>(null)
@@ -169,7 +168,6 @@ async function loadEmployees() {
   bcc.value = r.meta.bcc
   checkVersion.value++
   source.value = r.meta.source
-  importedAt.value = r.meta.importedAt
   selected.value = selected.value.filter((id) => r.employees.some((e) => e.id === id))
 }
 
@@ -192,27 +190,10 @@ async function boot() {
 
 onMounted(boot)
 
-function onImported(res: ImportResult) {
-  batch.value = null
-  void loadEmployees().catch(e=>notify(e.message,'err'))
-  filter.value='all'
-  employees.value = res.employees
-  source.value = res.file
-  importedAt.value = new Date().toISOString()
-  selected.value = []
-  checkVersion.value++
-  notify(`已导入 ${res.employees.length} 人`)
-}
-
-function onCleared() {
-  step(1)
-  filter.value='all'
-  batch.value = null
-  employees.value = []
-  selected.value = []
-  source.value = null
-  importedAt.value = null
-  checkVersion.value++
+function onPayrollPicked(r: { month: string; version: number; count: number }) {
+  void loadEmployees().then(() =>
+    notify(`已载入 ${r.month} 第 ${r.version} 版工资条（${r.count} 人），请核对后发送`),
+  ).catch((e) => notify(e.message, 'err'))
 }
 
 async function onResolve() {
@@ -247,7 +228,7 @@ async function prepare(ids:string[]=[],approve=false){
       if(batch.value?.revision!==saved.revision) throw Error('工资表已变化，请重新选择员工')
     }
     const current=batch.value
-    if(!current)throw Error('请重新导入工资表')
+    if(!current)throw Error('请先选择工资条')
     if(approve&&!current.approved){
       await api.batch({revision:current.revision,approve:true})
       await loadEmployees()
@@ -342,23 +323,18 @@ async function doLogout() {
     </div>
     <template v-if="tab === 'send'">
       <div class="walk" aria-label="工资发送步骤">
-        <span v-for="(label,i) in ['导入工资表','检查数据','选择员工','确认发送','查看结果']" :key="label" :aria-current="stage===i+1?'step':undefined" :class="{current:stage===i+1,finished:stage>i+1}"><i>{{stage>i+1?'✓':i+1}}</i>{{label}}</span>
+        <span v-for="(label,i) in ['选择工资条','检查数据','选择员工','确认发送','查看结果']" :key="label" :aria-current="stage===i+1?'step':undefined" :class="{current:stage===i+1,finished:stage>i+1}"><i>{{stage>i+1?'✓':i+1}}</i>{{label}}</span>
       </div>
       <template v-if="stage<=3">
-      <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>还没设置发件邮箱。可以先导入、预览和模拟，正式发送前再配置。<button class="text-btn" @click="openSettings">去设置邮箱 →</button></div>
-      <div v-if="stage===1" class="guide-line">
-        <div><b>推荐：从薪资管理系统选择工资条</b>
-          <p>工资邮件发送系统不再上传表格；选择已锁定工资条后直接核对发送。下方导入入口仅用于兼容历史数据。</p></div>
-        <button class="btn primary" @click="navigate('payroll')">去选择工资条 →</button>
-      </div>
-      <button class="btn" v-if="stage===1&&batch" @click="step(2)">继续处理 {{source}} →</button>
-      <ImportPanel v-show="stage===1" :replace-mode="stage===1" :imported-at="importedAt"
-        :source="source"
-        @contacts="assist('contacts')"
-        @imported="onImported"
-        @cleared="onCleared"
-        @error="notify($event, 'err')"
-      />
+      <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>还没设置发件邮箱。可以先选择工资条、预览和模拟，正式发送前再配置。<button class="text-btn" @click="openSettings">去设置邮箱 →</button></div>
+      <template v-if="stage===1">
+        <div v-if="batch" class="guide-line">
+          <div><b>当前待发送：{{batch.month}} · {{batch.type}} · V{{batch.version}}</b>
+            <p>可继续处理现有工资表，或在下方选择另一份已锁定工资条替换。</p></div>
+          <button class="btn" @click="step(2)">继续处理当前工资表 →</button>
+        </div>
+        <PayrollPicker @loaded="onPayrollPicked" @navigate="navigate('payroll')" @error="notify($event, 'err')" />
+      </template>
 
       <template v-if="stage===2&&batch">
       <div class="guide-line" aria-live="polite">
@@ -371,10 +347,10 @@ async function doLogout() {
           <b v-else-if="allSent">本期 {{employees.length}} 人的邮件均已被发件服务器接受，无需重复发送</b>
           <b v-else>请核对 {{batch.month}} 的工资月份、人数和实发合计</b>
           <p v-if="!batch.month||dirty">所属月份以工资表为准。正常发放保留默认版本即可。</p>
-          <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请修正原表后重新导入。</p>
-          <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或修正工资表后重新导入。即使只发给部分员工，也需要整张表通过检查。</p>
+          <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请到员工管理修正员工资料。</p>
+          <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资管理调整档案后重新生成工资条。即使只发给部分员工，也需要整张表通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
-          <p v-else-if="allSent">可前往「批次与审计」查看记录，或更换工资表开始下一期。服务器接受不代表已经送达。</p>
+          <p v-else-if="allSent">可前往「批次与审计」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
           <p v-else>展开「工资对比」查看人员和金额变化。确认无误后，点击「下一步：选择员工」，此时不会发送邮件。</p>
         </div>
         <button class="btn primary" v-if="!batch.month" @click="monthInput?.focus()">选择月份</button>
@@ -384,7 +360,7 @@ async function doLogout() {
         <button v-else-if="allSent&&!needsReview" class="btn" @click="navigate('logs')">查看发送记录</button>
       </div>
       <div class="toolbar">
-        <button class="btn sm" @click="step(1)">← 更换工资表</button>
+        <button class="btn sm" @click="step(1)">← 重新选择工资条</button>
         <b>{{source}}</b><span class="spacer"/>
         <button class="text-btn" @click="assist('contacts')">员工管理</button>
         <button class="text-btn" @click="editTemplate">编辑工资条模板</button>

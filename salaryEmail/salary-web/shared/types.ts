@@ -80,6 +80,22 @@ export interface SyncState {
   removed?: number
 }
 
+/** 发送成功时保存的邮件内容快照，用于事后核对当时实际发出的数据 */
+export interface SentMail {
+  subject: string
+  from: string
+  to: string
+  bcc: string[]
+  month: string
+  type: string
+  version: number
+  sheet: string
+  sentAt?: string
+  html: string
+  text: string
+  items: SalaryItem[]
+}
+
 export interface LogEntry {
   id: string
   time: string
@@ -93,6 +109,10 @@ export interface LogEntry {
   empNo?: string
   status: 'success' | 'failed' | 'unknown' | 'sending'
   error?: string
+  /** 列表接口只返回是否保存过邮件快照，正文通过 /api/logs/:id/mail 获取 */
+  hasMail?: boolean
+  /** 发送成功时保存的邮件内容快照（列表接口会剥离，仅服务端与详情接口使用） */
+  sent?: SentMail
 }
 
 export interface SlipStyle {

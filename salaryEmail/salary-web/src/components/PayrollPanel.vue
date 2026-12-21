@@ -30,6 +30,9 @@ const newFor = ref('')
 const pageNo = ref(1)
 const size = 12
 const expanded = ref(new Set<string>())
+const historyFor = ref('')
+const profileHistory = ref<SalaryProfile[]>([])
+const historyBusy = ref(false)
 const editor = ref<{ contact: Contact; profile: SalaryProfile | null; mode: 'create' | 'edit' } | null>(null)
 const adjustForm = ref({ employeeId: '', key: '', amount: '', reason: '' })
 const monthRuns = computed(() => runs.value.filter((r) => r.month === month.value))
@@ -143,13 +146,32 @@ async function removeProfile(p: SalaryProfile) {
   try {
     await api.removePayrollProfile(p.employeeId, p.effectiveFrom)
     profiles.value = (await api.payrollProfiles()).profiles
+    if (historyFor.value === p.employeeId) historyFor.value = ''
   } catch (e: any) {
     error.value = e.message
   }
 }
-function toggle(id: string) {  const next = new Set(expanded.value)
+function toggle(id: string) {
+  const next = new Set(expanded.value)
   next.has(id) ? next.delete(id) : next.add(id)
   expanded.value = next
+}
+async function toggleHistory(contact: Contact) {
+  if (historyFor.value === contact.id) {
+    historyFor.value = ''
+    return
+  }
+  historyFor.value = contact.id
+  profileHistory.value = []
+  historyBusy.value = true
+  error.value = message.value = ''
+  try {
+    profileHistory.value = (await api.payrollProfileHistory(contact.id)).history
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    historyBusy.value = false
+  }
 }
 
 async function generate(newVersion = false) {
@@ -306,6 +328,7 @@ onMounted(load)
                   <td class="state" data-label="状态"><span class="badge success">已设置</span></td>
                   <td class="actions">
                     <button class="text-btn" @click="startEditor(c, 'edit')">编辑</button>
+                    <button class="text-btn" @click="toggleHistory(c)">{{ historyFor === c.id ? '收起历史' : '历史' }}</button>
                     <button class="text-btn remove" @click="removeProfile(profileOf(c)!)">删除</button>
                   </td>
                 </template>
@@ -314,6 +337,23 @@ onMounted(load)
                   <td class="state" data-label="状态"><span class="badge warn">待设置</span></td>
                   <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button></td>
                 </template>
+              </tr>
+              <tr v-if="historyFor === c.id" class="history">
+                <td colspan="9">
+                  <div class="history-head"><b>{{ c.name }} 的薪资档案历史</b><span class="mini muted">按保存时间从新到旧</span></div>
+                  <div v-if="historyBusy" class="mini muted">正在读取历史记录…</div>
+                  <div v-else-if="!profileHistory.length" class="mini muted">暂无历史记录</div>
+                  <div v-for="(p, i) in profileHistory" :key="i" class="history-row">
+                    <span class="badge" :class="p.updatedAt === profileOf(c)?.updatedAt ? 'success' : ''">{{ p.updatedAt === profileOf(c)?.updatedAt ? '当前' : '历史' }}</span>
+                    <span>{{ p.updatedAt ? new Date(p.updatedAt).toLocaleString('zh-CN') : '—' }}</span>
+                    <span>基本工资 {{ money(p.baseCents) }} 元</span>
+                    <span>岗位 {{ money(p.positionCents) }} 元</span>
+                    <span>津贴 {{ money(p.allowanceCents) }} 元</span>
+                    <span>全勤奖 {{ money(p.fullAttendanceCents) }} 元</span>
+                    <span>扣款 {{ money(deductionTotal(p)) }} 元</span>
+                    <span v-if="p.note">备注：{{ p.note }}</span>
+                  </div>
+                </td>
               </tr>
             </template>
           </tbody>
@@ -325,7 +365,7 @@ onMounted(load)
         <button class="btn sm" :disabled="pageNo === 1" @click="pageNo--">上一页</button>
         <button class="btn sm" :disabled="pageNo * size >= filtered.length" @click="pageNo++">下一页</button>
       </div>
-      <p class="mini muted tip">每位员工维护一份薪资档案；修改后到「② 根据出勤计算」重新生成工资条，即按最新档案计算。已生成的历史工资条保留各自快照。</p>
+      <p class="mini muted tip">每位员工维护一份薪资档案；修改后到「② 根据出勤计算」重新生成工资条，即按最新档案计算。「历史」可查看历次修改记录，已生成的历史工资条保留各自快照。</p>
     </template>
 
     <template v-else-if="page === 'generate'">

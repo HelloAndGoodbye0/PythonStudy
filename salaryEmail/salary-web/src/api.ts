@@ -8,6 +8,7 @@ import type {
   LogEntry,
   Schedule,
   ScheduleState,
+  SentMail,
   SettingsView,
   SyncState,
 } from '../shared/types'
@@ -159,6 +160,8 @@ export const api = {
   /** 薪资管理系统 */
   payrollMonths: () => req<{ months: string[] }>('/api/payroll/months'),
   payrollProfiles: () => req<{ profiles: SalaryProfile[] }>('/api/payroll/profiles'),
+  payrollProfileHistory: (employeeId: string) =>
+    req<{ history: SalaryProfile[] }>(`/api/payroll/profiles/${encodeURIComponent(employeeId)}/history`),
   savePayrollProfile: (profile: Record<string, unknown>) =>
     req<{ ok: boolean; profile: SalaryProfile }>('/api/payroll/profiles', {
       method: 'POST',
@@ -188,6 +191,7 @@ export const api = {
     }),
   lockPayroll: (id: string) =>
     req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/lock', { method: 'POST' }),
+  sentMail: (id: string) => req<{ mail: SentMail }>('/api/logs/' + encodeURIComponent(id) + '/mail'),
   usePayroll: (id: string) =>
     req<{ ok: boolean; month: string; version: number; count: number; revision: string }>(
       '/api/payroll/runs/' + encodeURIComponent(id) + '/use',

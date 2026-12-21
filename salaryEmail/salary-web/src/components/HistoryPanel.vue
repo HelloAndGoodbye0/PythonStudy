@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type { LogEntry } from '../../shared/types'
 import Icon from './Icon.vue'
+import SentMailModal from './SentMailModal.vue'
 
 defineProps<{ masked: boolean }>()
 const emit = defineEmits<{ (e: 'error', message: string): void }>()
@@ -27,6 +28,7 @@ const related = ref('')
 const auditDate = ref('')
 const page = ref(1)
 const batchPage = ref(1)
+const mailId = ref('')
 const tableArea = ref<HTMLElement>()
 const size = 12
 const states = {
@@ -409,15 +411,14 @@ onMounted(() => load())
           }}已发送表示邮件服务器已接受，仍可能退信。
         </p>
         <div v-if="total" class="table-wrap" ref="tableArea">
-          <table class="grid">
+          <table class="grid detail">
             <thead>
               <tr>
-                <th>员工 / 工号</th>
-                <th>收件邮箱</th>
-                <th v-if="!attempts">实发金额（元）</th>
-                <th>结果</th>
-                <th>发送时间</th>
+                <th>员工 / 工号 / 邮箱</th>
+                <th v-if="!attempts" style="width: 110px">实发金额（元）</th>
+                <th style="width: 130px">结果</th>
                 <th>原因 / 邮件编号</th>
+                <th style="width: 120px">已发送内容</th>
               </tr>
             </thead>
             <tbody>
@@ -427,13 +428,14 @@ onMounted(() => load())
                   : slice(employees)"
                 :key="i"
               >
-                <td>
+                <td data-label="员工">
                   <b>{{ e.name }}</b
-                  ><small>{{ e.empNo || '—' }}</small>
+                  ><small>{{ e.empNo || '—' }} · {{ e.email || '未填写邮箱' }}</small>
                 </td>
-                <td>{{ e.email || '未填写' }}</td>
-                <td v-if="!attempts" class="num">{{ masked ? '••••••' : amount(e.total) }}</td>
-                <td>
+                <td v-if="!attempts" data-label="实发金额" class="num">
+                  {{ masked ? '••••••' : amount(e.total) }}
+                </td>
+                <td data-label="结果">
                   <span
                     class="badge"
                     :class="
@@ -447,9 +449,16 @@ onMounted(() => load())
                     "
                     >{{ states[e.log?.status ?? 'none'] }}</span
                   >
+                  <small v-if="e.log">{{ date(e.log.time) }}</small>
                 </td>
-                <td>{{ e.log ? date(e.log.time) : '—' }}</td>
-                <td class="wrap">{{ e.log?.error || e.log?.messageId || '—' }}</td>
+                <td data-label="原因 / 邮件编号" class="wrap">{{ e.log?.error || e.log?.messageId || '—' }}</td>
+                <td data-label="已发送内容" class="mail-cell">
+                  <button v-if="e.log?.hasMail" class="btn sm mail-btn" @click="mailId = e.log.id">
+                    查看已发内容
+                  </button>
+                  <small v-else-if="e.log?.status === 'success'">旧记录未保存快照</small>
+                  <span v-else class="muted">—</span>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -470,6 +479,7 @@ onMounted(() => load())
         </div>
       </div>
     </template>
+    <SentMailModal v-if="mailId" :log-id="mailId" @close="mailId = ''" />
   </section>
 </template>
 <style scoped>
@@ -511,6 +521,17 @@ onMounted(() => load())
 .archive .text-btn {
   color: var(--primary);
 }
+.archive .mail-btn {
+  color: var(--primary);
+  border-color: #bfe3dc;
+  background: #f2fbf9;
+}
+.archive .mail-btn:hover {
+  background: #e4f7f2;
+}
+.archive td small {
+  overflow-wrap: anywhere;
+}
 .note,
 small,
 .pager,
@@ -548,10 +569,17 @@ input[type='date'] {
   text-overflow: ellipsis;
 }
 .archive td.wrap {
-  min-width: 168px;
-  max-width: 360px;
+  min-width: 130px;
+  max-width: 320px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+.archive .detail th,
+.archive .detail td {
+  padding: 10px 8px;
+}
+.archive .detail td.mail-cell small {
+  margin-top: 0;
 }
 .wrap summary {
   color: var(--text);
@@ -578,6 +606,45 @@ input[type='date'] {
 }
 .footer {
   margin: 18px 0 0;
+}
+@media (max-width: 860px) {
+  .archive .detail thead {
+    display: none;
+  }
+  .archive .detail,
+  .archive .detail tbody,
+  .archive .detail tr,
+  .archive .detail td {
+    display: block;
+    width: 100%;
+  }
+  .archive .detail tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .archive .detail td {
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 10px;
+  }
+  .archive .detail td::before {
+    content: attr(data-label);
+    flex: none;
+    width: 104px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .archive .detail td.wrap {
+    min-width: 0;
+    max-width: none;
+  }
+  .archive .detail td.mail-cell .mail-btn {
+    margin-top: 0;
+  }
 }
 @media (max-width: 600px) {
   .switch button {

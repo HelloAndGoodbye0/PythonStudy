@@ -149,6 +149,11 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       { key: '住房公积金', amount: '500' },
     ],
   })
+  const history = await call('payroll/profiles/' + contact.id + '/history')
+  assert.equal(history.history.length, 2)
+  assert.equal(history.history[0].baseCents, 600000)
+  assert.equal(history.history[1].baseCents, 500000)
+
   const recalculated = await call('payroll/generate', { month: '2026-11' })
   assert.equal(recalculated.rows[0].gross, '9000.00')
   assert.equal(recalculated.rows[0].net, '8000.00')
@@ -190,4 +195,17 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(sent, 1)
   assert.equal((await call('job/' + job.jobId)).state, 'done')
+
+  const logList = await call('logs')
+  const sentLog = logList.logs.find((l) => l.status === 'success' && l.email === 'jia@example.org')
+  assert.ok(sentLog?.hasMail)
+  assert.equal(sentLog.sent, undefined)
+  const stored = await call('logs/' + sentLog.id + '/mail')
+  assert.equal(stored.mail.to, 'jia@example.org')
+  assert.match(stored.mail.subject, /2026年11月/)
+  assert.ok(stored.mail.html.includes('测试甲'))
+  assert.ok(stored.mail.text.includes('测试甲'))
+  assert.ok(stored.mail.text.length > 20)
+  assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '7500.00'))
+  assert.equal(stored.mail.version, 1)
 })

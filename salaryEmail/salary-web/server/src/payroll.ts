@@ -114,6 +114,10 @@ export function registerPayroll(app: Express) {
 
   app.get('/api/payroll/profiles', (_req, res) => res.json({ profiles: store.payrollProfiles() }))
 
+  app.get('/api/payroll/profiles/:employeeId/history', (req, res) => {
+    res.json({ history: store.payrollProfileHistory(req.params.employeeId) })
+  })
+
   app.post('/api/payroll/profiles', (req, res) => {
     const profile = parseProfile(req.body)
     ensure(profile.baseCents >= 0 && profile.positionCents >= 0 && profile.allowanceCents >= 0 && profile.fullAttendanceCents >= 0, '薪资项目不能为负数')

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import JobReport from './JobReport.vue'
+import SentMailModal from './SentMailModal.vue'
 import { computed, ref, onMounted } from 'vue'
 import { api, exportLogUrl } from '../api'
 import type { LogEntry } from '../../shared/types'
@@ -36,6 +37,7 @@ const filtered = computed(() => {
 
 const okCount = computed(() => props.logs.filter((l) => l.status === 'success').length)
 const failCount = computed(() => props.logs.filter((l) => l.status === 'failed').length)
+const mailId = ref('')
 </script>
 
 <template>
@@ -84,35 +86,100 @@ const failCount = computed(() => props.logs.filter((l) => l.status === 'failed')
 
     <div v-if="!props.logs.length" class="empty">暂无发送记录</div>
     <div v-else class="table-wrap">
-      <table class="grid">
+      <table class="grid logs">
         <thead>
           <tr>
             <th style="width: 150px">时间</th>
-            <th>姓名</th>
-            <th>邮箱</th>
+            <th>姓名 / 邮箱</th>
             <th>月份 / 类型 / 版本</th>
-            <th>工作表</th>
             <th style="width: 80px">结果</th>
             <th>失败原因</th>
+            <th style="width: 120px">已发送内容</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="l in filtered" :key="l.id">
-            <td>{{ new Date(l.time).toLocaleString('zh-CN') }}</td>
-            <td>{{ l.name }}</td>
-            <td>{{ l.email }}</td>
-            <td>{{ l.period || '旧记录' }}</td>
-            <td>{{ l.sheet }}</td>
-            <td>
+            <td data-label="时间">{{ new Date(l.time).toLocaleString('zh-CN') }}</td>
+            <td data-label="姓名 / 邮箱">
+              <b>{{ l.name }}</b>
+              <small>{{ l.email }}</small>
+            </td>
+            <td data-label="月份 / 类型 / 版本">
+              {{ l.period || '旧记录' }}
+              <small>工作表：{{ l.sheet }}</small>
+            </td>
+            <td data-label="结果">
               <span v-if="l.status === 'success'" class="badge success">已提交</span>
               <span v-else class="badge failed">{{
                 l.status === 'unknown' ? '待核对' : l.status === 'sending' ? '发送中' : '失败'
               }}</span>
             </td>
-            <td class="muted" style="white-space: normal">{{ l.error || '—' }}</td>
+            <td data-label="失败原因" class="muted" style="white-space: normal">{{ l.error || '—' }}</td>
+            <td data-label="已发送内容" class="mail-cell">
+              <button v-if="l.hasMail" class="btn sm mail-btn" @click="mailId = l.id">查看已发内容</button>
+              <small v-else-if="l.status === 'success'">旧记录未保存快照</small>
+              <span v-else class="muted">—</span>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
   </div>
+  <SentMailModal v-if="mailId" :log-id="mailId" @close="mailId = ''" />
 </template>
+<style scoped>
+.logs small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.logs td.mail-cell small {
+  margin-top: 0;
+}
+.mail-btn {
+  color: var(--primary);
+  border-color: #bfe3dc;
+  background: #f2fbf9;
+}
+.mail-btn:hover {
+  background: #e4f7f2;
+}
+@media (max-width: 860px) {
+  .logs thead {
+    display: none;
+  }
+  .logs,
+  .logs tbody,
+  .logs tr,
+  .logs td {
+    display: block;
+    width: 100%;
+  }
+  .logs tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .logs td {
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 10px;
+  }
+  .logs td::before {
+    content: attr(data-label);
+    flex: none;
+    width: 104px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .logs td small {
+    margin-top: 0;
+  }
+}
+</style>

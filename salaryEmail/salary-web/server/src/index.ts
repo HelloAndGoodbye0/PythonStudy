@@ -142,6 +142,19 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
           try {
             log.messageId = await sendMail(transport, mail)
             log.status = 'success'
+            log.sent = {
+              subject,
+              from: s.senderName ? `${s.senderName} <${s.smtpUser}>` : s.smtpUser,
+              to: email,
+              bcc: mail.bcc,
+              month: batch.month,
+              type: batch.type,
+              version: batch.version,
+              sheet,
+              html: mail.html,
+              text: mail.text,
+              items: structuredClone(emp.items),
+            }
             break
           } catch (e: any) {
             const code = Number(e.responseCode)
@@ -158,6 +171,7 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
           }
         }
         log.time = now()
+        if (log.sent) log.sent.sentAt = log.time
         store.record(log)
         const ok = log.status === 'success'
         if (log.status === 'unknown') job.unknown++
@@ -599,6 +613,12 @@ app.post('/api/job/:id/cancel', (req, res) => {
 })
 
 app.get('/api/logs', (_req, res) => res.json({ logs: store.recent() }))
+
+app.get('/api/logs/:id/mail', (req, res) => {
+  const mail = store.sentMail(req.params.id)
+  if (!mail) return res.status(404).json({ error: '该记录没有保存邮件内容（仅发送成功的记录会保存）' })
+  res.json({ mail })
+})
 
 app.get('/api/logs/export', (_req, res) => {
   const rows = store.logs
