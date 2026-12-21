@@ -7,7 +7,13 @@ export interface SalaryDeduction {
   amountCents: number
 }
 
-/** 员工薪资档案：按员工和生效月份保存，调薪时新增版本 */
+/** 自定义固定薪资项目（金额为正） */
+export interface SalaryIncomeItem {
+  key: string
+  amountCents: number
+}
+
+/** 员工薪资档案：每位员工维护一份当前档案，历次修改保存在历史记录中 */
 export interface SalaryProfile {
   employeeId: string
   empNo: string
@@ -19,6 +25,8 @@ export interface SalaryProfile {
   positionCents: number
   allowanceCents: number
   fullAttendanceCents: number
+  /** 自定义固定薪资项目，与固定扣款一样按名称 + 金额保存 */
+  incomes: SalaryIncomeItem[]
   deductions: SalaryDeduction[]
   note: string
   updatedAt: string
@@ -134,6 +142,10 @@ export function calculateRow(input: {
   const attended =
     attendance.absent === 0 && attendance.lateCount === 0 && attendance.earlyCount === 0 && attendance.pending === 0
   if (profile.fullAttendanceCents > 0) income.push({ key: '全勤奖', cents: attended ? profile.fullAttendanceCents : 0 })
+  for (const item of profile.incomes ?? []) {
+    if (!item.key || !item.amountCents) continue
+    income.push({ key: item.key, cents: factor(item.amountCents) })
+  }
 
   const deduction: { key: string; cents: number }[] = profile.deductions
     .filter((d) => d.key && d.amountCents > 0)

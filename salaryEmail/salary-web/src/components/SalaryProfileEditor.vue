@@ -31,10 +31,15 @@ const draft = ref({
   fullAttendance: props.profile ? yuan(props.profile.fullAttendanceCents) : '0',
   note: props.profile?.note || '',
 })
+const incomes = ref(
+  (props.profile?.incomes || []).map((d) => ({ key: d.key, amount: yuan(d.amountCents) })),
+)
 const deductions = ref(
   (props.profile?.deductions || []).map((d) => ({ key: d.key, amount: yuan(d.amountCents) })),
 )
+const incomeKeys = ['绩效奖金', '交通补贴', '住房补贴', '工龄工资']
 const quickKeys = ['养老保险', '医疗保险', '失业保险', '住房公积金', '个人所得税']
+const builtinIncomes = ['基本工资', '岗位工资', '津贴', '全勤奖']
 
 const errors = computed(() => {
   const out: Record<string, string> = {}
@@ -46,6 +51,22 @@ const errors = computed(() => {
       out[key] = '请填写最多两位小数的金额'
     }
   }
+  incomes.value.forEach((d, i) => {
+    const key = d.key.trim()
+    if (!key) out['income-key-' + i] = '请填写薪资项目名称'
+    else if (builtinIncomes.includes(key)) out['income-key-' + i] = `「${key}」是固定项目，无需重复添加`
+    try {
+      if (toCents(d.amount) < 0) out['income-' + i] = '薪资金额不能为负数'
+    } catch {
+      out['income-' + i] = '金额格式无效'
+    }
+  })
+  if (new Set(incomes.value.map((d) => d.key.trim())).size !== incomes.value.length)
+    incomes.value.forEach((d, i) => {
+      const key = d.key.trim()
+      if (key && incomes.value.findIndex((x) => x.key.trim() === key) !== i)
+        out['income-key-' + i] = '薪资项目不能重名'
+    })
   deductions.value.forEach((d, i) => {
     if (!d.key.trim()) out['deduction-key-' + i] = '请填写扣款名称'
     try {
@@ -60,6 +81,12 @@ const errors = computed(() => {
 })
 const issue = (key: string) => (submitted.value ? errors.value[key] : undefined)
 
+function addIncome(key = '') {
+  incomes.value.push({ key, amount: '0' })
+}
+function removeIncome(i: number) {
+  incomes.value.splice(i, 1)
+}
 function addDeduction(key = '') {
   deductions.value.push({ key, amount: '0' })
 }
@@ -79,6 +106,9 @@ async function submit() {
   }
   emit('save', {
     ...draft.value,
+    incomes: incomes.value
+      .filter((d) => toCents(d.amount) > 0)
+      .map((d) => ({ key: d.key.trim(), amount: d.amount })),
     deductions: deductions.value
       .filter((d) => toCents(d.amount) > 0)
       .map((d) => ({ key: d.key.trim(), amount: d.amount })),
@@ -122,6 +152,16 @@ onBeforeUnmount(() => modal.value?.close())
             <small v-if="issue('allowance')">{{ issue('allowance') }}</small></label>
           <label><span>全勤奖</span><input v-model="draft.fullAttendance" inputmode="decimal" :aria-invalid="!!issue('fullAttendance')" />
             <small v-if="issue('fullAttendance')">{{ issue('fullAttendance') }}</small></label>
+        </div>
+        <div v-for="(d, i) in incomes" :key="i" class="deduction extra-income">
+          <input v-model="d.key" maxlength="30" placeholder="自定义薪资项目名称" :aria-invalid="!!issue('income-key-' + i)" />
+          <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('income-' + i)" />
+          <button type="button" class="text-btn remove" @click="removeIncome(i)">删除</button>
+          <small v-if="issue('income-key-' + i) || issue('income-' + i)">{{ issue('income-key-' + i) || issue('income-' + i) }}</small>
+        </div>
+        <div class="quick">
+          <button v-for="k in incomeKeys" :key="k" type="button" class="btn sm" :disabled="incomes.some(d => d.key === k)" @click="addIncome(k)">＋{{ k }}</button>
+          <button type="button" class="btn sm" @click="addIncome()">＋自定义薪资项目</button>
         </div>
       </fieldset>
 
@@ -183,6 +223,7 @@ em{float:right;font-style:normal}
 .editor small.note{color:#607487}
 .hint{color:#607487;font-size:12px;margin-top:10px}
 .deduction{display:grid;grid-template-columns:1fr 120px auto;gap:8px;align-items:center;margin-bottom:8px}
+.extra-income{margin-top:12px}
 .deduction small{grid-column:1/-1}
 .quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .warning{padding:9px 26px;color:#914513;background:#fff6e7;font-size:13px}

@@ -37,6 +37,20 @@ const editor = ref<{ contact: Contact; profile: SalaryProfile | null; mode: 'cre
 const adjustForm = ref({ employeeId: '', key: '', amount: '', reason: '' })
 const monthRuns = computed(() => runs.value.filter((r) => r.month === month.value))
 
+function splitItems(row: PayrollRow) {
+  const items = row.items
+  const grossAt = items.findIndex((i) => i.key === '应发合计')
+  const deductAt = items.findIndex((i) => i.key === '减')
+  const deductEnd = items.findIndex((i) => i.key === '扣款合计')
+  const skip = new Set(['工号', '姓名', '部门'])
+  const income = (grossAt > 0 ? items.slice(0, grossAt) : items).filter((i) => !skip.has(i.key))
+  const deduction = deductAt >= 0 && deductEnd > deductAt ? items.slice(deductAt + 1, deductEnd) : []
+  return { income, deduction }
+}
+const breakdowns = computed(
+  () => new Map((run.value?.rows ?? []).map((row) => [row.employeeId, splitItems(row)])),
+)
+
 function profileOf(contact: { id: string }) {
   return profiles.value
     .filter((p) => p.employeeId === contact.id)
@@ -47,6 +61,12 @@ function profileOf(contact: { id: string }) {
 }
 function deductionTotal(p: SalaryProfile) {
   return p.deductions.reduce((n, d) => n + d.amountCents, 0)
+}
+function incomeTotal(p: SalaryProfile) {
+  return (p.incomes ?? []).reduce((n, d) => n + d.amountCents, 0)
+}
+function incomeDetail(p: SalaryProfile) {
+  return (p.incomes ?? []).map((d) => `${d.key} ${money(d.amountCents)} 元`).join('、')
 }
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -312,7 +332,7 @@ onMounted(load)
 
       <div v-if="filtered.length" class="table-wrap">
         <table class="grid">
-          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th>基本工资</th><th>岗位 / 津贴</th><th>全勤奖</th><th>固定扣款</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th>基本工资</th><th>岗位 / 津贴</th><th>全勤奖</th><th>自定义薪资</th><th>固定扣款</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             <template v-for="c in filtered.slice((pageNo - 1) * size, pageNo * size)" :key="c.id">
               <tr>
@@ -324,6 +344,7 @@ onMounted(load)
                   <td class="money" data-label="基本工资">{{ money(profileOf(c)!.baseCents) }}</td>
                   <td class="money" data-label="岗位 / 津贴">{{ money(profileOf(c)!.positionCents) }} / {{ money(profileOf(c)!.allowanceCents) }}</td>
                   <td class="money" data-label="全勤奖">{{ money(profileOf(c)!.fullAttendanceCents) }}</td>
+                  <td class="money" data-label="自定义薪资" :title="incomeDetail(profileOf(c)!)">{{ money(incomeTotal(profileOf(c)!)) }}</td>
                   <td class="money" data-label="固定扣款">{{ money(deductionTotal(profileOf(c)!)) }}</td>
                   <td class="state" data-label="状态"><span class="badge success">已设置</span></td>
                   <td class="actions">
@@ -333,13 +354,13 @@ onMounted(load)
                   </td>
                 </template>
                 <template v-else>
-                  <td colspan="5" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
+                  <td colspan="6" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
                   <td class="state" data-label="状态"><span class="badge warn">待设置</span></td>
                   <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button></td>
                 </template>
               </tr>
               <tr v-if="historyFor === c.id" class="history">
-                <td colspan="9">
+                <td colspan="10">
                   <div class="history-head"><b>{{ c.name }} 的薪资档案历史</b><span class="mini muted">按保存时间从新到旧</span></div>
                   <div v-if="historyBusy" class="mini muted">正在读取历史记录…</div>
                   <div v-else-if="!profileHistory.length" class="mini muted">暂无历史记录</div>
@@ -350,6 +371,7 @@ onMounted(load)
                     <span>岗位 {{ money(p.positionCents) }} 元</span>
                     <span>津贴 {{ money(p.allowanceCents) }} 元</span>
                     <span>全勤奖 {{ money(p.fullAttendanceCents) }} 元</span>
+                    <span v-if="incomeTotal(p)" :title="incomeDetail(p)">自定义薪资 {{ money(incomeTotal(p)) }} 元</span>
                     <span>扣款 {{ money(deductionTotal(p)) }} 元</span>
                     <span v-if="p.note">备注：{{ p.note }}</span>
                   </div>
@@ -437,8 +459,33 @@ onMounted(load)
                   </tr>
                   <tr v-if="expanded.has(row.employeeId)" class="history">
                     <td colspan="7">
-                      <div class="detail-grid">
-                        <div v-for="item in row.items" :key="item.key" class="detail"><span>{{ item.key }}</span><b>{{ item.value || '—' }}</b></div>
+                      <div class="breakdown">
+                        <section class="breakdown-group">
+                          <h4>收入明细 <small>{{ breakdowns.get(row.employeeId)?.income.length || 0 }} 项</small></h4>
+                          <div v-if="breakdowns.get(row.employeeId)?.income.length" class="detail-grid">
+                            <div
+                              v-for="(item, i) in breakdowns.get(row.employeeId)?.income"
+                              :key="'in-' + i"
+                              class="detail"
+                            >
+                              <span>{{ item.key }}</span><b>{{ item.value || '—' }}</b>
+                            </div>
+                          </div>
+                          <span v-else class="mini muted">无收入项目</span>
+                        </section>
+                        <section class="breakdown-group">
+                          <h4>扣款明细 <small>{{ breakdowns.get(row.employeeId)?.deduction.length || 0 }} 项</small></h4>
+                          <div v-if="breakdowns.get(row.employeeId)?.deduction.length" class="detail-grid">
+                            <div
+                              v-for="(item, i) in breakdowns.get(row.employeeId)?.deduction"
+                              :key="'de-' + i"
+                              class="detail"
+                            >
+                              <span>{{ item.key }}</span><b>{{ item.value || '—' }}</b>
+                            </div>
+                          </div>
+                          <span v-else class="mini muted">无扣款项目</span>
+                        </section>
                       </div>
                       <div v-if="row.adjustments.length" class="mini muted adjust-list">
                         调整项：
@@ -550,6 +597,11 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
 .adjust-list{margin-top:6px;line-height:2}
 .adjust-item{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
 .adjust-item .text-btn{color:#ba4141}
+.breakdown{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;margin-bottom:8px}
+.breakdown-group{padding:12px 14px;border:1px solid #e3ecf1;border-radius:10px;background:#fff;min-width:0}
+.breakdown-group h4{margin:0 0 10px;font-size:13px;color:#192c40;display:flex;align-items:baseline;gap:6px}
+.breakdown-group h4 small{color:var(--muted);font-size:12px;font-weight:400}
+.breakdown-group .detail-grid{grid-template-columns:1fr;gap:7px;margin-bottom:0}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 18px;margin-bottom:8px}
 .detail{display:flex;justify-content:space-between;gap:10px;color:#506175;font-size:13px}
 .detail b{color:#192c40;font-variant-numeric:tabular-nums}
@@ -567,6 +619,7 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
   .payroll .grid td.unit[colspan]{display:block}
   .payroll tr.history{background:#f7fbfc}
   .payroll tr.history>td{display:block}
+  .breakdown{grid-template-columns:1fr;gap:12px}
   .payroll td.money{text-align:left}
   .payroll-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .filters{gap:10px}.filters .search{width:100%}.tabs{gap:16px}

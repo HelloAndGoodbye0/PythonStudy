@@ -52,6 +52,20 @@ function parseProfile(body: any): SalaryProfile {
     ensure(amountCents >= 0, '扣款金额不能为负数')
     return { key, amountCents }
   })
+  const incomesRaw = Array.isArray(body?.incomes) ? body.incomes : []
+  ensure(incomesRaw.length <= 30, '自定义薪资项目最多 30 项')
+  const builtinIncomes = ['基本工资', '岗位工资', '津贴', '全勤奖']
+  const incomeKeys = new Set<string>()
+  const incomes = incomesRaw.map((d: any) => {
+    const key = String(d?.key ?? '').trim()
+    ensure(key && key.length <= 30, '请填写薪资项目名称')
+    ensure(!builtinIncomes.includes(key), `薪资项目「${key}」与固定项目重名`)
+    ensure(!incomeKeys.has(key), `薪资项目「${key}」重复`)
+    incomeKeys.add(key)
+    const amountCents = toCents(d?.amountCents ?? d?.amount ?? 0)
+    ensure(amountCents >= 0, '薪资项目金额不能为负数')
+    return { key, amountCents }
+  })
   return {
     employeeId,
     empNo: contact.empNo,
@@ -63,6 +77,7 @@ function parseProfile(body: any): SalaryProfile {
     positionCents: toCents(body?.positionCents ?? body?.position ?? 0),
     allowanceCents: toCents(body?.allowanceCents ?? body?.allowance ?? 0),
     fullAttendanceCents: toCents(body?.fullAttendanceCents ?? body?.fullAttendance ?? 0),
+    incomes,
     deductions,
     note: String(body?.note ?? '').slice(0, 200),
     updatedAt: now(),
