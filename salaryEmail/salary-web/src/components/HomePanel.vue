@@ -3,7 +3,6 @@ import { computed, watch, ref } from 'vue'
 import { api, req } from '../api'
 import type { View } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
-import type { Directory } from '../../shared/types'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{
@@ -13,7 +12,6 @@ const month = defineModel<string>('month', { required: true })
 const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
 const loading = ref(true)
 const error = ref('')
-const directory = ref<Directory>()
 const attendance = ref<View>()
 const runs = ref<PayrollRun[]>([])
 const progress=ref<Awaited<ReturnType<typeof api.payrollProgress>>>([])
@@ -26,25 +24,21 @@ function changeMonth(e: Event) {
 async function load(target = month.value) {
   loading.value = true
   error.value = ''
-  const [d, a, p, l] = await Promise.allSettled([
-    api.contacts(),
+  const [a, p, l] = await Promise.allSettled([
     req<View>('/api/attendance/' + target),
     api.payrollRuns(target),
     api.payrollProgress(),
   ])
   if(target!==month.value)return
-  if (d.status === 'fulfilled') directory.value = d.value
   if (a.status === 'fulfilled') attendance.value = a.value
   if (p.status === 'fulfilled') runs.value = p.value.runs
   if (l.status === 'fulfilled') progress.value=l.value
-  const failed = [d, a, p, l].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
+  const failed = [a, p, l].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
   if (failed) error.value = failed.reason?.message || '读取本月进度失败，请刷新重试'
   loading.value = false
 }
 watch(month,m=>load(m),{immediate:true})
 
-const activeContacts = computed(() => directory.value?.contacts.filter((c) => c.active) ?? [])
-const missingInfo = computed(() => activeContacts.value.filter((c) => !c.empNo || !c.email).length)
 const latest=computed(()=>runs.value[0])
 const lockedRun=computed(()=>latest.value?.status==='locked'?latest.value:undefined)
 const draftRun=computed(()=>latest.value?.status==='draft'?latest.value:undefined)
@@ -60,16 +54,9 @@ function runSummary(run: PayrollRun) {
 }
 
 const steps = computed(() => {
-  const active = activeContacts.value.length
   const p = attendance.value?.period
   const a = attendance.value?.analysis
   const punches = p?.punches.filter((v) => !v.voidReason).length ?? 0
-
-  const staff = missingInfo.value
-    ? { status: `待补全 ${missingInfo.value} 人`, cls: 'warn', tone: 'warn' }
-    : active
-      ? { status: '档案就绪', cls: 'success', tone: 'ok' }
-      : { status: '待建档', cls: 'pending', tone: 'todo' }
 
   let att = { status: '读取中…', cls: 'pending', tone: 'todo' }
   let attDetail = '正在读取本月考勤状态'
@@ -134,18 +121,6 @@ const steps = computed(() => {
 
   return [
     {
-      title: '核对员工档案',
-      icon: 'users',
-      tab: 'contacts' as const,
-      action: active ? '核对员工' : '建立档案',
-      detail: active
-        ? `在职 ${active} 人 · ${directory.value?.departments.length ?? 0} 个部门${
-            missingInfo.value ? `（${missingInfo.value} 人缺少工号或邮箱）` : ''
-          }`
-        : '还没有在职员工，请先维护员工档案',
-      ...staff,
-    },
-    {
       title: '导入并锁定考勤',
       icon: 'clock',
       tab: 'attendance' as const,
@@ -197,18 +172,18 @@ const done = computed(() => steps.value.filter((s) => s.tone === 'ok').length)
     <template v-else>
       <div class="guide" aria-live="polite">
         <div>
-          <small>{{ month }} · 已完成 {{ done }} / 4 步</small>
-          <progress :value="done" max="4" aria-label="本月完成进度"/>
+          <small>{{ month }} · 已完成 {{ done }} / 3 步</small>
+          <progress :value="done" max="3" aria-label="本月完成进度"/>
           <h3>
             {{ next === -1 ? '本期工资条已全部提交' : '第 ' + (next + 1) + ' 步 · ' + steps[next].title }}
           </h3>
           <p>{{ next === -1 ? '可在发送日志中查看提交结果。' : steps[next].detail }}</p>
         </div>
-        <button class="btn primary" @click="emit('navigate', steps[next < 0 ? 3 : next].tab,lockedRun?.id)">
-          {{ steps[next < 0 ? 3 : next].action }} →
+        <button class="btn primary" @click="emit('navigate', steps[next < 0 ? 2 : next].tab,lockedRun?.id)">
+          {{ steps[next < 0 ? 2 : next].action }} →
         </button>
       </div>
-      <ol aria-label="工资发放四步流程">
+      <ol aria-label="工资发放三步流程">
         <li v-for="(s, i) in steps" :key="s.tab" :class="{ current: i === next, done: s.tone === 'ok' }">
           <span class="num">{{ i + 1 }}</span>
           <button
