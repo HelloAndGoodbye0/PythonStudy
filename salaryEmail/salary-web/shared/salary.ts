@@ -7,25 +7,36 @@ export type DeductionMode = 'fixed' | 'baseRate'
 export interface SalaryDeduction {
   contribution?:{base?:number;rate?:number;personal:boolean;fixed?:boolean}
   key: string
-  /** 计算方式：fixed 固定金额；baseRate 基本工资 × 个人比例（缺省按 fixed 兼容旧档案） */
+  /** 计算方式：fixed 固定金额；baseRate 个人基数 × 个人比例（缺省按 fixed 兼容旧档案） */
   mode?: DeductionMode
-  /** fixed 时为固定金额（分）；baseRate 时为 0，算薪时按基本工资 × 比例计算 */
+  /** fixed 时为固定金额（分）；baseRate 时为 0，算薪时按个人基数 × 比例计算 */
   amountCents: number
+  personalBaseCents?: number
   /** baseRate 时的个人缴纳比例（%），例如 8 表示 8% */
   rate?: number
 }
 
 /** 计算单个扣款项的实际金额（分）；旧档案没有 mode 时按固定金额处理 */
-export function deductionAmountCents(baseCents: number, item: SalaryDeduction) {
+export function personalBase(value: unknown) {
+  const cents = toCents(String(value ?? ''))
+  if (cents <= 0 || !Number.isSafeInteger(cents * 10000)) throw Error('个人基数须为有效正金额')
+  return cents
+}
+
+export function deductionAmountCents(item: SalaryDeduction) {
   if (item.mode === 'baseRate') {
     const bp = Math.round((Number(item.rate) || 0) * 100)
-    return bp > 0 ? Math.round((baseCents * bp) / 10000) : 0
+    const base = item.personalBaseCents
+    if (!base || base <= 0 || !Number.isSafeInteger(base * 10000)) throw Error(item.key+' 缺少有效个人基数，请编辑薪资档案')
+    if(!Number.isInteger(bp)||bp<=0||bp>10000)throw Error(item.key+' 比例无效')
+    return Math.round((base * bp) / 10000)
   }
   return item.amountCents > 0 ? item.amountCents : 0
 }
 
 /** 自定义固定薪资项目（金额为正） */
 export interface SalaryIncomeItem {
+  absenceBase?: boolean
   key: string
   amountCents: number
   rate?: number
@@ -42,14 +53,28 @@ export interface SalaryProfile {
   effectiveFrom: string
   method: SalaryMethod
   baseCents: number
-  positionCents: number
-  allowanceCents: number
+  /** 仅用于读取旧档案和旧工资快照 */
+  positionCents?: number
+  allowanceCents?: number
   fullAttendanceCents: number
   /** 自定义固定薪资项目，与固定扣款一样按名称 + 金额保存 */
   incomes: SalaryIncomeItem[]
   deductions: SalaryDeduction[]
   note: string
   updatedAt: string
+}
+
+// 读取时转换，历史档案与已锁定工资快照不回写。
+export function normalizeProfile(profile: SalaryProfile): SalaryProfile {
+  const {positionCents, allowanceCents, ...rest}=profile
+  if(positionCents===undefined && allowanceCents===undefined)return profile
+  const migrated: SalaryIncomeItem[]=[]
+  for(const [key,amountCents] of [['岗位工资',positionCents],['津贴',allowanceCents]] as const){
+    if(!amountCents)continue
+    if(profile.incomes?.some(i=>i.key===key))throw Error(key+'与旧档案字段重复，请核对')
+    migrated.push({key,amountCents,absenceBase:true})
+  }
+  return {...rest,incomes:[...migrated,...(profile.incomes??[])]}
 }
 
 export interface AttendanceSlice {
@@ -160,7 +185,8 @@ export function calculateRow(input: {
   adjustments: PayrollAdjustment[]
   standardMinutes: number
 }): CalculatedRow {
-  const { profile, attendance, adjustments, standardMinutes } = input
+  const { attendance, adjustments, standardMinutes } = input
+  const profile = normalizeProfile(input.profile)
   if (!Number.isFinite(standardMinutes) || standardMinutes <= 0)
     throw Error('出勤班次的日标准工时无效，请先核对考勤设置')
 
@@ -192,8 +218,6 @@ export function calculateRow(input: {
         : factor(profile.baseCents)
   const income: { key: string; cents: number }[] = [
     { key: '基本工资', cents: earnedBase },
-    { key: '岗位工资', cents: factor(profile.positionCents) },
-    { key: '津贴', cents: factor(profile.allowanceCents) },
   ]
   const attended =
     attendance.present === attendance.expected &&
@@ -215,16 +239,13 @@ export function calculateRow(input: {
   const deduction: { key: string; cents: number }[] = (profile.deductions ?? [])
     .map((d) => ({
       key: d.key,
-      cents: deductionAmountCents(
-        ['daily', 'hourly'].includes(profile.method) ? earnedBase : profile.baseCents,
-        d,
-      ),
+      cents: deductionAmountCents(d),
     }))
     .filter((d) => d.key && d.cents > 0)
 
   if (profile.method === 'fixed' && attendance.expected && attendance.absent > 0) {
     const total = attendance.expected * standardMinutes
-    const base = profile.baseCents + profile.positionCents + profile.allowanceCents
+    const base = (profile.incomes??[]).reduce((sum,i)=>sum+(i.absenceBase&&!i.method&&!i.rate?i.amountCents:0),profile.baseCents)
     deduction.push({ key: '考勤扣款', cents: Math.min(base, Math.round((base * attendance.absent) / total)) })
   }
 

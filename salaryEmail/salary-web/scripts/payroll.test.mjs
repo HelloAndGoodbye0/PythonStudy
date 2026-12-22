@@ -79,19 +79,25 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       { key: '餐补', amount: '600' },
     ],
     deductions: [
-      { key: '养老保险', mode: 'baseRate', rate: 8 },
+      { key: '养老保险', mode: 'baseRate', personalBase:'5000', rate: 8 },
       { key: '医疗保险', amount: '100' },
       { key: '住房公积金', amount: '500' },
     ],
     note: '测试档案',
   })
+  for (const personalBase of [undefined,'','0','-10','100.001']) {
+    await call('payroll/profiles',{employeeId:contact.id,effectiveFrom:'2026-11',base:'5000',
+      deductions:[{key:'个人缴费',mode:'baseRate',rate:8,personalBase}]},400)
+  }
   const savedProfile = (await call('payroll/profiles')).profiles.find((p) => p.employeeId === contact.id)
   assert.deepEqual(savedProfile.incomes, [
+    { key: '岗位工资', amountCents: 200000, absenceBase:true },
+    { key: '津贴', amountCents: 30000, absenceBase:true },
     { key: '交通补贴', amountCents: 40000 },
     { key: '餐补', amountCents: 60000 },
   ])
   assert.deepEqual(savedProfile.deductions, [
-    { key: '养老保险', mode: 'baseRate', rate: 8, amountCents: 0 },
+    { key: '养老保险', mode: 'baseRate', personalBaseCents:500000, rate: 8, amountCents: 0 },
     { key: '医疗保险', mode: 'fixed', amountCents: 10000 },
     { key: '住房公积金', mode: 'fixed', amountCents: 50000 },
   ])
@@ -165,7 +171,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       { key: '餐补', amount: '600' },
     ],
     deductions: [
-      { key: '养老保险', mode: 'baseRate', rate: 8 },
+      { key: '养老保险', mode: 'baseRate', personalBase:'5000', rate: 8 },
       { key: '医疗保险', amount: '100' },
       { key: '住房公积金', amount: '500' },
     ],
@@ -173,10 +179,11 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   const history = await call('payroll/profiles/' + contact.id + '/history')
   assert.equal(history.history.length, 2)
   assert.equal(history.history[0].baseCents, 600000)
-  assert.equal(history.history[0].incomes.length, 2)
+  assert.equal(history.history[0].incomes.length, 4)
   assert.deepEqual(history.history[0].deductions[0], {
     key: '养老保险',
     mode: 'baseRate',
+    personalBaseCents:500000,
     rate: 8,
     amountCents: 0,
   })
@@ -184,14 +191,14 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
 
   const recalculated = await call('payroll/generate', { month: '2026-11' })
   assert.equal(recalculated.rows[0].gross, '10000.00')
-  assert.equal(recalculated.rows[0].net, '8920.00')
+  assert.equal(recalculated.rows[0].net, '9000.00')
 
   const removed = await call('payroll/runs/' + generated.id + '/adjust/remove', {
     employeeId: contact.id,
     key: '绩效奖金',
   })
   assert.equal(removed.row.gross, '9500.00')
-  assert.equal(removed.row.net, '8420.00')
+  assert.equal(removed.row.net, '8500.00')
 
   await call(
     'payroll/profiles',
@@ -267,7 +274,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(used.month, '2026-11')
   const { employees, meta } = await call('employees')
   assert.equal(employees.length, 1)
-  assert.equal(employees[0].total, '8420.00')
+  assert.equal(employees[0].total, '8500.00')
   assert.match(meta.source, /薪资管理系统/)
   assert.equal(meta.batch.month, '2026-11')
 
@@ -294,7 +301,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.ok(stored.mail.html.includes('测试甲'))
   assert.ok(stored.mail.text.includes('测试甲'))
   assert.ok(stored.mail.text.length > 20)
-  assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '8420.00'))
+  assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '8500.00'))
   assert.equal(stored.mail.version, 1)
   const path = 'payroll/runs/' + generated.id
   assert.equal(meta.batch.payrollId, generated.id)
@@ -437,4 +444,32 @@ test('自定义扣款支持金额、比例、个人覆盖及同名替换',async(
  assert.throws(()=>validateRules([{key:'扣款合计',amount:1}]))
  assert.throws(()=>validateRules([{key:'餐费',amount:-1}]))
  assert.throws(()=>validateRules([...rules,rules[0]]))
+})
+
+test('旧岗位工资和津贴转换为可选收入，缺勤基数与折算结果不变',async()=>{
+ const {calculateRow,normalizeProfile}=await import('../shared/salary.ts')
+ const old={method:'fixed',baseCents:500000,positionCents:200000,allowanceCents:30000,incomes:[{key:'交通补贴',amountCents:20000}],deductions:[]}
+ const calc=profile=>calculateRow({profile,attendance:{expected:20,present:19,worked:9120,absent:480,pending:0,lateCount:0,earlyCount:0},standardMinutes:480,adjustments:[]})
+ const migrated=normalizeProfile(old)
+ assert.equal(migrated.positionCents,undefined)
+ assert.equal(migrated.allowanceCents,undefined)
+ assert.deepEqual(normalizeProfile(migrated),migrated)
+ assert.equal(old.positionCents,200000)
+ assert.equal(calc(migrated).grossCents,750000)
+ assert.equal(calc(migrated).deductionCents,36500)
+ assert.equal(calc({...migrated,method:'days'}).netCents,712500)
+ assert.equal(calc({...migrated,method:'hours'}).netCents,712500)
+ assert.equal(calc({...migrated,incomes:[]}).deductionCents,25000)
+ assert.equal(calc({...migrated,incomes:[]}).items.some(i=>['岗位工资','津贴'].includes(i.key)),false)
+ assert.equal(normalizeProfile({...old,positionCents:0,allowanceCents:0}).incomes.length,1)
+})
+
+test('比例扣款必须使用个人基数，未配置时不取基本工资兜底',async()=>{
+  const {calculateRow}=await import('../shared/salary.ts')
+  const calc=(method,personalBaseCents)=>calculateRow({
+    profile:{method,baseCents:800000,positionCents:0,allowanceCents:0,fullAttendanceCents:0,incomes:[],
+      deductions:[{key:'个人缴费',mode:'baseRate',rate:8,personalBaseCents,amountCents:0}]},
+    attendance:{expected:20,present:10,worked:4800,absent:0,pending:0},standardMinutes:480,adjustments:[]})
+  for(const method of ['fixed','hours','days','daily','hourly'])assert.equal(calc(method,500000).deductionCents,40000)
+  assert.throws(()=>calc('fixed'),/个人基数/)
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { METHODS, deductionAmountCents, toCents, type SalaryProfile } from '../../shared/salary'
+import { METHODS, deductionAmountCents, personalBase, toCents, type SalaryProfile } from '../../shared/salary'
 import type { Contact } from '../../shared/types'
 import {insuranceAmount,policyFor,type Policy,type Rule} from '../../shared/insurance'
 import Icon from './Icon.vue'
@@ -28,16 +28,14 @@ const draft = ref({
   effectiveFrom: props.profile?.effectiveFrom || initialMonth,
   method: props.profile?.method || 'fixed',
   base: props.profile ? yuan(props.profile.baseCents) : '0',
-  position: props.profile ? yuan(props.profile.positionCents) : '0',
-  allowance: props.profile ? yuan(props.profile.allowanceCents) : '0',
   fullAttendance: props.profile ? yuan(props.profile.fullAttendanceCents) : '0',
   note: props.profile?.note || '',
 })
 type DeductionMode = 'fixed' | 'baseRate'
-type DeductionRow = { key: string; mode: DeductionMode; amount: string; rate: string }
+type DeductionRow = { key: string; mode: DeductionMode; base:string; amount: string; rate: string }
 
 const incomes = ref(
-  (props.profile?.incomes || []).map((d) => ({ key: d.key, amount: d.rate?String(d.rate):yuan(d.amountCents),method:d.rate?'rate':d.method||'' })),
+  (props.profile?.incomes || []).map((d) => ({ key: d.key, absenceBase:!!d.absenceBase, amount: d.rate?String(d.rate):yuan(d.amountCents),method:d.rate?'rate':d.method||'' })),
 )
 const insurance=ref<Rule[]>((props.profile?.insurance??[]).map(r=>({...r})))
 const previewMonth=ref([draft.value.effectiveFrom,nextMonth].sort().at(-1)!)
@@ -68,11 +66,12 @@ const deductions = ref<DeductionRow[]>(
   (props.profile?.deductions || []).map((d) => ({
     key: d.key,
     mode: d.mode === 'baseRate' ? 'baseRate' : 'fixed',
+    base: d.personalBaseCents ? yuan(d.personalBaseCents) : '',
     amount: yuan(d.amountCents || 0),
     rate: d.mode === 'baseRate' && d.rate ? String(d.rate) : '',
   })),
 )
-const incomeKeys = ['绩效奖金', '交通补贴', '住房补贴', '工龄工资']
+const incomeKeys = ['岗位工资', '津贴', '绩效奖金', '交通补贴', '住房补贴', '工龄工资']
 const quickDeductions: { key: string; mode: DeductionMode }[] = [
   { key: '养老保险', mode: 'baseRate' },
   { key: '医疗保险', mode: 'baseRate' },
@@ -80,27 +79,20 @@ const quickDeductions: { key: string; mode: DeductionMode }[] = [
   { key: '住房公积金', mode: 'baseRate' },
   { key: '个人所得税', mode: 'fixed' },
 ]
-const builtinIncomes = ['基本工资', '岗位工资', '津贴', '全勤奖']
+const builtinIncomes = ['基本工资', '全勤奖']
 
-function safeBaseCents() {
-  try {
-    return Math.max(0, toCents(draft.value.base))
-  } catch {
-    return 0
-  }
-}
 function deductionPreview(d: DeductionRow) {
-  if (d.mode !== 'baseRate') return ''
-  const rate = Number(d.rate)
-  if (!String(d.rate).trim() || !Number.isFinite(rate) || rate <= 0 || rate > 100) return ''
-  if(["daily","hourly"].includes(draft.value.method))return "待算薪"
-  return yuan(deductionAmountCents(safeBaseCents(), { key: d.key, mode: 'baseRate', amountCents: 0, rate }))
+  const rate=Number(d.rate)
+  if(!Number.isFinite(rate)||rate<=0||rate>100||Number(rate.toFixed(2))!==rate)return ''
+  try {
+    return yuan(deductionAmountCents({key:d.key,mode:'baseRate',amountCents:0,rate,personalBaseCents:personalBase(d.base)}))
+  }catch{return ''}
 }
 
 const errors = computed(() => {
   const out: Record<string, string> = {}
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(draft.value.effectiveFrom)) out.effectiveFrom = '请选择有效的生效月份'
-  for (const key of ['base', 'position', 'allowance', 'fullAttendance'] as const) {
+  for (const key of ['base', 'fullAttendance'] as const) {
     try {
       if (toCents(draft.value[key]) < 0) out[key] = '金额不能为负数'
     } catch {
@@ -127,6 +119,7 @@ const errors = computed(() => {
   deductions.value.forEach((d, i) => {
     if (!d.key.trim()) out['deduction-key-' + i] = '请填写扣款名称'
     if (d.mode === 'baseRate') {
+      try { personalBase(d.base) } catch { out['deduction-base-' + i]='请填写大于零的个人基数，最多两位小数' }
       const rate = Number(d.rate)
       if (!String(d.rate).trim() || !Number.isFinite(rate) || rate <= 0 || rate > 100)
         out['deduction-rate-' + i] = '请填写 0~100 之间的缴纳比例'
@@ -147,13 +140,13 @@ const errors = computed(() => {
 const issue = (key: string) => (submitted.value ? errors.value[key] : undefined)
 
 function addIncome(key = '') {
-  incomes.value.push({ key, amount: '0',method:'' })
+  incomes.value.push({ key, absenceBase:['岗位工资','津贴'].includes(key),amount: '0',method:'' })
 }
 function removeIncome(i: number) {
   incomes.value.splice(i, 1)
 }
 function addDeduction(key = '', mode: DeductionMode = 'fixed') {
-  deductions.value.push({ key, mode, amount: '0', rate: '' })
+  deductions.value.push({ key, mode, base:'', amount: '0', rate: '' })
 }
 function removeDeduction(i: number) {
   deductions.value.splice(i, 1)
@@ -174,14 +167,14 @@ async function submit() {
     insurance:personalRules(),
     incomes: incomes.value
       .filter((d) => toCents(d.amount) > 0)
-      .map((d) => d.method==='rate'?{key:d.key.trim(),rate:Number(d.amount)}:{ key: d.key.trim(), amount: d.amount,method:d.method||undefined }),
+      .map((d) => d.method==='rate'?{key:d.key.trim(),rate:Number(d.amount)}:{ key: d.key.trim(), amount: d.amount,absenceBase:!d.method&&d.absenceBase,method:d.method||undefined }),
     deductions: deductions.value
       .filter((d) =>
         d.mode === 'baseRate' ? Number(d.rate) > 0 : toCents(d.amount) > 0,
       )
       .map((d) =>
         d.mode === 'baseRate'
-          ? { key: d.key.trim(), mode: 'baseRate', rate: Number(d.rate) }
+          ? { key: d.key.trim(), mode: 'baseRate', personalBase:d.base, rate: Number(d.rate) }
           : { key: d.key.trim(), mode: 'fixed', amount: d.amount },
       ),
   })
@@ -211,7 +204,7 @@ onBeforeUnmount(() => modal.value?.close())
             </select>
           </label>
         </div>
-        <p class="hint" v-if="['daily','hourly'].includes(draft.method)">请填写日薪或时薪单价。岗位、津贴及跟随档案的自定义项目按月固定，比例扣款按当月计得基本工资计算。</p>
+        <p class="hint" v-if="['daily','hourly'].includes(draft.method)">请填写日薪或时薪单价。跟随档案的自定义项目按月固定，比例扣款按每项个人基数计算。</p>
         <p v-else class="hint">按到岗天数时，部分出勤也计一天。按工时则按实际正常分钟折算。固定月薪的缺勤会在扣款区单独列示。</p>
       </fieldset>
 
@@ -220,23 +213,23 @@ onBeforeUnmount(() => modal.value?.close())
         <div class="fields">
           <label><span>{{draft.method==='daily'?'日薪单价':draft.method==='hourly'?'时薪单价':'基本工资'}}</span><input v-model="draft.base"  inputmode="decimal" :aria-invalid="!!issue('base')" />
             <small v-if="issue('base')">{{ issue('base') }}</small></label>
-          <label><span>岗位工资</span><input v-model="draft.position" inputmode="decimal" :aria-invalid="!!issue('position')" />
-            <small v-if="issue('position')">{{ issue('position') }}</small></label>
-          <label><span>固定津贴</span><input v-model="draft.allowance" inputmode="decimal" :aria-invalid="!!issue('allowance')" />
-            <small v-if="issue('allowance')">{{ issue('allowance') }}</small></label>
           <label><span>全勤奖</span><input v-model="draft.fullAttendance" inputmode="decimal" :aria-invalid="!!issue('fullAttendance')" />
             <small v-if="issue('fullAttendance')">{{ issue('fullAttendance') }}</small></label>
         </div>
+      </fieldset>
+      <fieldset :disabled="busy">
+        <legend>其他收入项目（选填）</legend>
         <div v-for="(d, i) in incomes" :key="i" class="line-item income-row extra-income">
           <input v-model="d.key" maxlength="30" placeholder="自定义薪资项目名称" :aria-invalid="!!issue('income-key-' + i)" />
           <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('income-' + i)" />
           <select v-model="d.method" aria-label="收入折算"><option value="">跟随档案</option><option value="fixed">固定金额</option><option value="days">按到岗天数</option><option value="hours">按正常工时</option><option value="rate">计得基本工资 × %</option></select>
           <button type="button" class="text-btn remove" @click="removeIncome(i)">删除</button>
+          <label v-if="draft.method==='fixed'&&!d.method" class="absence-base"><input type="checkbox" v-model="d.absenceBase"/> 计入缺勤扣款基数</label>
           <small v-if="issue('income-key-' + i) || issue('income-' + i)">{{ issue('income-key-' + i) || issue('income-' + i) }}</small>
         </div>
         <div class="quick">
           <button v-for="k in incomeKeys" :key="k" type="button" class="btn sm" :disabled="incomes.some(d => d.key === k)" @click="addIncome(k)">＋{{ k }}</button>
-          <button type="button" class="btn sm" @click="addIncome()">＋自定义薪资项目</button>
+          <button type="button" class="btn sm" @click="addIncome()">＋ 新增项目</button>
         </div>
       </fieldset>
 
@@ -262,12 +255,13 @@ onBeforeUnmount(() => modal.value?.close())
       <fieldset :disabled="busy">
         <legend>其他扣款</legend>
         <p class="hint" v-if="deductions.some(d=>managed(d.key))">下方同名旧扣款在公司规则启用期间不重复计算，停用后恢复。</p>
-        <div v-for="(d, i) in deductions" :key="i" class="line-item deduction-row">
+        <div v-for="(d, i) in deductions" :key="i" class="line-item deduction-row" :class="{percentage:d.mode==='baseRate'}">
           <input v-model="d.key" maxlength="30" placeholder="扣款名称" :aria-invalid="!!issue('deduction-key-' + i)" />
           <select v-model="d.mode" aria-label="扣款计算方式">
             <option value="fixed">固定金额</option>
-            <option value="baseRate">基本工资 × 比例</option>
+            <option value="baseRate">个人基数 × 比例</option>
           </select>
+          <input v-if="d.mode==='baseRate'" v-model="d.base" inputmode="decimal" placeholder="个人基数（元）" aria-label="个人基数（元）" required :aria-invalid="!!issue('deduction-base-'+i)" />
           <span v-if="d.mode === 'baseRate'" class="rate-input">
             <input
               v-model="d.rate"
@@ -286,11 +280,11 @@ onBeforeUnmount(() => modal.value?.close())
             :aria-invalid="!!issue('deduction-' + i)"
           />
           <button type="button" class="text-btn remove" @click="removeDeduction(i)">删除</button>
-          <small v-if="issue('deduction-key-' + i) || issue('deduction-' + i) || issue('deduction-rate-' + i)">
-            {{ issue('deduction-key-' + i) || issue('deduction-' + i) || issue('deduction-rate-' + i) }}
+          <small v-if="issue('deduction-base-' + i) || issue('deduction-key-' + i) || issue('deduction-' + i) || issue('deduction-rate-' + i)">
+            {{ issue('deduction-base-' + i) || issue('deduction-key-' + i) || issue('deduction-' + i) || issue('deduction-rate-' + i) }}
           </small>
           <small v-else-if="d.mode === 'baseRate' && deductionPreview(d)" class="note">
-            按基本工资 {{ yuan(safeBaseCents()) }} 元 × {{ d.rate }}% = {{ deductionPreview(d) }} 元
+            个人基数 {{ d.base }} 元 × {{ d.rate }}% = {{ deductionPreview(d) }} 元
           </small>
         </div>
         <div class="quick">
@@ -305,8 +299,7 @@ onBeforeUnmount(() => modal.value?.close())
           <button type="button" class="btn sm" @click="addDeduction()">＋自定义扣款</button>
         </div>
         <p class="hint">
-          五险一金选择「基本工资 × 比例」后按上方基本工资自动计算（养老 8%、医疗 2%、公积金 7% 等按个人缴纳比例填写）；
-          其它扣款按固定金额填写。
+          比例扣款须逐项填写个人基数和比例。调整基本工资不会改变这些扣款。
         </p>
       </fieldset>
 
@@ -356,6 +349,9 @@ em{float:right;font-style:normal}
 .line-item{display:grid;gap:8px;align-items:center;margin-bottom:8px}
 .income-row{grid-template-columns:1fr 105px 130px auto}
 .deduction-row{grid-template-columns:minmax(0,1fr) 132px 104px auto}
+.deduction-row.percentage{grid-template-columns:minmax(0,1fr) 155px 132px 88px auto}
+.income-row .absence-base{grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.income-row .absence-base input{width:auto}
 .extra-income{margin-top:12px}
 .line-item small{grid-column:1/-1}
 .rate-input{position:relative;display:block;min-width:0}
@@ -370,6 +366,8 @@ footer span{margin-right:auto}
   .fields{grid-template-columns:1fr}
   .income-row{grid-template-columns:1fr 90px}
   .deduction-row{grid-template-columns:1fr 96px auto}
+  .deduction-row.percentage{grid-template-columns:1fr 85px auto}
+  .deduction-row.percentage select{grid-column:1/-1}
   .deduction-row>input:first-child{grid-column:1/-1}
   header,footer,form{padding:14px 16px}
 }

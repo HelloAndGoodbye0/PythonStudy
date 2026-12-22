@@ -14,6 +14,7 @@ import type {
   SendStatus,
   SentMail,
 } from '../../shared/types'
+import { normalizeProfile } from '../../shared/salary'
 import type { PayrollRun, SalaryProfile } from '../../shared/salary'
 
 const DB_FILE = path.join(DATA_DIR, 'db.json')
@@ -504,7 +505,7 @@ export const store = {
     return sql
       .prepare('SELECT data FROM salary_profiles ORDER BY effective_from DESC, employee_id')
       .all()
-      .map((r) => JSON.parse(String(r.data)))
+      .map((r) => normalizeProfile(JSON.parse(String(r.data))))
   },
   savePayrollProfile(profile: SalaryProfile) {
     transaction(() => {
@@ -521,7 +522,7 @@ export const store = {
     return sql
       .prepare('SELECT data FROM salary_profile_history WHERE employee_id=? ORDER BY saved_at DESC')
       .all(employeeId)
-      .map((r) => JSON.parse(String(r.data)))
+      .map((r) => normalizeProfile(JSON.parse(String(r.data))))
   },
   removePayrollProfile(employeeId: string, effectiveFrom: string) {
     sql.prepare('DELETE FROM salary_profiles WHERE employee_id=? AND effective_from=?').run(employeeId, effectiveFrom)

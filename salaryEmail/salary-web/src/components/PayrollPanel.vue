@@ -72,17 +72,17 @@ const groups=computed(()=>{
 function profileOf(contact: { id: string }) {
   return profileFor(profiles.value,contact.id)
 }
-function deductionTotal(p: SalaryProfile) {
-  return previewDeductions(p).reduce((n, d) => n + deductionAmountCents(p.baseCents, d), 0)
+function deductionTotal(p:SalaryProfile){
+  const items=previewDeductions(p)
+  if(items.some(d=>d.mode==='baseRate'&&!d.personalBaseCents))return '待补个人基数'
+  return money(items.reduce((n,d)=>n+deductionAmountCents(d),0))
 }
-function deductionDetail(p: SalaryProfile) {
-  return previewDeductions(p)
-    .filter((d) => d.key && deductionAmountCents(p.baseCents, d) > 0)
-    .map((d) => {
-      const value = money(deductionAmountCents(p.baseCents, d))
-      return d.mode === 'baseRate' ? `${d.key} ${value} 元（基本工资×${d.rate}%）` : `${d.key} ${value} 元`
-    })
-    .join('、')
+function deductionDetail(p:SalaryProfile){
+  return previewDeductions(p).map(d=>{
+    if(d.mode==='baseRate'&&!d.personalBaseCents)return d.key+' 待补个人基数'
+    const basis=d.mode==='baseRate'?'（个人基数 '+money(d.personalBaseCents!)+' 元 × '+d.rate+'%）':''
+    return d.key+' '+money(deductionAmountCents(d))+' 元'+basis
+  }).join('、')
 }
 function incomesOf(p: SalaryProfile) {
   return (p.incomes ?? []).filter((d) => d.key && d.amountCents > 0)
@@ -372,7 +372,7 @@ onMounted(load)
 
       <div v-if="filtered.length" class="table-wrap">
         <table class="grid">
-          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th class="money">基本工资</th><th class="money">岗位 / 津贴</th><th class="money">全勤奖</th><th class="money">自定义薪资</th><th class="money">固定扣款</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th class="money">基本工资</th><th class="money">全勤奖</th><th class="money">其他收入</th><th class="money">固定扣款</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             <template v-for="c in filtered.slice((pageNo - 1) * size, pageNo * size)" :key="c.id">
               <tr>
@@ -382,9 +382,8 @@ onMounted(load)
                 <template v-if="profileOf(c)">
                   <td data-label="计薪方式">{{ METHODS[profileOf(c)!.method] }}</td>
                   <td class="money" data-label="基本工资">{{ money(profileOf(c)!.baseCents) }}</td>
-                  <td class="money" data-label="岗位 / 津贴">{{ money(profileOf(c)!.positionCents) }} / {{ money(profileOf(c)!.allowanceCents) }}</td>
                   <td class="money" data-label="全勤奖">{{ money(profileOf(c)!.fullAttendanceCents) }}</td>
-                  <td class="money income-cell" data-label="自定义薪资" :title="incomeDetail(profileOf(c)!) || undefined">
+                  <td class="money income-cell" data-label="其他收入" :title="incomeDetail(profileOf(c)!) || undefined">
                     <span v-if="profileOf(c)!.incomes?.some(i=>i.rate)">含比例项，算薪时计算</span>
                     <template v-else-if="incomeSummary(profileOf(c)!)">
                       <span class="income-line">{{ incomeSummary(profileOf(c)!)!.first }}</span>
@@ -393,8 +392,7 @@ onMounted(load)
                     <span v-else class="muted">—</span>
                   </td>
                   <td class="money" data-label="固定扣款" :title="deductionDetail(profileOf(c)!) || undefined">
-                    <template v-if="deductionTotal(profileOf(c)!)">{{ ['daily','hourly'].includes(profileOf(c)!.method) ? '按本期核算' : money(deductionTotal(profileOf(c)!)) }}</template>
-                    <span v-else class="muted">—</span>
+                    {{ deductionTotal(profileOf(c)!) }}
                   </td>
                   <td class="state" data-label="状态"><span class="badge success">{{profileOf(c)?.effectiveFrom}} 起</span></td>
                   <td class="actions">
@@ -404,13 +402,13 @@ onMounted(load)
                   </td>
                 </template>
                 <template v-else>
-                  <td colspan="6" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
+                  <td colspan="5" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
                   <td class="state" data-label="状态"><span class="badge warn">待设置</span></td>
                   <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button><button class="text-btn" @click="toggleHistory(c)">历史</button></td>
                 </template>
               </tr>
               <tr v-if="historyFor === c.id" class="history">
-                <td colspan="10">
+                <td colspan="9">
                   <div class="history-head"><b>{{ c.name }} 的薪资档案历史</b><span class="mini muted">按保存时间从新到旧</span></div>
                   <div v-if="historyBusy" class="mini muted">正在读取历史记录…</div>
                   <div v-else-if="!profileHistory.length" class="mini muted">暂无历史记录</div>
@@ -419,11 +417,9 @@ onMounted(load)
                     <span>{{ p.updatedAt ? new Date(p.updatedAt).toLocaleString('zh-CN') : '—' }}</span>
                     <span>{{p.effectiveFrom}} 生效</span><button class="text-btn" @click="startEditor(c,'edit',p)">以此记录编辑</button>
                     <span>基本工资 {{ money(p.baseCents) }} 元</span>
-                    <span>岗位 {{ money(p.positionCents) }} 元</span>
-                    <span>津贴 {{ money(p.allowanceCents) }} 元</span>
                     <span>全勤奖 {{ money(p.fullAttendanceCents) }} 元</span>
-                    <span v-if="incomeTotal(p)" :title="incomeDetail(p)">自定义薪资 {{ money(incomeTotal(p)) }} 元</span>
-                    <span :title="deductionDetail(p)">扣款 {{ money(deductionTotal(p)) }} 元</span>
+                    <span v-if="incomeTotal(p)" :title="incomeDetail(p)">其他收入 {{ money(incomeTotal(p)) }} 元</span>
+                    <span :title="deductionDetail(p)">扣款 {{ deductionTotal(p) }}</span>
                     <span v-if="p.note">备注：{{ p.note }}</span>
                   </div>
                 </td>
@@ -581,6 +577,12 @@ onMounted(load)
               <small v-if="!group.items.length">无{{group.title}}</small>
             </section>
           </div>
+          <section v-if="selected.profile.deductions.some(d=>d.mode==='baseRate'&&d.personalBaseCents)" class="breakdown-group">
+            <h4>个人扣款依据</h4>
+            <div v-for="d in selected.profile.deductions.filter(d=>d.mode==='baseRate'&&d.personalBaseCents)" :key="d.key" class="detail">
+              <span>{{d.key}}</span><b>{{money(d.personalBaseCents!)}} 元 × {{d.rate}}%</b>
+            </div>
+          </section>
           <section v-if="selected.profile.deductions.some(d=>d.contribution)" class="breakdown-group">
             <h4>统一扣款依据</h4>
             <div v-for="d in selected.profile.deductions.filter(d=>d.contribution)" :key="d.key" class="detail">

@@ -5,7 +5,7 @@ import type { Express } from 'express'
 import { minutes } from '../../shared/attendance'
 import {
   calculateRow,
-  profileFor,
+  profileFor, personalBase, normalizeProfile,
   toCents,
   type PayrollAdjustment,
   type PayrollRun,
@@ -48,7 +48,13 @@ function parseProfile(body: any): SalaryProfile {
       const rate = Number(d?.rate)
       ensure(Number.isFinite(rate) && rate > 0 && rate <= 100, '请填写 0~100 之间的缴纳比例')
       ensure(Math.abs(rate * 100 - Math.round(rate * 100)) < 1e-6, '缴纳比例最多保留两位小数')
-      return { key, mode: 'baseRate' as const, rate, amountCents: 0 }
+      let personalBaseCents:number
+      try {
+        personalBaseCents=personalBase(d.personalBase)
+      } catch {
+        throw Error(key+' 请填写大于零的个人基数，最多两位小数')
+      }
+      return { key, mode: 'baseRate' as const, rate, personalBaseCents, amountCents: 0 }
     }
     const amountCents = toCents(d?.amountCents ?? d?.amount ?? 0)
     ensure(amountCents >= 0, '扣款金额不能为负数')
@@ -56,8 +62,8 @@ function parseProfile(body: any): SalaryProfile {
   })
   ensure(new Set(deductions.map((d: { key: string }) => d.key)).size === deductions.length, '扣款名称重复')
   const incomesRaw = Array.isArray(body?.incomes) ? body.incomes : []
-  ensure(incomesRaw.length <= 30, '自定义薪资项目最多 30 项')
-  const builtinIncomes = ['基本工资', '岗位工资', '津贴', '全勤奖']
+  ensure(incomesRaw.length <= 32, '自定义薪资项目最多 32 项')
+  const builtinIncomes = ['基本工资', '全勤奖']
   const incomeKeys = new Set<string>()
   const incomes = incomesRaw.map((d: any) => {
     const key = String(d?.key ?? '').trim()
@@ -76,9 +82,9 @@ function parseProfile(body: any): SalaryProfile {
     const amountCents = toCents(d?.amountCents ?? d?.amount ?? 0)
     ensure(amountCents >= 0, '薪资项目金额不能为负数')
     if (d.method != null) ensure(['fixed', 'days', 'hours'].includes(d.method), '收入折算方式无效')
-    return { key, amountCents, ...(d.method ? { method: d.method } : {}) }
+    return { key, amountCents, ...(d.absenceBase===true&&!d.method?{absenceBase:true}:{}), ...(d.method ? { method: d.method } : {}) }
   })
-  return {
+  return normalizeProfile({
     employeeId,
     empNo: contact.empNo,
     name: contact.name,
@@ -94,10 +100,12 @@ function parseProfile(body: any): SalaryProfile {
     insurance: validateRules(body.insurance ?? [], true),
     note: String(body?.note ?? '').slice(0, 200),
     updatedAt: now(),
-  }
+  })
 }
 
 function recalculate(row: PayrollRow, standard: number) {
+  const missing=row.profile.deductions.find(d=>d.mode==='baseRate'&&!d.personalBaseCents)
+  ensure(!missing,row.name+' 的'+missing?.key+'未设置个人基数，请先补充薪资档案')
   const result = calculateRow({
     profile: row.profile,
     attendance: row.attendance,
@@ -162,13 +170,6 @@ export function registerPayroll(app: Express) {
 
   app.post('/api/payroll/profiles', (req, res) => {
     const profile = parseProfile(req.body)
-    ensure(
-      profile.baseCents >= 0 &&
-        profile.positionCents >= 0 &&
-        profile.allowanceCents >= 0 &&
-        profile.fullAttendanceCents >= 0,
-      '薪资项目不能为负数',
-    )
     store.savePayrollProfile(profile)
     res.json({ ok: true, profile })
   })
@@ -335,6 +336,7 @@ export function registerPayroll(app: Express) {
       '公司统一扣款设置已变更，请重新生成工资条',
     )
     for (const row of run.rows) {
+      ensure(!row.profile.deductions.some(d=>d.mode==='baseRate'&&!d.personalBaseCents),row.name+' 的比例扣款缺少个人基数，请补充档案并重算')
       ensure(row.attendance.expected > 0 && !row.attendance.pending, row.name + ' 考勤异常，请重新核算')
       ensure(
         profileFor(profiles, row.employeeId, run.month)?.updatedAt === row.profile.updatedAt,
