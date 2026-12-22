@@ -37,7 +37,16 @@ const status = ref('')
 const newFor = ref('')
 const pageNo = ref(1)
 const size = 12
-const expanded = ref(new Set<string>())
+const slip = ref<HTMLDialogElement>()
+const selectedId = ref('')
+const selected = computed(()=>run.value?.rows.find(r=>r.employeeId===selectedId.value))
+const index = computed(()=>run.value?.rows.findIndex(r=>r.employeeId===selectedId.value)??-1)
+function showSlip(id:string){
+  selectedId.value=id
+  error.value=message.value=''
+  if(!slip.value?.open) slip.value?.showModal()
+  slip.value?.querySelector('.slip-body')?.scrollTo(0,0)
+}
 const historyFor = ref('')
 const profileHistory = ref<SalaryProfile[]>([])
 const historyBusy = ref(false)
@@ -55,10 +64,11 @@ function splitItems(row: PayrollRow) {
   const deduction = deductAt >= 0 && deductEnd > deductAt ? items.slice(deductAt + 1, deductEnd) : []
   return { income, deduction }
 }
-const breakdowns = computed(
-  () => new Map((run.value?.rows ?? []).map((row) => [row.employeeId, splitItems(row)])),
-)
-
+const groups=computed(()=>{
+  if(!selected.value)return []
+  const {income,deduction}=splitItems(selected.value)
+  return [{title:'收入明细',items:income},{title:'扣款明细',items:deduction}]
+})
 function profileOf(contact: { id: string }) {
   return profileFor(profiles.value,contact.id)
 }
@@ -203,11 +213,6 @@ async function removeProfile(p: SalaryProfile) {
   } catch (e: any) {
     error.value = e.message
   }
-}
-function toggle(id: string) {
-  const next = new Set(expanded.value)
-  next.has(id) ? next.delete(id) : next.add(id)
-  expanded.value = next
 }
 async function toggleHistory(contact: Contact) {
   if (historyFor.value === contact.id) {
@@ -503,47 +508,7 @@ onMounted(load)
                     <td class="money" data-label="应发">{{ row.gross }}</td>
                     <td class="money" data-label="扣款">{{ row.deduction }}</td>
                     <td class="money" data-label="实发"><b>{{ row.net }}</b></td>
-                    <td class="actions"><button class="text-btn" @click="toggle(row.employeeId)">{{ expanded.has(row.employeeId) ? '收起' : '查看明细' }}</button></td>
-                  </tr>
-                  <tr v-if="expanded.has(row.employeeId)" class="history">
-                    <td colspan="7">
-                      <div class="breakdown">
-                        <section class="breakdown-group">
-                          <h4>收入明细 <small>{{ breakdowns.get(row.employeeId)?.income.length || 0 }} 项</small></h4>
-                          <div v-if="breakdowns.get(row.employeeId)?.income.length" class="detail-grid">
-                            <div
-                              v-for="(item, i) in breakdowns.get(row.employeeId)?.income"
-                              :key="'in-' + i"
-                              class="detail"
-                            >
-                              <span>{{ item.key }}</span><b>{{ item.value || '—' }}</b>
-                            </div>
-                          </div>
-                          <span v-else class="mini muted">无收入项目</span>
-                        </section>
-                        <section class="breakdown-group">
-                          <p v-for="d in row.profile.deductions.filter(d=>d.contribution)" :key="d.key" class="mini muted">{{d.key}} · {{d.contribution?.personal?'个人':'公司'}} · {{d.contribution?.base}} 元 × {{d.contribution?.rate}}%</p>
-                          <h4>扣款明细 <small>{{ breakdowns.get(row.employeeId)?.deduction.length || 0 }} 项</small></h4>
-                          <div v-if="breakdowns.get(row.employeeId)?.deduction.length" class="detail-grid">
-                            <div
-                              v-for="(item, i) in breakdowns.get(row.employeeId)?.deduction"
-                              :key="'de-' + i"
-                              class="detail"
-                            >
-                              <span>{{ item.key }}</span><b>{{ item.value || '—' }}</b>
-                            </div>
-                          </div>
-                          <span v-else class="mini muted">无扣款项目</span>
-                        </section>
-                      </div>
-                      <div v-if="row.adjustments.length" class="mini muted adjust-list">
-                        调整项：
-                        <span v-for="a in row.adjustments" :key="a.key" class="adjust-item">
-                          {{ a.key }} {{ yuan(a.amountCents) }} 元（{{ a.reason }}）
-                          <span v-if="run.blocked">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="text-btn remove" :disabled="busy" @click="removeAdjustment(row, a.key)">撤销</button>
-                        </span>
-                      </div>
-                    </td>
+                    <td class="actions"><button class="text-btn" aria-haspopup="dialog" @click="showSlip(row.employeeId)">查看明细</button></td>
                   </tr>
                 </template>
               </tbody>
@@ -594,6 +559,51 @@ onMounted(load)
       </div>
     </template>
 
+    <dialog ref="slip" class="slip" aria-labelledby="slip-name" @close="selectedId=''" @click.self="slip?.close()">
+      <article v-if="selected && run">
+        <header>
+          <div><small>{{ run.month }} 工资条 · V{{run.version}} · {{run.status==='locked'?'已锁定':'草稿'}}</small>
+            <h3 id="slip-name">{{selected.name}} <small>{{selected.empNo}} · {{selected.department}}</small></h3>
+          </div>
+          <button class="btn" aria-label="关闭工资明细" @click="slip?.close()">关闭</button>
+        </header>
+        <div class="slip-body">
+          <div class="totals">
+            <div>应发合计<b>¥{{selected.gross}}</b></div>
+            <div>扣款合计<b>¥{{selected.deduction}}</b></div>
+            <div>实发工资<b>¥{{selected.net}}</b></div>
+          </div>
+          <p class="mini muted">{{METHODS[selected.profile.method]}} · 到岗 {{selected.attendance.present}} / {{selected.attendance.expected}} 天 · 正常工时 {{(selected.attendance.worked/60).toFixed(2)}} 小时 · 缺勤 {{(selected.attendance.absent/60).toFixed(2)}} 小时</p>
+          <div class="breakdown">
+            <section v-for="group in groups" :key="group.title" class="breakdown-group">
+              <h4>{{group.title}} <small>{{group.items.length}} 项</small></h4>
+              <div v-for="(item,i) in group.items" :key="i" class="detail"><span>{{item.key}}</span><b>{{item.value}}</b></div>
+              <small v-if="!group.items.length">无{{group.title}}</small>
+            </section>
+          </div>
+          <section v-if="selected.profile.deductions.some(d=>d.contribution)" class="breakdown-group">
+            <h4>社保缴费依据</h4>
+            <div v-for="d in selected.profile.deductions.filter(d=>d.contribution)" :key="d.key" class="detail">
+              <span>{{d.key}} · {{d.contribution?.personal?'个人设置':'公司标准'}}</span>
+              <b>{{d.contribution?.base}} 元 × {{d.contribution?.rate}}%</b>
+            </div>
+          </section>
+          <section v-if="selected.adjustments.length" class="breakdown-group">
+            <h4>工资调整 <small>已计入上方明细</small></h4>
+            <div v-for="a in selected.adjustments" :key="a.key" class="detail">
+              <span>{{a.key}} · {{a.reason}}</span><b>{{yuan(a.amountCents)}} 元</b>
+              <button v-if="!run.blocked && run.status==='draft'" class="text-btn remove" :disabled="busy" @click="removeAdjustment(selected,a.key)">撤销</button>
+            </div>
+          </section>
+          <p role="status" v-if="message||error" :class="error?'alerts':'notice'">{{error||message}}</p>
+        </div>
+        <footer>
+          <button class="btn sm" :disabled="busy||index<=0" @click="showSlip(run.rows[index-1].employeeId)">上一位</button>
+          <span>{{index+1}} / {{run.rows.length}}</span>
+          <button class="btn sm" :disabled="busy||index>=run.rows.length-1" @click="showSlip(run.rows[index+1].employeeId)">下一位</button>
+        </footer>
+      </article>
+    </dialog>
     <SalaryProfileEditor :policies="policies" v-if="editor" :contact="editor.contact" :profile="editor.profile" :mode="editor.mode"
       :default-month="month" :busy="busy" :error="error" @save="saveProfile" @cancel="editor = null" @clear-error="error = ''" />
   </section>
@@ -650,9 +660,25 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
 .adjust-card .grid-2{gap:14px 16px}
 .adjust-card .field input,.adjust-card .field select{width:100%}
 .adjust-card .toolbar{margin:14px 0 0}
-.adjust-list{margin-top:6px;line-height:2}
-.adjust-item{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
-.adjust-item .text-btn{color:#ba4141}
+.slip{width:min(760px,94vw);max-width:94vw;padding:0;border:0;border-radius:18px;color:#192c40;box-shadow:0 22px 80px #102a4240;overflow:hidden}
+.slip::backdrop{background:#0e233b66}
+.slip article{display:flex;flex-direction:column;max-height:86dvh}
+.slip header,.slip footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 22px}
+.slip header{border-bottom:1px solid #e3ecf1}
+.slip h3{margin:5px 0 0;font-size:21px}
+.slip h3 small{display:inline;font-weight:400;font-size:13px}
+.slip header small{margin:0;color:#627489}
+.slip-body{overflow:auto;padding:18px 22px;overflow-wrap:anywhere}
+.slip footer{border-top:1px solid #e3ecf1;font-size:13px;color:#627489}
+.totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#f2f6f9;border-radius:12px;color:#536479;font-size:13px}
+.totals div{padding:14px}
+.totals b{display:block;font-size:clamp(15px,2vw,21px);margin-top:6px;font-variant-numeric:tabular-nums}
+.totals div:last-child{background:#def5ef;color:#076658;border-radius:12px}
+.slip .detail{padding:8px 0;align-items:center}
+.slip .detail+.detail{border-top:1px dashed #e3ecf1}
+.slip .detail b{margin-left:auto}
+.slip-body>section{margin-top:12px}
+@media(max-width:580px){.slip header,.slip footer,.slip-body{padding:12px}.totals{grid-template-columns:1fr 1fr}.totals div{padding:10px}.totals div:last-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}.totals div:last-child b{font-size:19px;margin:0}}
 .breakdown{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;margin-bottom:8px}
 .breakdown-group{padding:12px 14px;border:1px solid #e3ecf1;border-radius:10px;background:#fff;min-width:0}
 .breakdown-group h4{margin:0 0 10px;font-size:13px;color:#192c40;display:flex;align-items:baseline;gap:6px}
