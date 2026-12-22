@@ -338,7 +338,7 @@ async function lock() {
     await api.lockPayroll(run.value.id)
     run.value = await api.payrollRun(run.value.id)
     runs.value = (await api.payrollRuns()).runs
-    message.value = '工资条已锁定，可以交给工资邮件发送系统'
+    message.value = '工资条已锁定，可到「工资发送」使用'
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -346,7 +346,7 @@ async function lock() {
   }
 }
 async function use() {
-  if (!run.value || !confirm('将本期工资条载入工资邮件发送系统？当前待发送工资表会被替换。')) return
+  if (!run.value || !confirm('将本期工资条载入「工资发送」？当前待发送工资条会被替换。')) return
   busy.value = true
   error.value = message.value = ''
   try {
@@ -414,7 +414,7 @@ onMounted(async()=>{
 
       <div v-if="filtered.length" class="table-wrap">
         <table class="grid">
-          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th class="money">基本工资</th><th class="money">全勤奖</th><th class="money">其他收入</th><th class="money">固定扣款</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>员工</th><th>部门</th><th>计薪方式</th><th class="money">基本工资</th><th class="money">全勤奖</th><th class="money">其他收入</th><th class="money">扣款合计</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             <template v-for="c in filtered.slice((pageNo - 1) * size, pageNo * size)" :key="c.id">
               <tr>
@@ -433,7 +433,7 @@ onMounted(async()=>{
                     </template>
                     <span v-else class="muted">—</span>
                   </td>
-                  <td class="money" data-label="固定扣款" :title="deductionDetail(profileOf(c)!) || undefined">
+                  <td class="money" data-label="扣款合计" :title="deductionDetail(profileOf(c)!) || undefined">
                     {{ deductionTotal(profileOf(c)!) }}
                   </td>
                   <td class="state" data-label="状态"><span class="badge success">{{profileOf(c)?.effectiveFrom}} 起</span></td>
@@ -559,7 +559,7 @@ onMounted(async()=>{
           <details v-if="run.adjustmentsLog?.length" class="card"><summary>工资调整历史</summary>
           <p v-for="(e,i) in run.adjustmentsLog" :key="i">{{new Date(e.at).toLocaleString()}} · {{e.actor}} · {{e.name}} · {{e.key}} {{money(e.beforeCents)}} → {{money(e.amountCents)}} 元 · {{e.reason}}</p></details>
           <div v-if="!run.blocked && run.status === 'draft'" class="card adjust-card">
-            <h3>财务调整项</h3>
+            <h3>本期调整项</h3>
             <div class="grid-2">
               <label class="field"><span>员工</span><select v-model="adjustForm.employeeId">
                 <option value="">请选择</option>

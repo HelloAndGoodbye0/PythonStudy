@@ -50,13 +50,13 @@ async function bind(payload: { contactId?: string; email?: string }) {
       <header>为「{{ props.employee.name }}」指定邮箱</header>
       <div class="body">
         <div class="field">
-          <span>在通讯录中查找（点击即可选用他的邮箱）</span>
+          <span>在员工档案中查找（点击即可选用他的邮箱）</span>
           <input v-model="keyword" type="text" placeholder="输入姓名 / 工号 / 邮箱" />
         </div>
 
         <div class="result-list" style="margin-top: 10px">
           <div v-if="!matched.length" class="muted" style="padding: 10px 0">
-            没有匹配的通讯录员工，可在下方手动填写
+            没有匹配的员工档案，可在下方手动填写
           </div>
           <button
             v-for="c in matched"

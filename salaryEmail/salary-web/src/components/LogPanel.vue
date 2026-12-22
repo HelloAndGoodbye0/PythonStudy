@@ -63,7 +63,7 @@ const mailId = ref('')
       @retry="emit('retry', $event, report?.batchId)"
     />
     <p v-if="report?.failed && report.batchId !== batchId" class="mini muted">
-      此报告不属于当前工资表，仅供查询。请核对原工资表、月份和版本后再处理失败人员。
+      此报告不属于当前工资条，仅供查询。请核对原工资条、月份和版本后再处理失败人员。
     </p>
   </details>
   <div class="card">
@@ -106,10 +106,10 @@ const mailId = ref('')
             </td>
             <td data-label="月份 / 类型 / 版本">
               {{ l.period || '旧记录' }}
-              <small>工作表：{{ l.sheet }}</small>
+              <small>工资条：{{ l.sheet }}</small>
             </td>
             <td data-label="结果">
-              <span v-if="l.status === 'success'" class="badge success">已提交</span>
+              <span v-if="l.status === 'success'" class="badge success">已发送</span>
               <span v-else class="badge failed">{{
                 l.status === 'unknown' ? '待核对' : l.status === 'sending' ? '发送中' : '失败'
               }}</span>

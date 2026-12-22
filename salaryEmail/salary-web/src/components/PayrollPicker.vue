@@ -33,7 +33,7 @@ async function load() {
 
 async function pick(run: PayrollRun) {
   if (run.status !== 'locked' || busy.value) return
-  if (!confirm(`载入 ${run.month} 第 ${run.version} 版工资条（${run.rows.length} 人）？当前待发送工资表会被替换。`)) return
+  if (!confirm(`载入 ${run.month} 第 ${run.version} 版工资条（${run.rows.length} 人）？当前待发送工资条会被替换。`)) return
   busy.value = true
   usingId.value = run.id
   try {
@@ -96,7 +96,7 @@ onMounted(load)
           </tbody>
         </table>
       </div>
-      <p class="mini muted tip">选定后会把该期工资条载入「发送工资条」，替换当前待发送工资表，再核对并发送邮件。</p>
+      <p class="mini muted tip">选定后会把该期工资条载入「工资发送」，替换当前待发送工资条，再核对并发送邮件。</p>
     </template>
   </section>
 </template>

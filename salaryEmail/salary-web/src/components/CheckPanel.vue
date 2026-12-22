@@ -41,11 +41,11 @@ const warns = computed(() => report.value?.issues.filter((i) => i.level === 'war
 
 <template>
   <div class="check-inline" aria-live="polite">
-    <div v-if="loading">正在核对工资表…</div>
+    <div v-if="loading">正在核对工资条…</div>
     <template v-else-if="report">
       <div class="check-stats">
         <span class="badge" :class="report.ok ? 'success' : 'failed'">
-          {{ report.ok ? '工资表检查通过' : '请修正以下问题' }}
+          {{ report.ok ? '工资条检查通过' : '请修正以下问题' }}
         </span>
         <span class="mini muted">共 {{ report.stats.total }} 人</span>
         <span class="mini muted">

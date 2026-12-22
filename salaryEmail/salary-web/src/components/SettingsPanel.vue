@@ -165,8 +165,8 @@ async function test() {
         <input v-model="form.nameColumn" type="text" />
       </div>
       <div class="field">
-        <span>默认邮箱列名（留空 = 工资表不含邮箱列）</span>
-        <input v-model="form.emailColumn" type="text" placeholder="留空则完全用通讯录" />
+        <span>默认邮箱列名（留空 = 不使用源表邮箱列）</span>
+        <input v-model="form.emailColumn" type="text" placeholder="留空则完全用员工档案" />
       </div>
     </div>
 
@@ -221,18 +221,18 @@ async function test() {
     <h3>员工邮箱匹配</h3>
     <div class="grid-2">
       <div class="field">
-        <span>工资表中的工号列名（同名时用它区分）</span>
+        <span>工号列名（同名时用它区分）</span>
         <input v-model="form.empNoColumn" type="text" placeholder="工号" />
       </div>
     </div>
     <div style="margin-top: 12px">
       <label class="check">
         <input v-model="form.useContacts" type="checkbox" />
-        导入工资表时用「员工管理」通讯录自动匹配邮箱（关闭则只用表格里的邮箱列）
+        用「员工管理 → 员工档案」自动匹配邮箱（关闭则只用源表中的邮箱列）
       </label>
     </div>
     <p class="mini muted" style="margin-top: 8px">
-      有工号时核对工号和姓名，缺少工号时仅匹配唯一同名员工。停用、工号冲突或邮箱与通讯录不符时，请先修正源表。
+      有工号时核对工号和姓名，缺少工号时仅匹配唯一同名员工。停用、工号冲突或邮箱与员工档案不符时，请先修正员工资料。
     </p>
     <div style="margin-top: 12px">
       <button class="btn primary" :disabled="loading" @click="save">保存设置</button>

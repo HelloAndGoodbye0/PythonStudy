@@ -96,7 +96,7 @@ const steps = computed(() => {
     attDetail = '暂无待核对异常，月份结束后才能锁定考勤'
   }
   let pay = { status: '尚未生成', cls: 'pending', tone: 'todo' }
-  let payDetail = '先锁定本月考勤，再按出勤生成工资条'
+  let payDetail = '先锁定本月考勤，再生成工资条'
   if (lockedRun.value?.blocked || (!lockedRun.value && draftRun.value?.blocked)) {
     pay = { status: '需重算', cls: 'warn', tone: 'warn' }
     payDetail = lockedRun.value?.blocked || draftRun.value?.blocked || ''
@@ -117,14 +117,14 @@ const steps = computed(() => {
   if (pay.tone === 'ok' && total) {
     const done = sent === total
     send = {
-      status: done ? '全部已提交' : issues ? '需处理' : sent ? '部分已提交' : '待发送',
+      status: done ? '全部已发送' : issues ? '需处理' : sent ? '部分已发送' : '待发送',
       cls: done ? 'success' : 'warn',
       tone: done ? 'ok' : 'warn',
     }
     sendDetail =
       'V' +
       lockedRun.value?.version +
-      ' · 已提交 ' +
+      ' · 已发送 ' +
       sent +
       ' / ' +
       total +
@@ -157,7 +157,7 @@ const steps = computed(() => {
       title: '生成并锁定工资条',
       icon: 'wallet',
       tab: 'payroll' as const,
-      action: draftRun.value ? '核对工资草稿' : lockedRun.value ? '查看工资条' : '前往工资核算',
+      action: draftRun.value ? '核对工资草稿' : lockedRun.value ? '查看工资条' : '前往薪资管理',
       detail: payDetail,
       ...pay,
     },

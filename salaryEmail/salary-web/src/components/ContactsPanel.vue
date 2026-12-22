@@ -100,9 +100,9 @@ function save(continuePay=false) {
   run(async()=>{
     let result = await api.saveContact(person,data.value.revision)
     if(result.confirmRevision){
-      if(!confirm('这次修改会影响当前工资表，继续将取消本批次确认及预约，并重新匹配相关员工。确定保存吗？'))return
+      if(!confirm('这次修改会影响当前工资条，继续将取消本批次确认及预约，并重新匹配相关员工。确定保存吗？'))return
       result=await api.saveContact(person,data.value.revision,result.confirmRevision)
-      if(result.confirmRevision)throw Error('工资表已变动，请重新核对')
+      if(result.confirmRevision)throw Error('工资条已变动，请重新核对')
     }
     data.value=result
     close()
@@ -189,7 +189,7 @@ function changeDepartment(target?:string){
         <p class="target"><b>{{removing.person.name}}</b> · {{removing.person.empNo}} · {{removing.person.department}}</p>
         <p>删除后无法在列表中恢复。历史工资和发送记录会保留。员工离职时，建议编辑状态为「停用」。</p>
         <p v-if="removing.impact.count" class="alerts">
-          当前工资表有 {{removing.impact.count}} 条关联记录，删除将清空这些记录的收件邮箱。
+          当前工资条有 {{removing.impact.count}} 条关联记录，删除将清空这些记录的收件邮箱。
           <b v-if="removing.impact.approved">本批次确认和已有预约也会取消。</b>
         </p>
         <p role="alert" v-if="error" class="alerts">{{error}}</p>

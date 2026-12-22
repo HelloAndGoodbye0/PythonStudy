@@ -248,7 +248,7 @@ const guidance = computed(() => {
           <Icon name="refresh" :size="15" />刷新
         </button>
         <template v-if="p && a">
-          <button v-if="canPay && p.locked" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往工资核算 →</button>
+          <button v-if="canPay && p.locked" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往薪资管理 →</button>
           <a v-if="p.people.length" class="btn sm" :href="url + '/export'">{{
             p.locked ? '导出 Excel' : '导出草稿'
           }}</a>

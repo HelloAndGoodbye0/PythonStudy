@@ -42,7 +42,7 @@ function percent(e: Comparison) {
       {{
         report.compare
           ? '对比最近一个已确认的同类型历史月份。上期为零时不计算变化比例。'
-          : '没有更早的同类已确认工资表，暂时仅显示本期数据。'
+          : '没有更早的同类已确认工资条，暂时仅显示本期数据。'
       }}
     </p>
     <div class="toolbar">

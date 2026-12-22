@@ -45,7 +45,7 @@ onMounted(load)
             <div><dt>发件人</dt><dd>{{ mail.from }}</dd></div>
             <div><dt>密送</dt><dd>{{ mail.bcc?.length ? mail.bcc.join('，') : '无' }}</dd></div>
             <div><dt>工资期</dt><dd>{{ mail.month }} · {{ mail.type }} · V{{ mail.version }}</dd></div>
-            <div><dt>工作表</dt><dd>{{ mail.sheet }}</dd></div>
+            <div><dt>工资条</dt><dd>{{ mail.sheet }}</dd></div>
             <div><dt>发送时间</dt><dd>{{ time }}</dd></div>
           </dl>
           <div class="tabs" role="tablist" aria-label="已发送内容视图">

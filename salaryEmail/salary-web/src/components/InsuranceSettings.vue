@@ -124,7 +124,7 @@ async function save() {
         {{ p.month }}
       </button>
       <h4>社保个人缴费</h4>
-      <p>填写个人缴费部分。启用后全员默认采用统一标准，员工档案可单独调整。未启用的险种仍按原档案扣款。</p>
+      <p>填写个人缴费部分。启用后全员默认采用统一标准，员工档案可单独调整。未启用的险种仍按薪资档案中的设置扣款。</p>
       <div class="insurance-row" v-for="(r, i) in rows" :key="r.key">
         <label><input type="checkbox" v-model="r.enabled" /> {{ r.key }}</label>
         <label
@@ -164,7 +164,7 @@ async function save() {
         <h4>自定义扣款</h4>
         <button type="button" class="btn sm" @click="addProject">＋ 新增项目</button>
       </div>
-      <p>住房公积金可按基数和比例计算，住宿费可设固定金额。项目名称用于匹配员工例外，改名后请重新核对。</p>
+      <p>住房公积金可按基数和比例计算，住宿费可设固定金额。项目名称用于匹配个人例外，改名后请重新核对。</p>
       <div class="insurance-row extra" v-for="(item, i) in extras" :key="i">
         <label>项目名称<input v-model="item.key" maxlength="30" placeholder="如住房公积金" /></label>
         <select aria-label="扣款计算方式" v-model="item.mode">

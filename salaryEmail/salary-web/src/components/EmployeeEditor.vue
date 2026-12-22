@@ -19,7 +19,7 @@ const errors = computed(()=>{
   const p=person.value
   const other=props.directory.contacts.filter(c=>c.id!==p.id)
   const result:Record<string,string>={}
-  if(!p.empNo) result.empNo='请填写工资表中的工号'
+  if(!p.empNo) result.empNo='请填写工号'
   else if(other.some(c=>c.empNo.toLowerCase()===p.empNo.toLowerCase())) result.empNo='工号已存在，请核对'
   if(!p.name) result.name='请填写员工姓名'
   if(!props.directory.departments.includes(p.department)) result.department='请选择所属部门'
@@ -55,7 +55,7 @@ onBeforeUnmount(()=>modal.value?.close())
     <header>
       <span class="symbol"><Icon name="users" :size="22"/></span>
       <div><h2 id="editor-title">{{original?'编辑员工':'新增员工'}}</h2>
-        <p>{{original ? original.name+' · '+original.empNo : '工号和姓名请与工资表保持一致'}}</p>
+        <p>{{original ? original.name+' · '+original.empNo : '工号和姓名请与考勤记录保持一致'}}</p>
       </div>
       <button class="dismiss" aria-label="关闭员工资料" :disabled="busy" @click="cancel">×</button>
     </header>

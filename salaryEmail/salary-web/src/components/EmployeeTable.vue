@@ -63,7 +63,7 @@ function pickBy(pred: (e: EmployeeSummary) => boolean) {
 }
 
 const sourceText: Record<string, string> = {
-  contact: '通讯录',
+  contact: '员工档案',
   sheet: '表格',
   manual: '手动',
   none: '未匹配',
@@ -72,7 +72,7 @@ const pending = computed(()=>filtered.value.filter(e=>e.valid&&!e.lastStatus))
 const nextHint = computed(()=>{
   if(props.selected.length) return '已选 '+props.selected.length+' 人，下一步核对邮箱和金额'
   if(!filtered.value.length) return '请更改搜索或筛选条件'
-  if(filtered.value.every(e=>e.lastStatus==='success')) return '当前列表已全部提交，无需再次发送'
+  if(filtered.value.every(e=>e.lastStatus==='success')) return '当前列表已全部发送，无需再次发送'
   if(!filtered.value.some(e=>e.valid)) return '请先为员工补全邮箱'
   return pending.value.length?'请勾选员工，或点击「选中待发送」':'请先核对发送状态，再勾选员工'
 })
@@ -93,14 +93,14 @@ const selectedCount = computed(() => props.selected.length)
     <div v-if="employees.length" class="toolbar">
       <label class="search"><Icon name="search" :size="16"/><input v-model="keyword" type="text" placeholder="搜索工号、姓名或邮箱"/></label>
       <select v-model="sheet">
-        <option value="all">全部工作表</option>
+        <option value="all">全部工资条</option>
         <option v-for="s in sheets" :key="s" :value="s">{{ s }}</option>
       </select>
       <select v-model="status">
         <option value="all">全部状态</option>
         <option value="attention">需处理</option>
         <option value="pending">待发送</option>
-        <option value="success">已提交</option>
+        <option value="success">已发送</option>
         <option value="failed">发送失败</option>
         <option value="invalid">邮箱待处理</option>
       </select>
@@ -112,7 +112,7 @@ const selectedCount = computed(() => props.selected.length)
       <span class="mini muted">已选 {{selectedCount}} 人 · 下一步仅核对，不发邮件</span>
     </div>
     <div v-if="unmatched" class="alerts" style="margin-bottom:12px">
-      有 <b>{{ unmatched }}</b> 人还没有可用邮箱，请点该行「补邮箱」手动指定，或到「员工管理」更新通讯录。
+      有 <b>{{ unmatched }}</b> 人还没有可用邮箱，请点该行「补邮箱」手动指定，或到「员工管理」更新员工档案。
     </div>
 
     <div class="table-wrap">
@@ -123,7 +123,7 @@ const selectedCount = computed(() => props.selected.length)
             <th>工号</th><th>姓名</th>
             <th>邮箱</th>
             <th>来源</th>
-            <th>工作表</th>
+            <th>工资条</th>
             <th style="text-align: right">实发金额</th>
             <th>发送状态</th>
             <th style="width: 170px">操作</th>
@@ -151,7 +151,7 @@ const selectedCount = computed(() => props.selected.length)
                 class="badge success"
                 :title="e.lastTime ? '发送时间 ' + new Date(e.lastTime).toLocaleString('zh-CN') : ''"
               >
-                已提交
+                已发送
               </span>
               <span
                 v-else-if="e.lastStatus === 'failed'"
@@ -184,6 +184,6 @@ const selectedCount = computed(() => props.selected.length)
         {{busy?'检查中…':'下一步：确认发送'}} →
       </button>
     </div>
-    <div v-if="!filtered.length" class="empty"><Icon name="inbox" :size="38"/>{{employees.length?'没有符合筛选条件的员工':'导入工资表后，员工明细将显示在这里'}}</div>
+    <div v-if="!filtered.length" class="empty"><Icon name="inbox" :size="38"/>{{employees.length?'没有符合筛选条件的员工':'选择工资条后，员工明细将显示在这里'}}</div>
   </div>
 </template>

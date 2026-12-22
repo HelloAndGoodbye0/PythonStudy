@@ -97,7 +97,7 @@ function logo(ev: Event) {
       <p v-if="error" class="alerts">{{ error }}</p>
       <label class="field"
         >主题<input type="text" v-model="subject" maxlength="200" /><small
-          >{month} 月份（如 2026年10月） · {type} 类型 · {name} 姓名 · {sheet} 工作表</small
+          >{month} 月份（如 2026年10月） · {type} 类型 · {name} 姓名 · {sheet} 工资条</small
         ></label
       >
       <label class="field">页脚及联系方式<textarea rows="3" maxlength="2000" v-model="footer" /></label>
@@ -105,8 +105,8 @@ function logo(ev: Event) {
       <p class="mini muted">
         {{
           fields.length
-            ? '按当前工资表列名设置，实发金额始终保留。'
-            : '当前使用示例列名，导入工资表后可按实际列名调整。'
+            ? '按当前工资条字段设置，实发金额始终保留。'
+            : '当前使用示例字段，可按需调整。'
         }}
       </p>
       <div class="toolbar">

@@ -242,7 +242,7 @@ onBeforeUnmount(() => modal.value?.close())
         <div v-for="(d, i) in incomes" :key="i" class="line-item income-row extra-income">
           <input v-model="d.key" maxlength="30" placeholder="自定义薪资项目名称" :aria-invalid="!!issue('income-key-' + i)" />
           <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('income-' + i)" />
-          <select v-model="d.method" aria-label="收入折算"><option value="">跟随档案</option><option value="fixed">固定金额</option><option value="days">按到岗天数</option><option value="hours">按正常工时</option><option value="rate">计得基本工资 × %</option></select>
+          <select v-model="d.method" aria-label="收入折算"><option value="">跟随档案</option><option value="fixed">固定金额</option><option value="days">按到岗天数</option><option value="hours">按正常工时</option><option value="rate">基本工资 × %</option></select>
           <button type="button" class="text-btn remove" @click="removeIncome(i)">删除</button>
           <label v-if="draft.method==='fixed'&&!d.method" class="absence-base"><input type="checkbox" v-model="d.absenceBase"/> 计入缺勤扣款基数</label>
           <small v-if="issue('income-key-' + i) || issue('income-' + i)">{{ issue('income-key-' + i) || issue('income-' + i) }}</small>
