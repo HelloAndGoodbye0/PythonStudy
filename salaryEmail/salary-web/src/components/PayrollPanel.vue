@@ -615,7 +615,7 @@ onMounted(async()=>{
             <div>扣款合计<b>¥{{ displayYuan(selected.deduction) }}</b></div>
             <div>实发工资<b>¥{{ displayYuan(selected.net) }}</b></div>
           </div>
-          <p class="mini muted">{{METHODS[selected.profile.method]}} · 到岗 {{selected.attendance.present}} / {{selected.attendance.expected}} 天 · 正常工时 {{(selected.attendance.worked/60).toFixed(2)}} 小时 · 缺勤 {{(selected.attendance.absent/60).toFixed(2)}} 小时</p>
+          <p class="mini muted">{{METHODS[selected.profile.method]}} · 到岗 {{selected.attendance.present}} / {{selected.attendance.expected}} 天 · 正常工时 {{(selected.attendance.worked/60).toFixed(2)}} 小时 · 迟到 {{selected.attendance.lateCount ?? 0}} 次 / 共 {{selected.attendance.late ?? 0}} 分钟 · 缺勤 {{selected.attendance.absent ?? 0}} 分钟</p>
           <div class="breakdown">
             <section v-for="group in groups" :key="group.title" class="breakdown-group">
               <h4>{{group.title}} <small>{{group.items.length}} 项</small></h4>

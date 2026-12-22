@@ -266,7 +266,7 @@ export function calculateRow(input: {
     deduction.push({
       key: '缺勤扣薪',
       cents: Math.min(base, Math.round((base * confirmedAbsent) / total)),
-      note: `已确认缺勤 ${(confirmedAbsent / 60).toFixed(2)} 小时`,
+      note: `已确认缺勤 ${confirmedAbsent} 分钟`,
     })
   }
 
@@ -307,7 +307,7 @@ export function calculateRow(input: {
     { key: '实发总计', value: money(netCents), bold: true },
     {
       key: '备注',
-      value: `计薪方式：${METHODS[profile.method]}；出勤：应 ${attendance.expected} 天 / 实 ${attendance.present} 天；缺勤 ${(attendance.absent / 60).toFixed(2)} 小时`,
+      value: `出勤：应 ${attendance.expected} 天 / 实 ${attendance.present} 天；迟到 ${attendance.lateCount ?? 0} 次 / 共 ${attendance.late ?? 0} 分钟；缺勤 ${attendance.absent ?? 0} 分钟`,
       bold: false,
     },
   ]

@@ -425,6 +425,8 @@ test('考勤扣款规则按计量依据计算并写入工资条', async () => {
   })
   assert.equal(result.deductionCents, 8000)
   assert.match(result.items.find((i) => i.key === '迟到扣款').note, /迟到次数 3/)
+  assert.match(result.items.find((i) => i.key === '备注').value, /迟到 3 次 \/ 共 60 分钟；缺勤 0 分钟/)
+  assert.doesNotMatch(result.items.find((i) => i.key === '备注').value, /计薪方式/)
 })
 
 test('扣款规则支持制度默认和阶梯区间', async () => {
