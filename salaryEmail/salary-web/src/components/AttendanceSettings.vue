@@ -149,7 +149,8 @@ const trial = computed(() =>
 )
 </script>
 <template>
-  <fieldset :disabled="!!p.locked || busy">
+  <div>
+    <fieldset :disabled="!!p.locked || busy">
     <section class="card">
       <h3>当月班次与工作日历</h3>
       <p class="muted">
@@ -221,10 +222,12 @@ const trial = computed(() =>
       </div>
       <button class="btn primary" @click="save">保存规则并重新计算</button>
     </section>
+    </fieldset>
+    <fieldset :disabled="busy">
     <section class="card">
       <h3>考勤扣款规则（公司统一）</h3>
       <p class="muted">
-        配置一次后所有月份沿用，无需每月重复设置。迟到默认按分段累计费率计算，超过免扣分钟后按次数追加；旷工按薪资时薪 × 旷工工时计算。规则在锁定考勤时快照，修改后已生成工资条需重新生成。
+        配置一次后所有月份沿用，无需每月重复设置；月份锁定后仍可修改。迟到默认按分段累计费率计算，超过免扣分钟后按次数追加；旷工按薪资时薪 × 旷工工时计算。规则在锁定考勤时快照，修改后已生成工资条需重新生成。
       </p>
       <div class="table-wrap">
         <table class="grid penalty-grid">
@@ -313,6 +316,8 @@ const trial = computed(() =>
         </div>
       </template>
     </section>
+    </fieldset>
+    <fieldset :disabled="!!p.locked || busy">
     <section class="card">
       <h3>本次导入员工</h3>
       <p class="muted">
@@ -330,7 +335,8 @@ const trial = computed(() =>
         </button>
       </div>
     </section>
-  </fieldset>
+    </fieldset>
+  </div>
 </template>
 <style scoped>
 fieldset {

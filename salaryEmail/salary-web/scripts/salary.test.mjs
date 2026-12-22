@@ -694,6 +694,10 @@ test('补签次数限制和请假记录可通过考勤接口维护', async () =>
     if (status === 200) v = res
   }
   await act('range', { person, from: '2024-06-01', to: '2024-06-30' })
+  const wrongMorning = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-06-01', time: '09:10', makeupType: 'offDuty', reason: '错用下班补签' }, 400)
+  assert.match(wrongMorning.error, /补签类型与打卡时间不符/)
+  const wrongAfternoon = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-06-01', time: '18:10', makeupType: 'onDuty', reason: '错用上班补签' }, 400)
+  assert.match(wrongAfternoon.error, /补签类型与打卡时间不符/)
   await act('punch', { person, date: '2024-06-01', time: '09:10', makeupType: 'onDuty', reason: '上班补签' })
   await act('punch', { person, date: '2024-06-02', time: '09:10', makeupType: 'onDuty', reason: '第二次上班补签' }, 400)
   for (const date of ['2024-06-03', '2024-06-04', '2024-06-05'])
@@ -706,18 +710,46 @@ test('补签次数限制和请假记录可通过考勤接口维护', async () =>
   assert.ok(leave?.id)
   await act('leave', { id: leave.id, reason: '记录有误', remove: true })
   assert.equal(v.analysis.summary[0].leaveCount, 0)
+  const csv = `工号,日期,上班时间,下班时间\n${active.empNo},2024-06-01,09:00,18:00`
+  async function importFile(token) {
+    const fd = new FormData()
+    fd.append('file', new Blob([csv]), 'attendance.csv')
+    fd.append('version', String(v.period.version))
+    if (token) fd.append('token', token)
+    return call(path + '/import', fd)
+  }
+  const preview = await importFile()
+  assert.equal(preview.errors.length, 0)
+  v = await importFile(preview.token)
+  assert.equal(v.period.punches.length, 2)
+  assert.equal(v.analysis.summary[0].makeupCount, 0)
 })
 
-test('考勤扣款规则按版本保存且不改变考勤版本',async()=>{
-  const path='attendance/2024-04'
-  const before=await call(path)
+test('锁定月份仍可保存扣款规则，其他考勤规则仍被拦截',async()=>{
+  const path='attendance/2024-06'
+  const bytes=new Blob(['工号,日期,上班时间,下班时间\n001,2024-06-03,09:00,18:00'])
+  async function file(version,token){
+    const fd=new FormData()
+    fd.append('file',bytes,'attendance.csv')
+    fd.append('version',String(version))
+    if(token)fd.append('token',token)
+    return call(path+'/import',fd)
+  }
+  const preview=await file(0)
+  assert.equal(preview.errors.length,0)
+  let v=await file(0,preview.token)
+  const person=v.period.people[0].id
+  v=await call(path,{version:v.period.version,action:'range',person,from:'2024-06-03',to:'2024-06-03'})
+  v=await call(path,{version:v.period.version,action:'lock',confirmed:true})
+  assert.ok(v.period.locked)
   const rules={items:[{key:'迟到扣款',enabled:true,basis:'lateCount',free:1,step:1,amountCents:2000,capCents:3000}]}
-  const saved=await call(path,{version:before.period.version,action:'penaltyRules',rules})
-  assert.equal(saved.period.version,before.period.version)
+  const saved=await call(path,{version:v.period.version,action:'penaltyRules',rules})
+  assert.equal(saved.period.version,v.period.version)
   assert.equal(saved.period.penaltyRules.items.length,5)
   assert.equal(saved.period.penaltyRules.items[0].enabled,true)
   assert.equal(saved.period.penaltyRules.items[0].amountCents,2000)
   assert.ok(saved.period.penaltyRules.revision)
+  await call(path,{version:saved.period.version,action:'settings',rules:saved.period.rules,calendar:{}},400)
   await call(path,{version:saved.period.version,action:'penaltyRules',rules:{items:[{key:'迟到扣款',mode:'无效方式'}]}},400)
 })
 

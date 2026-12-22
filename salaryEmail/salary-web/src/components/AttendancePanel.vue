@@ -176,6 +176,12 @@ function makeupTypeOf(time: string) {
   const midday = (minutes(r.lunch) + minutes(r.resume)) / 2
   return minutes(time.slice(0, 5)) < midday ? 'onDuty' : 'offDuty'
 }
+watch(
+  () => form.value.time,
+  (time) => {
+    if (action.value === 'punch' && p.value && time) form.value.makeupType = makeupTypeOf(time)
+  },
+)
 function makeupUsed(type: 'onDuty' | 'offDuty') {
   return p.value?.punches.filter((v) => !v.voidReason && v.makeupType === type).length ?? 0
 }
@@ -231,6 +237,8 @@ function submitBody() {
       type: form.value.leaveType,
       reason: form.value.reason,
     }
+  if (action.value === 'punch')
+    return { ...form.value, action: action.value, makeupType: makeupTypeOf(form.value.time) }
   return { ...form.value, action: action.value }
 }
 const editable = computed(() => !props.readonly && !p.value?.locked)
@@ -696,12 +704,12 @@ const guidance = computed(() => {
               /></label>
               <label>打卡时间<input type="time" required step="1" v-model="form.time" /></label>
               <label
-                >补签类型<select v-model="form.makeupType">
+                >补签类型<select v-model="form.makeupType" disabled>
                   <option value="onDuty">上班补签 · 已用 {{ makeupUsed('onDuty') }}/{{ makeupLimit('onDuty') }}</option>
                   <option value="offDuty">下班补签 · 已用 {{ makeupUsed('offDuty') }}/{{ makeupLimit('offDuty') }}</option>
                 </select>
               </label>
-              <small class="wide">补签需向行政报备，并计入全勤奖排除条件。</small>
+              <small class="wide">补签类型按打卡时间自动判断：上午为上班补签，下午为下班补签。补签需向行政报备，并计入全勤奖排除条件。</small>
             </template>
             <template v-if="action === 'leave'">
               <label
@@ -746,6 +754,9 @@ const guidance = computed(() => {
             <label class="wide"
               >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
             </label>
+            <div v-if="action==='punch'" class="wide toolbar">
+              <button v-for="reason in ['忘记打卡','外勤未打卡','出差未打卡','打卡设备故障','已向行政报备']" type="button" class="btn sm" :key="reason" @click="form.reason=reason">{{ reason }}</button>
+            </div>
             <div v-if="action==='resolve'" class="wide toolbar">
               <button v-for="reason in ['已与员工核实','已与部门负责人核实','已核对外勤记录']" type="button" class="btn sm" :key="reason" @click="form.reason=reason">{{ reason }}</button>
             </div>

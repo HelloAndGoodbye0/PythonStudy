@@ -278,12 +278,11 @@ function change(p: Period, b: any): string {
   const time = clock(String(b.time))
   ensure(time, '请填写有效打卡时间')
   const midday = (minutes(p.rules.lunch) + minutes(p.rules.resume)) / 2
+  const inferredType = minutes(time.slice(0, 5)) < midday ? 'onDuty' : 'offDuty'
+  if (b.action === 'punch')
+    ensure(b.makeupType === undefined || b.makeupType === inferredType, '补签类型与打卡时间不符')
   const makeupType =
-    b.makeupType === 'onDuty' || b.makeupType === 'offDuty'
-      ? b.makeupType
-      : minutes(time.slice(0, 5)) < midday
-        ? 'onDuty'
-        : 'offDuty'
+    b.makeupType === 'onDuty' || b.makeupType === 'offDuty' ? b.makeupType : inferredType
   const record = {
     person: person.id,
     date: d,
@@ -387,7 +386,7 @@ export function registerAttendance(
   app.post(url, (req, res) => {
     const p = load(req.params.key)
     ensure(req.body.version === p.version, '数据已更新，请刷新后重试')
-    ensure(!p.locked || req.body.action === 'unlock', '月份已锁定，请先解锁')
+    ensure(!p.locked || ['unlock', 'penaltyRules'].includes(req.body.action), '月份已锁定，请先解锁')
     const action = change(p, req.body)
     save(req.params.key, p, action, undefined, req.body.action === 'lock')
     res.json(view(p))
