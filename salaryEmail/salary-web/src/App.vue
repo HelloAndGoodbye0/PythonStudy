@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Icon from './components/Icon.vue'
 import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
@@ -153,11 +153,6 @@ function navigate(id:Tab){
   }
   if(id==='logs') loadLogs().catch(e=>notify(e.message,'err'))
   window.scrollTo(0,0)
-}
-async function editTemplate(){
-  assist('settings')
-  await nextTick()
-  document.getElementById('template-editor')?.scrollIntoView()
 }
 function preview(id:string){
   if(dirty.value){notify('请先保存修改，再预览或测试','err');return}
@@ -409,16 +404,13 @@ async function doLogout() {
       <div class="toolbar">
         <button class="btn sm" @click="step(1)">← 重新选择工资条</button>
         <b>{{source}}</b><span class="spacer"/>
-        <button class="text-btn" @click="assist('contacts')">员工管理</button>
-        <button v-if="role==='admin'" class="text-btn" @click="editTemplate">编辑工资条模板</button>
       </div>
       <section class="card batch">
-        <div class="toolbar">
-          <details v-if="!batch.payrollId">
+        <div class="toolbar" v-if="!batch.payrollId">
+          <details>
             <summary>更正版本 · V{{batch.version}}</summary>
             <label>仅更正重发时增加版本 <input type="number" min="1" style="width:70px" v-model.number="batch.version" @input="dirty=true"/></label>
           </details>
-
         </div>
         <div v-if="problem" role="alert" class="alerts">{{problem}}</div>
         <div v-if="!batch.month" class="alerts" role="alert">{{problem||'未识别到月份，请选择本次工资所属月份。'}}</div>
