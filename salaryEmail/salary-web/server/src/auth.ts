@@ -76,10 +76,12 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!role) return res.status(401).json({ error: '未登录或登录已过期' })
   if (role === 'admin') return next()
   const attendance = req.path.startsWith('/attendance/')
+  const historyRead = req.method === 'GET' && /^\/history(?:\/[^/]+)?$/.test(req.path)
   if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()
   if (
     role === 'finance' &&
     ((req.method === 'GET' && (attendance || req.path === '/contacts')) ||
+      historyRead ||
       /^\/(?:payroll|employees|reports|template-fields|check|simulate|send|test-slip|batch|reconcile|schedule|job|logs)(?:\/|$)/.test(
         req.path,
       ))

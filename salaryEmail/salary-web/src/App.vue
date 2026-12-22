@@ -144,7 +144,10 @@ function navigate(id:Tab){
   profileTarget.value=''
   contactsPage.value='employees'
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
-  if(role.value!=='admin' && ['settings','history'].includes(id)){notify('请联系管理员处理','err');return}
+  const blocked =
+    (role.value === 'hr' && ['payroll', 'send', 'history', 'settings'].includes(id)) ||
+    (role.value === 'finance' && id === 'settings')
+  if(blocked){notify('请联系管理员处理','err');return}
   tab.value=id
   if(id==='send')returnToSend.value=false
   if(id==='send'&&!sendIds.value.length&&!dirty.value){
@@ -349,7 +352,7 @@ async function doLogout() {
     </header>
     <main class="shell">
       <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资条发送子导航">
-        <button v-for="page in payrollPages.filter(x=>role==='admin'||x.id==='send')"  :key="page.id" :disabled="stage>=4"
+        <button v-for="page in payrollPages.filter(x=>role==='admin'||x.id==='send'||(role==='finance'&&x.id==='history'))"  :key="page.id" :disabled="stage>=4"
           :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
           <Icon :name="page.id" :size="16"/>{{page.title}}
         </button>

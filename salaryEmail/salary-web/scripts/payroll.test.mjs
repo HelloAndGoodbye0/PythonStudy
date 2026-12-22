@@ -584,11 +584,18 @@ test('角色限制在服务端执行', async () => {
   await call('payroll/progress',undefined,403)
   await call('payroll/runs/unknown/export',undefined,403)
   await call('logs', undefined, 403)
+  await call('history', undefined, 403)
+  await call('history/unknown', undefined, 403)
+  await call('settings', undefined, 403)
   await call('auth/login', { password: 'finance-test' })
   await call('payroll/runs')
   await call('contacts', {}, 403)
   await call('attendance/2026-11', {}, 403)
+  const history = await call('history')
+  assert.ok(history.batches.length)
+  await call('history/' + history.batches[0].id)
   await call('settings', undefined, 403)
+  await call('settings', undefined, 403, 'PUT')
 })
 
 test('未参与算薪名单需确认，锁定前再次核对', async () => {
