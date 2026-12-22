@@ -96,7 +96,7 @@ onMounted(load)
           </tbody>
         </table>
       </div>
-      <p class="mini muted tip">选定后会把该期工资条载入「工资发送」，替换当前待发送工资条，再核对并发送邮件。</p>
+      <p class="mini muted tip">选定后会把该期工资条载入「工资条发送」，替换当前待发送工资条，再核对并发送邮件。</p>
     </template>
   </section>
 </template>

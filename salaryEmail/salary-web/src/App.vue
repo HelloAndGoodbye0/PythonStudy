@@ -4,13 +4,12 @@ import Icon from './components/Icon.vue'
 import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import { api, type Batch } from './api'
-import type { CheckReport, EmployeeSummary, LogEntry } from '../shared/types'
+import type { CheckReport, EmployeeSummary } from '../shared/types'
 import LoginView from './components/LoginView.vue'
 import PayrollPicker from './components/PayrollPicker.vue'
 import EmployeeTable from './components/EmployeeTable.vue'
 import PreviewModal from './components/PreviewModal.vue'
 import SendDialog from './components/SendDialog.vue'
-import LogPanel from './components/LogPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import AttendancePanel from './components/AttendancePanel.vue'
 import PayrollPanel from './components/PayrollPanel.vue'
@@ -77,7 +76,7 @@ function backToReview(){
 async function retry(ids:string[],batchId?:string){
   try{
     await loadEmployees()
-    if(!batchId||batch.value?.id!==batchId)throw Error('工资条已变化，请返回工资发送重新核对')
+    if(!batchId||batch.value?.id!==batchId)throw Error('工资条已变化，请返回工资条发送重新核对')
     const failed=employees.value.filter(e=>ids.includes(e.id)&&e.lastStatus==='failed').map(e=>e.id)
     if(!failed.length)throw Error('没有仍需重发的失败记录')
     retryCount.value++
@@ -96,7 +95,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'logs' | 'contacts' | 'settings'
+type Tab = 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -104,7 +103,6 @@ const loggedIn = ref(false)
 const tab = ref<Tab>('home')
 const employees = ref<EmployeeSummary[]>([])
 const source = ref<string | null>(null)
-const logs = ref<LogEntry[]>([])
 const selected = ref<string[]>([])
 const previewId = ref<string | null>(null)
 const bindId = ref<string | null>(null)
@@ -121,12 +119,11 @@ const sections = [
   {id:'contacts',title:'员工管理',icon:'users'},
   {id:'attendance',title:'考勤管理',icon:'clock'},
   {id:'payroll',title:'薪资管理',icon:'wallet'},
-  {id:'send',title:'工资发送',icon:'send'},
+  {id:'send',title:'工资条发送',icon:'send'},
 ] as const
 const currentSection = computed(() => ['home', 'contacts', 'attendance', 'payroll'].includes(tab.value) ? tab.value : 'send')
 const payrollPages = [
   {id:'send',title:'发送工资条'},
-  {id:'logs',title:'发送日志'},
   {id:'history',title:'批次与审计'},
   {id:'settings',title:'邮件设置'}
 ] as const
@@ -154,7 +151,6 @@ function navigate(id:Tab){
     check.value=null
     loadEmployees().catch(e=>notify(e.message,'err'))
   }
-  if(id==='logs') loadLogs().catch(e=>notify(e.message,'err'))
   window.scrollTo(0,0)
 }
 function preview(id:string){
@@ -195,10 +191,6 @@ async function loadEmployees() {
   checkVersion.value++
   source.value = r.meta.source
   selected.value = selected.value.filter((id) => r.employees.some((e) => e.id === id && e.valid && (!e.lastStatus||e.lastStatus==="failed")))
-}
-
-async function loadLogs() {
-  logs.value = (await api.logs()).logs
 }
 
 async function boot() {
@@ -293,7 +285,7 @@ function openSettings(){
 }
 async function refreshAfterSend(){
   selected.value=[]
-  try{await Promise.all([loadEmployees(),loadLogs()])}
+  try{await loadEmployees()}
   catch{notify('刷新失败，请重新加载页面核实发送记录','err')}
 }
 async function reconcile(id: string, status: string) {
@@ -330,7 +322,6 @@ async function doLogout() {
   step(1)
   loggedIn.value = false
   employees.value = []
-  logs.value = []
 }
 </script>
 
@@ -357,8 +348,8 @@ async function doLogout() {
       </div>
     </header>
     <main class="shell">
-      <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资发送子导航">
-        <button v-for="page in payrollPages.filter(x=>role==='admin'||['send','logs'].includes(x.id))"  :key="page.id" :disabled="stage>=4"
+      <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资条发送子导航">
+        <button v-for="page in payrollPages.filter(x=>role==='admin'||x.id==='send')"  :key="page.id" :disabled="stage>=4"
           :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
           <Icon :name="page.id" :size="16"/>{{page.title}}
         </button>
@@ -368,13 +359,13 @@ async function doLogout() {
         <button :aria-current="contactsPage==='salary'?'page':undefined" @click="contactsPage='salary'"><Icon name="wallet" :size="16"/>薪资档案</button>
       </nav>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
-      <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资发送'}}</b>
+      <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资条发送'}}</b>
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
-      <button class="btn" @click="navigate('send')">← 返回工资发送</button>
+      <button class="btn" @click="navigate('send')">← 返回工资条发送</button>
     </div>
     <HomePanel v-model:month="workMonth" v-if="tab === 'home'" @navigate="followTask" />
     <template v-else-if="tab === 'send'">
-      <div class="walk" aria-label="工资发送步骤">
+      <div class="walk" aria-label="工资条发送步骤">
         <span v-for="(label,i) in ['选择工资条','核对并发送','发送结果']" :key="label" :aria-current="visibleStage===i+1?'step':undefined" :class="{current:visibleStage===i+1,finished:visibleStage>i+1}"><i>{{visibleStage>i+1?'✓':i+1}}</i>{{label}}</span>
       </div>
       <template v-if="stage<=3">
@@ -406,7 +397,6 @@ async function doLogout() {
         <button class="btn primary" v-if="dirty" :disabled="preparing" @click="prepare()">保存并检查</button>
         <button class="btn primary" v-else-if="missing.length" @click="bindId=missing[0].id">为 {{missing[0].name}} 补邮箱</button>
         <button class="btn" v-else-if="checkErrors.length" @click="locateErrors">查看问题 ↓</button>
-        <button v-else-if="allSent&&!needsReview" class="btn" @click="navigate('logs')">查看发送记录</button>
       </div>
       <div class="toolbar">
         <button class="btn sm" @click="step(1)">← 重新选择工资条</button>
@@ -474,7 +464,6 @@ async function doLogout() {
     </template>
 
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
-    <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
@@ -484,7 +473,7 @@ async function doLogout() {
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"
-      @saved="loadEmployees(); notify('设置已保存，请回到「工资发送」核对并发送')"
+      @saved="loadEmployees(); notify('设置已保存，请回到「工资条发送」核对并发送')"
     />
 
     </main>

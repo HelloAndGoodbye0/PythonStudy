@@ -67,7 +67,7 @@ function download() {
     .join('\r\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }))
-  a.download = (j.simulation ? '模拟报告' : '工资发送报告') + '-' + j.id.slice(0, 8) + '.csv'
+  a.download = (j.simulation ? '模拟报告' : '工资条发送报告') + '-' + j.id.slice(0, 8) + '.csv'
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }

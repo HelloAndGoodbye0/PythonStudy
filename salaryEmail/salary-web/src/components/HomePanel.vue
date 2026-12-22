@@ -7,7 +7,7 @@ import type { Directory } from '../../shared/types'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send' | 'logs', runId?:string): void
+  (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string): void
 }>()
 const month = defineModel<string>('month', { required: true })
 const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
@@ -102,7 +102,7 @@ const steps = computed(() => {
     payDetail = lockedRun.value?.blocked || draftRun.value?.blocked || ''
   } else if (lockedRun.value) {
     pay = { status: `已锁定 · V${lockedRun.value.version}`, cls: 'success', tone: 'ok' }
-    payDetail = `${runSummary(lockedRun.value)} · 可交给工资发送`
+    payDetail = `${runSummary(lockedRun.value)} · 可交给工资条发送`
   } else if (draftRun.value) {
     pay = { status: `草稿 · V${draftRun.value.version}`, cls: 'warn', tone: 'warn' }
     payDetail = `${runSummary(draftRun.value)} · 核对无误后请锁定`
@@ -164,8 +164,8 @@ const steps = computed(() => {
     {
       title: '审核并发送工资条',
       icon: 'send',
-      tab: send.tone === 'ok' ? ('logs' as const) : ('send' as const),
-      action: send.tone === 'ok' ? '查看发送记录' : '进入工资发送',
+      tab: ('send' as const),
+      action: '进入工资条发送',
       detail: sendDetail,
       ...send,
     },

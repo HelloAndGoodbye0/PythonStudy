@@ -338,7 +338,7 @@ async function lock() {
     await api.lockPayroll(run.value.id)
     run.value = await api.payrollRun(run.value.id)
     runs.value = (await api.payrollRuns()).runs
-    message.value = '工资条已锁定，可到「工资发送」使用'
+    message.value = '工资条已锁定，可到「工资条发送」使用'
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -346,12 +346,12 @@ async function lock() {
   }
 }
 async function use() {
-  if (!run.value || !confirm('将本期工资条载入「工资发送」？当前待发送工资条会被替换。')) return
+  if (!run.value || !confirm('将本期工资条载入「工资条发送」？当前待发送工资条会被替换。')) return
   busy.value = true
   error.value = message.value = ''
   try {
     const r = await api.usePayroll(run.value.id)
-    message.value = `已载入 ${r.count} 人工资条，请到「工资发送」核对并发送`
+    message.value = `已载入 ${r.count} 人工资条，请到「工资条发送」核对并发送`
     emit('loaded',r.month)
   } catch (e: any) {
     error.value = e.message

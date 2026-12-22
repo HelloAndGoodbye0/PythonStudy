@@ -52,7 +52,7 @@ function deleteEmployee(){
     data.value=await api.deleteContact(target.person.id,data.value.revision,target.impact.batchRevision)
     page.value=Math.max(1,Math.min(page.value,Math.ceil(filtered.value.length/size)))
     deletion.value?.close()
-    message.value='已删除 '+target.person.name+' 的员工档案。'+(target.impact.count?'请回到工资发送核对收件人。':'')
+    message.value='已删除 '+target.person.name+' 的员工档案。'+(target.impact.count?'请回到工资条发送核对收件人。':'')
     emit('changed')
   })
 }
