@@ -523,7 +523,8 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   assert.equal((await call(path)).period.punches.length,0)
   let v=await file(0,preview.token)
   assert.equal(v.period.importedPeople,1)
-  assert.equal((await file(1)).added,2)
+  assert.equal(v.period.version,0)
+  assert.equal((await file(0)).added,2)
   const act=async(action,body={},status=200)=>{
     const res=await call(path,{version:v.period.version,action,...body},status)
     if(status===200)v=res

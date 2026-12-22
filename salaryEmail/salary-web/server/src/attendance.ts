@@ -110,10 +110,10 @@ function view(raw: Period) {
     mapping: store.attendanceMapping(),
   }
 }
-function save(key: string, p: Period, action: string, mapping?: Record<string, string>) {
+function save(key: string, p: Period, action: string, mapping?: Record<string, string>, bump = false) {
   ensure((store.attendance(key)?.version ?? 0) === p.version, '考勤数据已更新，请刷新后重试')
   p.events.unshift({ time: new Date().toISOString(), action })
-  p.version++
+  if (bump) p.version++
   store.saveAttendance(key, p, mapping)
 }
 function rules(r: Shift) {
@@ -310,7 +310,7 @@ export function registerAttendance(
     ensure(req.body.version === p.version, '数据已更新，请刷新后重试')
     ensure(!p.locked || req.body.action === 'unlock', '月份已锁定，请先解锁')
     const action = change(p, req.body)
-    save(req.params.key, p, action)
+    save(req.params.key, p, action, undefined, req.body.action === 'lock')
     res.json(view(p))
   })
 }
