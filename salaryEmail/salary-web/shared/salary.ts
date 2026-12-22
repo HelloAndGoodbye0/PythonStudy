@@ -279,3 +279,14 @@ export function calculateRow(input: {
   ]
   return { items, grossCents, deductionCents, netCents }
 }
+
+export function splitItems(row: PayrollRow) {
+  const items = row.items
+  const grossAt = items.findIndex((i) => i.key === '应发合计')
+  const deductAt = items.findIndex((i) => i.key === '减')
+  const deductEnd = items.findIndex((i) => i.key === '扣款合计')
+  const skip = new Set(['工号', '姓名', '部门'])
+  const income = (grossAt > 0 ? items.slice(0, grossAt) : items).filter((i) => !skip.has(i.key))
+  const deduction = deductAt >= 0 && deductEnd > deductAt ? items.slice(deductAt + 1, deductEnd) : []
+  return { income, deduction }
+}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, req } from '../api'
-import { profileFor, METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
+import { splitItems, profileFor, METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
@@ -55,15 +55,24 @@ const editor = ref<{ contact: Contact; profile: SalaryProfile | null; mode: 'cre
 const adjustForm = ref({ employeeId: '', key: '', amount: '', reason: '' })
 const monthRuns = computed(() => runs.value.filter((r) => r.month === month.value))
 
-function splitItems(row: PayrollRow) {
-  const items = row.items
-  const grossAt = items.findIndex((i) => i.key === '应发合计')
-  const deductAt = items.findIndex((i) => i.key === '减')
-  const deductEnd = items.findIndex((i) => i.key === '扣款合计')
-  const skip = new Set(['工号', '姓名', '部门'])
-  const income = (grossAt > 0 ? items.slice(0, grossAt) : items).filter((i) => !skip.has(i.key))
-  const deduction = deductAt >= 0 && deductEnd > deductAt ? items.slice(deductAt + 1, deductEnd) : []
-  return { income, deduction }
+const exporting=ref('')
+async function exportExcel(period:PayrollRun, employee?:PayrollRow){
+  if(exporting.value || busy.value)return
+  exporting.value=period.id
+  error.value=''
+  try{
+    const query=new URLSearchParams({updatedAt:period.updatedAt})
+    if(employee)query.set('employeeId',employee.employeeId)
+    const res=await fetch('/api/payroll/runs/'+encodeURIComponent(period.id)+'/export?'+query)
+    if(!res.ok)throw Error((await res.json().catch(()=>null))?.error||'导出失败，请刷新后重试')
+    const url=URL.createObjectURL(await res.blob())
+    const link=document.createElement('a')
+    link.href=url
+    link.download=[period.month,'工资条','V'+period.version,period.status==='locked'?'已锁定':'草稿',employee?.empNo].filter(Boolean).join('-')+'.xlsx'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),30000)
+  }catch(e:any){error.value=e.message}
+  finally{exporting.value=''}
 }
 const groups=computed(()=>{
   if(!selected.value)return []
@@ -521,6 +530,7 @@ onMounted(async()=>{
               <small>来源出勤 V{{ run.source.version }} · 锁定于 {{ new Date(run.source.locked).toLocaleString('zh-CN') }}</small>
             </div>
             <div class="run-actions">
+              <button class="btn" :disabled="busy||!!exporting" @click="exportExcel(run)"><Icon name="download" :size="16"/>{{exporting===run.id?'导出中…':'导出 Excel'}}</button>
               <span v-if="run.blocked">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy" @click="lock">锁定工资条</button>
               <button v-else class="btn primary" :disabled="busy" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
             </div>
@@ -581,6 +591,7 @@ onMounted(async()=>{
               <td class="mini muted">{{ new Date(r.lockedAt || r.updatedAt).toLocaleString('zh-CN') }}</td>
               <td class="actions">
                 <button class="text-btn" @click="openRun(r.id)">查看</button>
+                <button class="text-btn" :disabled="busy||!!exporting" @click="exportExcel(r)">{{exporting===r.id?'导出中…':'导出 Excel'}}</button>
                 <span v-if="r.blocked">{{r.blocked}}</span><button v-else-if="r.status === 'locked'" class="text-btn" @click="run = r; use()">发送</button>
               </td>
             </tr>
@@ -645,6 +656,7 @@ onMounted(async()=>{
         <footer>
           <button class="btn sm" :disabled="busy||index<=0" @click="showSlip(run.rows[index-1].employeeId)">上一位</button>
           <span>{{index+1}} / {{run.rows.length}}</span>
+          <button class="btn sm" :disabled="busy||!!exporting" @click="exportExcel(run,selected)">{{exporting?'导出中…':'导出个人 Excel'}}</button>
           <button class="btn sm" :disabled="busy||index>=run.rows.length-1" @click="showSlip(run.rows[index+1].employeeId)">下一位</button>
         </footer>
       </article>
@@ -699,7 +711,7 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
 .run-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#f7fbfc;border:1px solid #e2e9ee;border-radius:12px;padding:14px 18px;margin-bottom:14px}
 .run-head>b{margin-right:8px}
 .run-head .badge{margin-right:10px}
-.run-actions{display:flex;gap:8px}
+.run-actions{display:flex;gap:8px;flex-wrap:wrap}.slip footer{flex-wrap:wrap}
 .adjust-card{margin-top:18px;padding:20px}
 .adjust-card h3{font-size:16px;margin-bottom:14px}
 .adjust-card .grid-2{gap:14px 16px}

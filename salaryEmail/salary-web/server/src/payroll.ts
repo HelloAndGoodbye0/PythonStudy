@@ -1,3 +1,4 @@
+import { payrollWorkbook } from './payrollWorkbook'
 import { sourceIssue } from './payrollSource'
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
@@ -253,6 +254,24 @@ export function registerPayroll(app: Express) {
     }
     store.savePayrollRun(run)
     res.json({ ...run, reused: false })
+  })
+
+  app.get('/api/payroll/runs/:id/export', async (req, res, next) => {
+    try {
+      const run = store.payrollRun(req.params.id)
+      if (!run) return res.status(404).json({ error: '工资条不存在' })
+      if (req.query.updatedAt !== undefined && req.query.updatedAt !== run.updatedAt)
+        return res.status(409).json({ error: '工资条已更新，请刷新后重新导出' })
+      const id = req.query.employeeId
+      const rows = id === undefined ? run.rows : run.rows.filter(row => row.employeeId === id)
+      if (!rows.length) return res.status(404).json({ error: '没有可导出的员工工资条' })
+      const bytes = await payrollWorkbook({ ...run, blocked: sourceIssue(run) }, rows)
+      res.set('Cache-Control', 'private, no-store')
+        .attachment('payroll-' + run.month + '-V' + run.version + '-' + run.status + '.xlsx')
+        .send(Buffer.from(bytes))
+    } catch (error) {
+      next(error)
+    }
   })
 
   app.get('/api/payroll/runs/:id', (req, res) => {

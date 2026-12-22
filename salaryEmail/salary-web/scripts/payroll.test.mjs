@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -152,6 +153,23 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     reason: '月度考核',
   })
   const adjusted = await call('payroll/runs/' + generated.id)
+  const exportPath = 'payroll/runs/' + generated.id + '/export'
+  async function download(query = '') {
+    const response = await fetch(base + exportPath + query, { headers: { cookie } })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    const book = new ExcelJS.Workbook()
+    await book.xlsx.load(Buffer.from(await response.arrayBuffer()))
+    return book.getWorksheet('工资明细')
+  }
+  const draftSheet = await download('?updatedAt=' + encodeURIComponent(adjusted.updatedAt))
+  assert.match(draftSheet.getCell('A1').value, /2026-11.*草稿/)
+  const exported = key => draftSheet.getRow(4).getCell(draftSheet.getRow(3).values.indexOf(key)).value
+  assert.equal(exported('绩效奖金'), 500)
+  assert.equal(exported('养老保险'), 400)
+  assert.equal(exported('实发总计'), 8000)
+  await call(exportPath+'?employeeId=missing',undefined,404)
+  await call(exportPath+'?updatedAt=old',undefined,409)
   assert.equal(adjusted.rows[0].net, '8000.00')
 
   const refreshed = await call('payroll/generate', { month: '2026-11' })
@@ -250,6 +268,10 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   )
 
   await call('payroll/runs/' + generated.id + '/lock', {})
+  const individual = await download('?employeeId=' + encodeURIComponent(contact.id))
+  assert.match(individual.getCell('A1').value, /已锁定/)
+  assert.equal(individual.getCell('A4').value, 'P001')
+  assert.equal(individual.rowCount, 4)
   assert.equal((await call('payroll/runs/' + generated.id)).status, 'locked')
   await call(
     'payroll/runs/' + generated.id + '/adjust',
@@ -363,6 +385,7 @@ test('角色限制在服务端执行', async () => {
   await call('contacts')
   await call('payroll/runs', undefined, 403)
   await call('payroll/progress',undefined,403)
+  await call('payroll/runs/unknown/export',undefined,403)
   await call('logs', undefined, 403)
   await call('auth/login', { password: 'finance-test' })
   await call('payroll/runs')
@@ -474,4 +497,19 @@ test('比例扣款必须使用个人基数，未配置时不取基本工资兜�
     attendance:{expected:20,present:10,worked:4800,absent:0,pending:0},standardMinutes:480,adjustments:[]})
   for(const method of ['fixed','hours','days','daily','hourly'])assert.equal(calc(method,500000).deductionCents,40000)
   assert.throws(()=>calc('fixed'),/个人基数/)
+})
+
+test('工资表导出合并不同员工的动态列，收入扣款同名时各自合计', async () => {
+  const { payrollWorkbook } = await import('../server/src/payrollWorkbook.ts')
+  const row = (empNo, key) => ({
+    empNo, name:'测试', department:'财务', gross:'100.00', deduction:'5.00', net:'95.00',
+    items:[{key,value:'100.00'},{key:'应发合计'},{key:'减'},{key:'津贴',value:'5.00'},{key:'扣款合计'}],
+  })
+  const rows = [row('001','津贴'),row('002','补助')]
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(await payrollWorkbook({month:'2026-11',version:1,status:'draft'},rows))
+  const sheet=book.worksheets[0]
+  assert.equal(sheet.getCell('A4').value,'001')
+  assert.deepEqual(sheet.getRow(5).values.slice(4),[0,100,100,5,5,95])
+  assert.deepEqual(sheet.getRow(6).values.slice(4),[100,100,200,10,10,190])
 })
