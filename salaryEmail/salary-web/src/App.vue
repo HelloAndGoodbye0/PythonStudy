@@ -148,7 +148,10 @@ function navigate(id:Tab){
   if(role.value!=='admin' && ['settings','history'].includes(id)){notify('请联系管理员处理','err');return}
   tab.value=id
   if(id==='send')returnToSend.value=false
-  if(id==='send'&&!sendIds.value.length&&!dirty.value)loadEmployees().catch(e=>notify(e.message,'err'))
+  if(id==='send'&&!sendIds.value.length&&!dirty.value){
+    check.value=null
+    loadEmployees().catch(e=>notify(e.message,'err'))
+  }
   if(id==='logs') loadLogs().catch(e=>notify(e.message,'err'))
   window.scrollTo(0,0)
 }
@@ -172,8 +175,11 @@ function notify(text: string, kind: 'ok' | 'err' = 'ok') {
   setTimeout(() => (toasts.value = toasts.value.filter((t) => t.id !== id)), 3500)
 }
 
+let employeeRequest=0
 async function loadEmployees() {
+  const request=++employeeRequest
   const r = await api.employees()
+  if(request!==employeeRequest)return
   if(batch.value?.revision!==r.meta.batch?.revision){
     check.value=null
     autoSelect.value=true
@@ -191,7 +197,7 @@ async function loadEmployees() {
   bcc.value = r.meta.bcc
   checkVersion.value++
   source.value = r.meta.source
-  selected.value = selected.value.filter((id) => r.employees.some((e) => e.id === id))
+  selected.value = selected.value.filter((id) => r.employees.some((e) => e.id === id && e.valid && (!e.lastStatus||e.lastStatus==="failed")))
 }
 
 async function loadLogs() {
@@ -205,13 +211,17 @@ async function boot() {
     needPassword.value = st.needPassword
     loggedIn.value = st.loggedIn
     role.value=st.role||'admin'
-    if(role.value==='hr'){tab.value='contacts';return}
+    if(role.value==='hr'){
+      workMonth.value=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
+      tab.value='contacts'
+      return
+    }
     tab.value='home'
     if (!st.needPassword || st.loggedIn){
       const current=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
       const progress=await api.payrollProgress().catch(()=>[])
       workMonth.value=progress.find(m=>m.month<=current&&(!m.total||m.sent<m.total))?.month||current
-      await Promise.all([loadEmployees(), loadLogs()])
+      await loadEmployees()
     }
   } catch (e: any) {
     notify(e.message || '初始化失败', 'err')
@@ -222,6 +232,14 @@ async function boot() {
 
 onMounted(boot)
 
+function openLoadedPayroll(month:string){
+  workMonth.value=month
+  dirty.value=false
+  step(1)
+  batch.value=null
+  navigate('send')
+  notify('工资条已载入，请核对后发送')
+}
 function onPayrollPicked(r: { month: string; version: number; count: number }) {
   targetRun.value=''
   workMonth.value=r.month
@@ -304,6 +322,9 @@ async function onSent() {
 
 async function doLogout() {
   await api.logout()
+  employeeRequest++
+  targetRun.value=profileTarget.value=''
+  selected.value=[]
   batch.value = null
   sendIds.value = []
   previewId.value = null
@@ -360,7 +381,7 @@ async function doLogout() {
         <span v-for="(label,i) in ['选择工资条','核对并发送','发送结果']" :key="label" :aria-current="visibleStage===i+1?'step':undefined" :class="{current:visibleStage===i+1,finished:visibleStage>i+1}"><i>{{visibleStage>i+1?'✓':i+1}}</i>{{label}}</span>
       </div>
       <template v-if="stage<=3">
-      <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>还没设置发件邮箱。可以先选择工资条、预览和模拟，正式发送前再配置。<button class="text-btn" @click="openSettings">去设置邮箱 →</button></div>
+      <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>还没设置发件邮箱。可以先选择工资条、预览和模拟，正式发送前再配置。<button v-if="role==='admin'" class="text-btn" @click="openSettings">去设置邮箱 →</button><span v-else>请联系管理员配置。</span></div>
       <template v-if="stage===1">
         <div v-if="batch&&(!targetRun||targetRun===batch.payrollId)" class="guide-line">
           <div><b>当前待发送：{{batch.month}} · {{batch.type}} · V{{batch.version}}</b>
@@ -397,7 +418,7 @@ async function doLogout() {
         <button class="btn sm" @click="step(1)">← 重新选择工资条</button>
         <b>{{source}}</b><span class="spacer"/>
         <button class="text-btn" @click="assist('contacts')">员工管理</button>
-        <button class="text-btn" @click="editTemplate">编辑工资条模板</button>
+        <button v-if="role==='admin'" class="text-btn" @click="editTemplate">编辑工资条模板</button>
       </div>
       <section class="card batch">
         <div class="toolbar">
@@ -459,7 +480,7 @@ async function doLogout() {
       </details>
       </template>
       </template>
-    <SendDialog
+    <SendDialog :can-configure="role==='admin'"
       v-if="sendIds.length && batch"
       :batch="batch" :bcc="bcc" :smtp-ready="smtpReady"
       @settings="openSettings"
@@ -479,7 +500,7 @@ async function doLogout() {
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
-    <PayrollPanel :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="workMonth=$event; step(2); navigate('send'); notify('工资条已载入，请核对后发送')" />
+    <PayrollPanel :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <ContactsPanel :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" v-else-if="tab === 'contacts'" @changed="role!=='hr' && loadEmployees()"  />
     <SettingsPanel
       v-else

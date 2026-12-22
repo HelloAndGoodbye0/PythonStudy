@@ -9,8 +9,8 @@ import InsuranceSettings from './InsuranceSettings.vue'
 import {applyPolicy,policyFor,type Policy} from '../../shared/insurance'
 const policies=ref<Policy[]>([])
 function previewDeductions(p:SalaryProfile){
- const current=new Date(Date.now()+28800000).toISOString().slice(0,7)
- return applyPolicy(p,policyFor(policies.value,p.effectiveFrom>current?p.effectiveFrom:current))
+ try{return applyPolicy(p,policyFor(policies.value,month.value))}
+ catch{return null}
 }
 import Icon from './Icon.vue'
 
@@ -27,7 +27,7 @@ const page=ref<Page>(props.target?'profiles':'generate')
 const month = ref('')
 const run = ref<PayrollRun | null>(null)
 const attendance = ref<AttendanceView | null>(null)
-const emit = defineEmits<{ (e: 'loaded',month:string): void; (e:'month',month:string):void }>()
+const emit = defineEmits<{ (e:'attendance'):void; (e: 'loaded',month:string): void; (e:'month',month:string):void }>()
 
 const yuan = (cents: number) => (cents / 100).toFixed(2)
 const displayYuan=(value:string)=>Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
@@ -71,15 +71,18 @@ const groups=computed(()=>{
   return [{title:'收入明细',items:income},{title:'扣款明细',items:deduction}]
 })
 function profileOf(contact: { id: string }) {
-  return profileFor(profiles.value,contact.id)
+  return profileFor(profiles.value,contact.id,month.value)
 }
 function deductionTotal(p:SalaryProfile){
   const items=previewDeductions(p)
+  if(!items)return '需核对个人例外'
   if(items.some(d=>d.mode==='baseRate'&&!d.personalBaseCents))return '待补个人基数'
   return money(items.reduce((n,d)=>n+deductionAmountCents(d),0))
 }
 function deductionDetail(p:SalaryProfile){
-  return previewDeductions(p).map(d=>{
+  const items=previewDeductions(p)
+  if(!items)return '公司项目计算方式已变更，请编辑个人例外'
+  return items.map(d=>{
     if(d.mode==='baseRate'&&!d.personalBaseCents)return d.key+' 待补个人基数'
     const basis=d.mode==='baseRate'?'（个人基数 '+money(d.personalBaseCents!)+' 元 × '+d.rate+'%）':''
     return d.key+' '+money(deductionAmountCents(d))+' 元'+basis
@@ -133,6 +136,7 @@ const readyToGenerate = computed(() => !!month.value && !!attendance.value?.peri
 
 watch([query, department, status], () => (pageNo.value = 1))
 watch(month, () => {
+ pageNo.value=1
  if(month.value)emit('month',month.value)
  if(run.value?.month!==month.value)run.value=latestRun()
  adjustForm.value={employeeId:'',key:'',amount:'',reason:''}
@@ -145,16 +149,21 @@ async function loadAttendance() {
     attendance.value = null
     return
   }
+  const target=month.value
   try {
     attendance.value=null
-    const target=month.value
     const value=await req<AttendanceView>('/api/attendance/'+target)
     if(target===month.value)attendance.value=value
   } catch {
-    attendance.value = null
+    if(target===month.value)attendance.value = null
   }
 }
 
+function changeProfileMonth(event:Event){
+  const input=event.target as HTMLInputElement
+  if(input.value&&input.validity.valid)month.value=input.value
+  else input.value=month.value
+}
 function latestRun(){
   return [...monthRuns.value].sort((a,b)=>b.version-a.version)[0]??null
 }
@@ -179,10 +188,11 @@ async function load() {
     months.value = c.months
     runs.value = m.runs
     contacts.value = r.contacts
+    const refreshAttendance=!!month.value
     if(!month.value)month.value=props.initialMonth||months.value[0]||''
     run.value=latestRun()
     if (!newFor.value && r.contacts.length) newFor.value = r.contacts[0].id
-    await loadAttendance()
+    if(refreshAttendance)await loadAttendance()
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -209,7 +219,7 @@ async function saveProfile(body: Record<string, unknown>) {
     const target = editor.value.contact
     editor.value = null
     profiles.value = (await api.payrollProfiles()).profiles
-    message.value = `已保存 ${target.name} 的薪资档案，请到「月度工资核算」重新生成工资条`
+    message.value = `已保存 ${target.name} 的薪资档案。已有草稿需重新核算后生效`
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -284,6 +294,7 @@ async function adjust(inSlip=false) {
     const entry=inSlip?{...inlineAdjustment.value,employeeId:selectedId.value}:adjustForm.value
     await api.adjustPayroll(run.value.id, entry)
     run.value = await api.payrollRun(run.value.id)
+    runs.value=runs.value.map(r=>r.id===run.value?.id?run.value:r)
     if(inSlip)inlineAdjustment.value={key:'',amount:'',reason:''}
     else adjustForm.value = { employeeId: '', key: '', amount: '', reason: '' }
     message.value = '调整已保存，工资条已重新计算'
@@ -301,6 +312,7 @@ async function removeAdjustment(row: PayrollRow, key: string) {
   try {
     await api.removePayrollAdjustment(run.value.id, { employeeId: row.employeeId, key })
     run.value = await api.payrollRun(run.value.id)
+    runs.value=runs.value.map(r=>r.id===run.value?.id?run.value:r)
     message.value = '调整项已撤销，工资条已重新计算'
   } catch (e: any) {
     error.value = e.message
@@ -354,6 +366,7 @@ onMounted(async()=>{
       <span class="spacer" />
       <button class="btn sm" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
       <template v-if="page === 'profiles'">
+        <label>档案月份 <input type="month" :value="month" min="2000-01" max="2099-12" @change="changeProfileMonth" /></label>
         <select v-model="newFor" class="new-employee" aria-label="选择新增薪资档案的员工">
           <option value="">选择员工…</option>
           <option v-for="c in contacts" :key="c.id" :value="c.id">{{ c.name }} · {{ c.empNo }}</option>
@@ -421,7 +434,7 @@ onMounted(async()=>{
                   </td>
                 </template>
                 <template v-else>
-                  <td colspan="5" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
+                  <td colspan="5" class="unit muted">{{month}} 暂无生效档案</td>
                   <td class="state" data-label="状态"><span class="badge warn">待设置</span></td>
                   <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button><button class="text-btn" @click="toggleHistory(c)">历史</button></td>
                 </template>
@@ -456,12 +469,12 @@ onMounted(async()=>{
       <p class="mini muted tip">每位员工维护一份薪资档案；修改后到「月度工资核算」重新生成工资条，即按最新档案计算。「历史」可查看历次修改记录，已生成的历史工资条保留各自快照。</p>
     </template>
 
-    <InsuranceSettings v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>
+    <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>
     <template v-else-if="page === 'generate'">
       <div class="guide-line">
         <div>
           <b>选择已锁定出勤数据的月份，系统按薪资档案计算工资条</b>
-          <p>出勤数据由「考勤管理」锁定产生；缺少薪资档案的员工会被拦下，建档后再生成。</p>
+          <p>缺少档案时可直接补齐。修改档案或公司扣款后，请重新核算草稿。</p>
         </div>
         <label class="month-pick">工资月份
           <select v-model="month">
@@ -480,7 +493,7 @@ onMounted(async()=>{
           <button disabled><i><Icon name="calendar" :size="22" /></i><span>来源出勤<strong>{{ attendance?.period.locked ? 'V' + attendance.period.version : '未锁定' }}</strong></span></button>
         </div>
         <div v-if="!attendance?.period.locked" class="alerts">
-          该月出勤数据尚未锁定，请先在「考勤管理」核对异常并锁定。
+          该月出勤数据尚未锁定，请先核对异常并锁定。<button class="text-btn" @click="emit('attendance')">查看本月考勤 →</button>
         </div>
         <div v-else-if="missingProfiles.length" class="alerts">
           以下员工缺少 {{ month }} 可用的薪资档案，请先建档：
@@ -493,14 +506,14 @@ onMounted(async()=>{
             出勤 V{{ attendance.period.version }} · 锁定于 {{ attendance.period.locked ? new Date(attendance.period.locked).toLocaleString('zh-CN') : '—' }}
           </span>
           <span class="spacer" />
-          <button v-if="monthRuns.some(r=>r.status==='locked')" class="btn" :disabled="busy || !readyToGenerate" @click="generate(true)">生成新版本</button>
-          <button v-if="!run||run.blocked" class="btn primary" :disabled="busy || !readyToGenerate" @click="generate(false)">
-            <Icon name="wallet" :size="16" />根据出勤生成工资条
+          <button v-if="run?.status==='locked'" class="btn" :disabled="busy || !readyToGenerate" @click="generate(true)">生成新版本</button>
+          <button v-if="!run||run.status==='draft'" class="btn" :class="{primary:!run||run.blocked}" :disabled="busy || !readyToGenerate" @click="generate(false)">
+            <Icon name="wallet" :size="16" />{{run?'重新核算草稿':'根据出勤生成工资条'}}
           </button>
         </div>
 
-        <div v-if="!run" class="empty">核对上方出勤数据后，点击「根据出勤生成工资条」。</div>
-        <template v-else>
+        <div v-if="!run&&readyToGenerate" class="empty">核对上方出勤数据后，点击「根据出勤生成工资条」。</div>
+        <template v-if="run">
           <div class="run-head">
             <div>
               <b>{{ run.month }} · 第 {{ run.version }} 版</b>

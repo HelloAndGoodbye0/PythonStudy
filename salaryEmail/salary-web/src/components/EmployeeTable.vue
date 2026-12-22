@@ -84,9 +84,9 @@ const selectedCount = computed(() => props.selected.length)
   <div class="card roster" id="roster">
     <div class="guide-line">
       <div><b>核对收件人</b>
-      <p>只发给几个人，请勾选姓名左侧的方框。批量选择只包含当前筛选范围内尚未发送的员工。更改筛选会清空选择。</p>
+      <p>首次载入默认勾选待发送员工。只发给少数人时，请先清空选择。更改筛选会清空选择，全选包含当前列表中失败的员工。</p>
       <p>想先看工资条？点击员工右侧的「预览 / 测试」。</p></div>
-      <button v-if="pending.length" class="btn" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送（{{pending.length}} 人）</button>
+      <button v-if="pending.length && !pending.every(e=>selectedSet.has(e.id))" class="btn" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送（{{pending.length}} 人）</button>
     </div>
     <div class="panel-head">
       <h3>选择员工 <span class="count">{{filtered.length}}</span></h3>
@@ -175,6 +175,7 @@ const selectedCount = computed(() => props.selected.length)
               <div class="row-actions">
                 <button class="btn sm" @click="emit('preview', e.id)">预览 / 测试</button>
                 <button class="btn sm" v-if="eligible(e)" :disabled="busy" @click="emit('send-one', e.id)">单独核对</button>
+                <button class="btn sm" v-if="e.valid&&e.lastStatus==='success'" :disabled="busy" @click="emit('send-one',e.id)">单独重发核对</button>
                 <button class="btn sm" @click="emit('bind', e.id)">{{e.valid?'改邮箱':'补邮箱'}}</button>
               </div>
             </td>

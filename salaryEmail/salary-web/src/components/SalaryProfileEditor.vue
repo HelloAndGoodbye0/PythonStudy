@@ -119,6 +119,7 @@ const errors = computed(() => {
     })
   deductions.value.forEach((d, i) => {
     if (!d.key.trim()) out['deduction-key-' + i] = '请填写扣款名称'
+    else if(managed(d.key)&&!props.profile?.deductions.some(old=>old.key===d.key.trim()))out['deduction-key-'+i]='公司已设置该项目，请在个人例外中调整'
     if (d.mode === 'baseRate') {
       try { personalBase(d.base) } catch { out['deduction-base-' + i]='请填写大于零的个人基数，最多两位小数' }
       const rate = Number(d.rate)
@@ -140,7 +141,10 @@ const errors = computed(() => {
 })
 const companyTotal=computed(()=>{
   const rules=policy.value?.rules??[]
-  if(rules.some(incompatible))return null
+  if(rules.some(incompatible)||rules.some(r=>{
+    const rule=override(r.key)
+    return rule&&!rule.skip&&[rule.base,rule.rate,rule.amount].some(v=>v!==undefined&&(!Number.isFinite(v)||v<0))
+  }))return null
   return rules.reduce((sum,r)=>sum+Math.round(Number(previewFee(r))*100),0)
 })
 const estimate=computed(()=>{

@@ -7,6 +7,7 @@ import type { CheckReport, EmployeeSummary, JobStatus } from '../../shared/types
 const props = defineProps<{
   batch: Batch
   bcc: string
+  canConfigure:boolean
   smtpReady: boolean
   ids: string[]
   employees: EmployeeSummary[]
@@ -145,7 +146,7 @@ async function cancel() {
               />我确认要重复发送给这些员工</label
             >
           </div>
-          <p v-if="!smtpReady" class="alerts">尚未配置发件邮箱及授权码，请先到邮件设置中填写。</p>
+          <p v-if="!smtpReady" class="alerts">尚未配置发件邮箱及授权码，{{canConfigure?'请先到邮件设置中填写':'请联系管理员配置'}}。</p>
           <p v-if="unresolved" class="alerts">所选人员中有发送中或结果未知的记录，请返回核实后再发送。</p>
           <p v-if="!report && !failure">正在检查整张工资表…</p>
           <div v-if="report?.issues.length" class="alerts">
@@ -177,8 +178,8 @@ async function cancel() {
           <button v-if="unresolved||failure||report?.ok===false" class="btn" :disabled="submitting" @click="emit('fix')">返回检查数据</button>
           <span class="spacer" />
           <button class="btn" :disabled="!ready" @click="start(true)">模拟发送（不发邮件）</button>
-          <button v-if="!smtpReady" class="btn primary" @click="emit('settings')">去设置邮箱</button>
-          <button v-else class="btn primary" :disabled="!canStart" @click="start(false)">
+          <button v-if="!smtpReady&&canConfigure" class="btn primary" @click="emit('settings')">去设置邮箱</button>
+          <button v-else-if="smtpReady" class="btn primary" :disabled="!canStart" @click="start(false)">
             {{ submitting ? '正在准备…' : '正式发送给 ' + outgoing.length + ' 人' }}
           </button>
         </template>

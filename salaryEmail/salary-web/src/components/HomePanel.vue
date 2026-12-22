@@ -149,7 +149,7 @@ const steps = computed(() => {
       title: '导入并锁定考勤',
       icon: 'clock',
       tab: 'attendance' as const,
-      action: !p?.punches.length ? '导入打卡记录' : a?.pending ? '核对异常' : '查看月度汇总',
+      action: p?.locked ? '查看月度汇总' : !p?.punches.length ? '导入打卡记录' : a?.pending ? '核对异常' : '查看月度汇总',
       detail: attDetail,
       ...att,
     },

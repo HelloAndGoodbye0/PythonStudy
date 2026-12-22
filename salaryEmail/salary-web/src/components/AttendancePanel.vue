@@ -131,7 +131,7 @@ async function switchImportMonth(target: string) {
 }
 onMounted(async()=>{
   await load()
-  if(props.guided && p.value?.punches.length)go(!p.value.locked && a.value?.pending ? 3 : 4)
+  if(props.guided && (p.value?.locked || p.value?.punches.length))go(!p.value.locked && a.value?.pending ? 3 : 4)
 })
 async function save(body: Record<string, unknown>,advance=false) {
   if (!p.value || busy.value) return
