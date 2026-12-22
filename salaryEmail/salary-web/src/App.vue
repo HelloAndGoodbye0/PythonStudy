@@ -100,6 +100,7 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 
 const role=ref('admin')
+const workMonth=ref(new Date(Date.now()+8*3600000).toISOString().slice(0,7))
 const sections = [
   {id:'home',title:'工作台',icon:'home'},
   {id:'contacts',title:'员工管理',icon:'users'},
@@ -326,7 +327,7 @@ async function doLogout() {
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
       <button class="btn" @click="navigate('send')">← 返回工资发送</button>
     </div>
-    <HomePanel v-if="tab === 'home'" @navigate="navigate($event)" />
+    <HomePanel v-model:month="workMonth" v-if="tab === 'home'" @navigate="navigate($event)" />
     <template v-else-if="tab === 'send'">
       <div class="walk" aria-label="工资发送步骤">
         <span v-for="(label,i) in ['选择工资条','检查数据','选择员工','确认发送','查看结果']" :key="label" :aria-current="stage===i+1?'step':undefined" :class="{current:stage===i+1,finished:stage>i+1}"><i>{{stage>i+1?'✓':i+1}}</i>{{label}}</span>
@@ -458,8 +459,8 @@ async function doLogout() {
 
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
-    <AttendancePanel :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
-    <PayrollPanel v-else-if="tab === 'payroll'" @loaded="step(2); loadEmployees(); notify('工资条已载入，请核对后发送')" />
+    <AttendancePanel :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
+    <PayrollPanel :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="step(2); loadEmployees(); notify('工资条已载入，请核对后发送')" />
     <ContactsPanel :readonly="role==='finance'" v-else-if="tab === 'contacts'" @changed="role!=='hr' && loadEmployees()"  />
     <SettingsPanel
       v-else

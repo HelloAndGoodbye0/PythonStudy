@@ -5,6 +5,13 @@ import { profileFor, METHODS, deductionAmountCents, type PayrollRow, type Payrol
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
+import InsuranceSettings from './InsuranceSettings.vue'
+import {applyPolicy,policyFor,type Policy} from '../../shared/insurance'
+const policies=ref<Policy[]>([])
+function previewDeductions(p:SalaryProfile){
+ const current=new Date(Date.now()+28800000).toISOString().slice(0,7)
+ return applyPolicy(p,policyFor(policies.value,p.effectiveFrom>current?p.effectiveFrom:current))
+}
 import Icon from './Icon.vue'
 
 type Page = 'profiles' | 'generate' | 'history'
@@ -16,6 +23,7 @@ const profiles = ref<SalaryProfile[]>([])
 const contacts = ref<Contact[]>([])
 const months = ref<string[]>([])
 const runs = ref<PayrollRun[]>([])
+const props=defineProps<{initialMonth?:string}>()
 const month = ref('')
 const run = ref<PayrollRun | null>(null)
 const attendance = ref<AttendanceView | null>(null)
@@ -55,10 +63,10 @@ function profileOf(contact: { id: string }) {
   return profileFor(profiles.value,contact.id)
 }
 function deductionTotal(p: SalaryProfile) {
-  return (p.deductions ?? []).reduce((n, d) => n + deductionAmountCents(p.baseCents, d), 0)
+  return previewDeductions(p).reduce((n, d) => n + deductionAmountCents(p.baseCents, d), 0)
 }
 function deductionDetail(p: SalaryProfile) {
-  return (p.deductions ?? [])
+  return previewDeductions(p)
     .filter((d) => d.key && deductionAmountCents(p.baseCents, d) > 0)
     .map((d) => {
       const value = money(deductionAmountCents(p.baseCents, d))
@@ -139,17 +147,18 @@ async function load() {
   busy.value = true
   error.value = message.value = ''
   try {
-    const [p, c, m, r] = await Promise.all([
+    const [p, c, m, r, insurance] = await Promise.all([
       api.payrollProfiles(),
       api.payrollMonths(),
       api.payrollRuns(),
-      api.contacts(),
+      api.contacts(),req<Policy[]>("/api/payroll/insurance"),
     ])
+    policies.value=insurance
     profiles.value = p.profiles
     months.value = c.months
     runs.value = m.runs
     contacts.value = r.contacts
-    if (!month.value && months.value.length) month.value = months.value[0]
+    if (!month.value && months.value.length) month.value = props.initialMonth && months.value.includes(props.initialMonth)?props.initialMonth:months.value[0]
     if (!newFor.value && r.contacts.length) newFor.value = r.contacts[0].id
     await loadAttendance()
   } catch (e: any) {
@@ -338,6 +347,7 @@ onMounted(load)
     <div v-if="message" class="notice" role="status" style="margin-top:14px">{{ message }}</div>
 
     <template v-if="page === 'profiles'">
+      <InsuranceSettings v-model="policies"/>
       <div class="metrics payroll-metrics">
         <button disabled><i><Icon name="users" :size="22" /></i><span>员工总数<strong>{{ contacts.length }}<small>人</small></strong></span></button>
         <button disabled class="success"><i><Icon name="wallet" :size="22" /></i><span>已建档案<strong>{{ tabs[1].count }}<small>人</small></strong></span></button>
@@ -512,6 +522,7 @@ onMounted(load)
                           <span v-else class="mini muted">无收入项目</span>
                         </section>
                         <section class="breakdown-group">
+                          <p v-for="d in row.profile.deductions.filter(d=>d.contribution)" :key="d.key" class="mini muted">{{d.key}} · {{d.contribution?.personal?'个人':'公司'}} · {{d.contribution?.base}} 元 × {{d.contribution?.rate}}%</p>
                           <h4>扣款明细 <small>{{ breakdowns.get(row.employeeId)?.deduction.length || 0 }} 项</small></h4>
                           <div v-if="breakdowns.get(row.employeeId)?.deduction.length" class="detail-grid">
                             <div
@@ -583,7 +594,7 @@ onMounted(load)
       </div>
     </template>
 
-    <SalaryProfileEditor v-if="editor" :contact="editor.contact" :profile="editor.profile" :mode="editor.mode"
+    <SalaryProfileEditor :policies="policies" v-if="editor" :contact="editor.contact" :profile="editor.profile" :mode="editor.mode"
       :default-month="month" :busy="busy" :error="error" @save="saveProfile" @cancel="editor = null" @clear-error="error = ''" />
   </section>
 </template>

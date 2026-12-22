@@ -116,6 +116,7 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   CREATE TABLE IF NOT EXISTS audit(time TEXT, actor TEXT, action TEXT, batch TEXT);
   CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS runs(due TEXT PRIMARY KEY, batch TEXT, result TEXT);
+  CREATE TABLE IF NOT EXISTS insurance_policies(month TEXT PRIMARY KEY,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS salary_profiles(
     employee_id TEXT NOT NULL, effective_from TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(employee_id, effective_from)
@@ -492,6 +493,12 @@ export const store = {
       .prepare("SELECT period FROM attendance WHERE json_extract(data,'$.locked') IS NOT NULL ORDER BY period DESC")
       .all()
       .map((r) => String(r.period))
+  },
+  insurancePolicies():import('../../shared/insurance').Policy[]{
+    return sql.prepare('SELECT data FROM insurance_policies ORDER BY month DESC').all().map(r=>JSON.parse(String(r.data)))
+  },
+  saveInsurance(policy:import('../../shared/insurance').Policy){
+    sql.prepare('INSERT OR REPLACE INTO insurance_policies VALUES(?,?)').run(policy.month,JSON.stringify(policy))
   },
   payrollProfiles(): SalaryProfile[] {
     return sql

@@ -5,6 +5,7 @@ export type SalaryMethod = 'fixed' | 'days' | 'hours' | 'daily' | 'hourly'
 export type DeductionMode = 'fixed' | 'baseRate'
 
 export interface SalaryDeduction {
+  contribution?:{base:number;rate:number;personal:boolean}
   key: string
   /** 计算方式：fixed 固定金额；baseRate 基本工资 × 个人比例（缺省按 fixed 兼容旧档案） */
   mode?: DeductionMode
@@ -33,6 +34,7 @@ export interface SalaryIncomeItem {
 
 /** 员工薪资档案：按员工和生效月份维护档案，历次修改保存在历史记录中 */
 export interface SalaryProfile {
+ insurance?:import('./insurance').Rule[]
   employeeId: string
   empNo: string
   name: string
@@ -89,6 +91,7 @@ export interface AdjustmentEvent extends PayrollAdjustment {
   name: string
 }
 export interface PayrollRun {
+ insurancePolicy?:import('./insurance').Policy
   adjustmentsLog?: AdjustmentEvent[]
   excluded?: string[]
   blocked?: string

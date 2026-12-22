@@ -1,4 +1,5 @@
 import { sourceIssue } from './payrollSource'
+import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
 import { minutes } from '../../shared/attendance'
@@ -53,6 +54,7 @@ function parseProfile(body: any): SalaryProfile {
     ensure(amountCents >= 0, '扣款金额不能为负数')
     return { key, mode: 'fixed' as const, amountCents }
   })
+  ensure(new Set(deductions.map((d: { key: string }) => d.key)).size === deductions.length, '扣款名称重复')
   const incomesRaw = Array.isArray(body?.incomes) ? body.incomes : []
   ensure(incomesRaw.length <= 30, '自定义薪资项目最多 30 项')
   const builtinIncomes = ['基本工资', '岗位工资', '津贴', '全勤奖']
@@ -89,6 +91,7 @@ function parseProfile(body: any): SalaryProfile {
     fullAttendanceCents: toCents(body?.fullAttendanceCents ?? body?.fullAttendance ?? 0),
     incomes,
     deductions,
+    insurance: validateRules(body.insurance ?? [], true),
     note: String(body?.note ?? '').slice(0, 200),
     updatedAt: now(),
   }
@@ -140,6 +143,15 @@ function buildRow(
 }
 
 export function registerPayroll(app: Express) {
+  app.get('/api/payroll/insurance', (_req, res) => res.json(store.insurancePolicies()))
+  app.post('/api/payroll/insurance', (req, res) => {
+    const { month, rules, revision } = req.body
+    ensure(typeof month === 'string' && monthPattern.test(month), '请选择生效月份')
+    const current = store.insurancePolicies().find((p) => p.month === month)
+    ensure(current?.revision === revision, '设置已更新，请刷新后重试')
+    store.saveInsurance({ month, rules: validateRules(rules), revision: crypto.randomUUID() })
+    res.json(store.insurancePolicies())
+  })
   app.get('/api/payroll/months', (_req, res) => res.json({ months: store.lockedAttendanceMonths() }))
 
   app.get('/api/payroll/profiles', (_req, res) => res.json({ profiles: store.payrollProfiles() }))
@@ -194,6 +206,7 @@ export function registerPayroll(app: Express) {
       )
     const excludedNames = excluded.map((c) => c.empNo + ' ' + c.name)
     const profiles = store.payrollProfiles()
+    const insurancePolicy = policyFor(store.insurancePolicies(), month)
     const standard = standardMinutes(period)
     const rows: PayrollRow[] = period.snapshot!.summary.map((a) => {
       ensure(a.expected > 0, a.name + ' 应出勤为零，请核对在岗区间和日历')
@@ -202,12 +215,19 @@ export function registerPayroll(app: Express) {
       const previous = draft?.rows.find((r) => r.employeeId === a.id)
       return buildRow(
         a,
-        { ...profile, empNo: a.empNo, name: a.name, department: a.department },
+        {
+          ...profile,
+          deductions: applyPolicy(profile, insurancePolicy),
+          empNo: a.empNo,
+          name: a.name,
+          department: a.department,
+        },
         standard,
         previous?.adjustments ?? [],
       )
     })
     if (draft && !newVersion) {
+      draft.insurancePolicy = insurancePolicy
       draft.excluded = excludedNames
       draft.rows = rows
       draft.source = { month, version: period.version, locked: period.locked! }
@@ -221,6 +241,7 @@ export function registerPayroll(app: Express) {
       month,
       version: Math.max(0, ...existing.map((r) => r.version)) + 1,
       excluded: excludedNames,
+      insurancePolicy,
       status: 'draft',
       source: { month, version: period.version, locked: period.locked! },
       standardMinutes: standard,
@@ -309,6 +330,10 @@ export function registerPayroll(app: Express) {
     )
     ensure(run.rows.length > 0, '工资条没有员工')
     const profiles = store.payrollProfiles()
+    ensure(
+      policyFor(store.insurancePolicies(), run.month)?.revision === run.insurancePolicy?.revision,
+      '社保设置已变更，请重新生成工资条',
+    )
     for (const row of run.rows) {
       ensure(row.attendance.expected > 0 && !row.attendance.pending, row.name + ' 考勤异常，请重新核算')
       ensure(

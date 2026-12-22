@@ -6,11 +6,11 @@ import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
 
-defineProps<{readonly?:boolean}>()
+const props=defineProps<{readonly?:boolean;initialMonth?:string}>()
 const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
-const month = ref(now.toISOString().slice(0, 7))
+const month = ref(props.initialMonth || now.toISOString().slice(0, 7))
 const url = computed(() => '/api/attendance/' + month.value)
 const state = ref<View>()
 const p = computed(() => state.value?.period)

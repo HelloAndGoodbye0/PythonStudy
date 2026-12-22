@@ -396,3 +396,32 @@ test('未参与算薪名单需确认，锁定前再次核对', async () => {
   })
   await call('payroll/runs/' + run.id + '/lock', {}, 400)
 })
+
+test('公司社保按月继承，个人按险种例外，旧扣款不重复，旧草稿需重算',async()=>{
+  const endpoint='payroll/insurance'
+  const month='2026-11'
+  const rules=[{key:'养老保险',base:5000,rate:8},{key:'医疗保险',base:5000,rate:2},{key:'失业保险',base:5000,rate:0.5}]
+  await call(endpoint,{month,rules:[{...rules[0],rate:-1}]},400)
+  await call(endpoint,{month,rules:[rules[0],rules[0]]},400)
+  const [saved]=await call(endpoint,{month:'2026-10',rules})
+  const contacts=(await call('contacts')).contacts
+  const body={month,excluded:contacts.filter(c=>c.empNo!=='P001').map(c=>c.id)}
+  const run=await call('payroll/generate',body)
+  const fees=r=>Object.fromEntries(r.rows[0].profile.deductions.map(d=>[d.key,d.amountCents]))
+  assert.equal(fees(run)['养老保险'],40000)
+  assert.equal(run.rows[0].profile.deductions.filter(d=>d.key==='养老保险').length,1)
+  assert.equal(fees(run)['失业保险'],2500)
+  await call(endpoint,{month:'2026-10',rules},400)
+  await call(endpoint,{month:'2026-10',revision:saved.revision,rules:[{...rules[0],rate:9},...rules.slice(1)]})
+  await call('payroll/runs/'+run.id+'/lock',{},400)
+  const employeeId=run.rows[0].employeeId
+  const data={employeeId,effectiveFrom:month,base:'6000',insurance:[{key:'养老保险',base:6000},{key:'医疗保险',rate:1.5},{key:'失业保险',skip:true}]}
+  await call('payroll/profiles',data)
+  const next=await call('payroll/generate',body)
+  assert.deepEqual(fees(next),{'养老保险':54000,'医疗保险':7500})
+  await call('payroll/runs/'+next.id+'/lock',{})
+  await call(endpoint,{month,rules:[]})
+  assert.deepEqual(fees(await call('payroll/runs/'+next.id)),fees(next))
+  await call('auth/login',{password:'hr-test'})
+  await call(endpoint,undefined,403)
+})

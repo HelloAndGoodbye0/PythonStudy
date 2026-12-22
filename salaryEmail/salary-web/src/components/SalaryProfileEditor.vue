@@ -2,9 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { METHODS, deductionAmountCents, toCents, type SalaryProfile } from '../../shared/salary'
 import type { Contact } from '../../shared/types'
+import {insuranceAmount,policyFor,type Policy,type Rule} from '../../shared/insurance'
 import Icon from './Icon.vue'
 
 const props = defineProps<{
+  policies:Policy[]
   contact: Contact
   profile: SalaryProfile | null
   mode: 'create' | 'edit'
@@ -37,6 +39,26 @@ type DeductionRow = { key: string; mode: DeductionMode; amount: string; rate: st
 const incomes = ref(
   (props.profile?.incomes || []).map((d) => ({ key: d.key, amount: d.rate?String(d.rate):yuan(d.amountCents),method:d.rate?'rate':d.method||'' })),
 )
+const insurance=ref<Rule[]>((props.profile?.insurance??[]).map(r=>({...r})))
+const previewMonth=ref([draft.value.effectiveFrom,nextMonth].sort().at(-1)!)
+const policy=computed(()=>policyFor(props.policies,previewMonth.value))
+const managed=(key:string)=>policy.value?.rules.some(r=>r.key===key.trim())
+function override(key:string){return insurance.value.find(r=>r.key===key)}
+function setMode(key:string,mode:string){
+ insurance.value=insurance.value.filter(r=>r.key!==key)
+ if(mode!=='company')insurance.value.push({key,skip:mode==='skip'})
+}
+function updateRule(key:string,field:'base'|'rate',event:Event){
+ const input=event.target as HTMLInputElement
+ override(key)![field]=input.value===''?undefined:input.valueAsNumber
+}
+function personalRules(){
+ return insurance.value.filter(r=>r.skip||r.base!==undefined||r.rate!==undefined)
+}
+function previewFee(r:Rule){
+ const custom=override(r.key)
+ return custom?.skip?'0.00':yuan(insuranceAmount(custom?.base || r.base!,custom?.rate || r.rate!))
+}
 const deductions = ref<DeductionRow[]>(
   (props.profile?.deductions || []).map((d) => ({
     key: d.key,
@@ -144,6 +166,7 @@ async function submit() {
   }
   emit('save', {
     ...draft.value,
+    insurance:personalRules(),
     incomes: incomes.value
       .filter((d) => toCents(d.amount) > 0)
       .map((d) => d.method==='rate'?{key:d.key.trim(),rate:Number(d.amount)}:{ key: d.key.trim(), amount: d.amount,method:d.method||undefined }),
@@ -213,7 +236,24 @@ onBeforeUnmount(() => modal.value?.close())
       </fieldset>
 
       <fieldset :disabled="busy">
-        <legend>扣款项（五险一金可按基本工资比例）</legend>
+        <legend>个人社保</legend>
+        <label>查看公司标准月份 <input type="month" v-model="previewMonth"/></label>
+        <p class="hint">留空的基数或比例自动沿用公司标准。个人例外随本档案生效，查看月份仅用于预览。</p>
+        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请在薪资档案页设置公司社保。</p>
+        <div v-for="r in policy?.rules" :key="r.key" class="personal">
+         <b>{{r.key}}</b>
+         <select :aria-label="r.key+'缴费方式'" :value="override(r.key)?.skip?'skip':override(r.key)?'custom':'company'" @change="setMode(r.key,($event.target as HTMLSelectElement).value)">
+         <option value="company">跟随公司</option><option value="custom">单独设置</option><option value="skip">不缴纳</option></select>
+         <span>公司 {{r.base}} 元 × {{r.rate}}%</span><strong>¥{{previewFee(r)}}</strong>
+         <template v-if="override(r.key)&&!override(r.key)?.skip">
+         <label>个人基数（元）<input type="number" min="0.01" step="0.01" :placeholder="String(r.base)" :value="override(r.key)?.base" @input="updateRule(r.key,'base',$event)"/></label>
+         <label>个人比例（%）<input type="number" min="0.01" max="100" step="0.01" :placeholder="String(r.rate)" :value="override(r.key)?.rate" @input="updateRule(r.key,'rate',$event)"/></label>
+         </template>
+        </div>
+      </fieldset>
+      <fieldset :disabled="busy">
+        <legend>其他扣款</legend>
+        <p class="hint" v-if="deductions.some(d=>managed(d.key))">下方同名旧扣款在公司规则启用期间不重复计算，停用后恢复。</p>
         <div v-for="(d, i) in deductions" :key="i" class="line-item deduction-row">
           <input v-model="d.key" maxlength="30" placeholder="扣款名称" :aria-invalid="!!issue('deduction-key-' + i)" />
           <select v-model="d.mode" aria-label="扣款计算方式">
@@ -251,7 +291,7 @@ onBeforeUnmount(() => modal.value?.close())
             :key="q.key"
             type="button"
             class="btn sm"
-            :disabled="deductions.some(d => d.key === q.key)"
+            :disabled="managed(q.key)||deductions.some(d => d.key === q.key)"
             @click="addDeduction(q.key, q.mode)"
           >＋{{ q.key }}</button>
           <button type="button" class="btn sm" @click="addDeduction()">＋自定义扣款</button>
@@ -325,4 +365,7 @@ footer span{margin-right:auto}
   .deduction-row>input:first-child{grid-column:1/-1}
   header,footer,form{padding:14px 16px}
 }
+.personal{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;border-top:1px solid #e2eceb;padding:12px 0}
+.personal input{width:115px}
+.personal strong{margin-left:auto;color:var(--primary)}
 </style>

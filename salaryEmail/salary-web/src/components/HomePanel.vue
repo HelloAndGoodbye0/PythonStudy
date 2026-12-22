@@ -6,8 +6,11 @@ import type { PayrollRun } from '../../shared/salary'
 import type { Directory, LogEntry } from '../../shared/types'
 import Icon from './Icon.vue'
 
-const emit = defineEmits<{ (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send'): void }>()
-const month = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
+const emit = defineEmits<{
+  (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send' | 'logs'): void
+}>()
+const month = defineModel<string>('month', { required: true })
+const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
 const loading = ref(true)
 const error = ref('')
 const directory = ref<Directory>()
@@ -15,13 +18,19 @@ const attendance = ref<View>()
 const runs = ref<PayrollRun[]>([])
 const logs = ref<LogEntry[]>([])
 
-async function load() {
+function changeMonth(e: Event) {
+  const m = (e.target as HTMLInputElement).value
+  if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) return
+  month.value = m
+  load(m)
+}
+async function load(target = month.value) {
   loading.value = true
   error.value = ''
   const [d, a, p, l] = await Promise.allSettled([
     api.contacts(),
-    req<View>('/api/attendance/' + month),
-    api.payrollRuns(month),
+    req<View>('/api/attendance/' + target),
+    api.payrollRuns(target),
     api.logs(),
   ])
   if (d.status === 'fulfilled') directory.value = d.value
@@ -32,19 +41,28 @@ async function load() {
   if (failed) error.value = failed.reason?.message || '读取本月进度失败，请刷新重试'
   loading.value = false
 }
-onMounted(load)
+onMounted(() => load())
 
 const activeContacts = computed(() => directory.value?.contacts.filter((c) => c.active) ?? [])
 const missingInfo = computed(() => activeContacts.value.filter((c) => !c.empNo || !c.email).length)
-const lockedRun = computed(() =>
-  [...runs.value].filter((r) => r.status === 'locked').sort((x, y) => y.version - x.version)[0],
+const lockedRun = computed(
+  () => [...runs.value].filter((r) => r.status === 'locked').sort((x, y) => y.version - x.version)[0],
 )
 const draftRun = computed(() => runs.value.find((r) => r.status === 'draft'))
-const monthLogs = computed(() => logs.value.filter((l) => (l.period || '').startsWith(month + '/')))
-const sentOk = computed(() => monthLogs.value.filter((l) => l.status === 'success').length)
-const sentFailed = computed(() => monthLogs.value.filter((l) => l.status === 'failed').length)
-const sentUnknown = computed(() => monthLogs.value.filter((l) => l.status === 'unknown').length)
-
+const receipts = computed(() => {
+  const run = lockedRun.value,
+    latest = new Map<string, string>()
+  if (run)
+    for (const l of logs.value)
+      if (l.period === month.value + '/月度工资/' + run.version && l.empNo && !latest.has(l.empNo))
+        latest.set(l.empNo, l.status)
+  const states = run?.rows.map((r) => latest.get(r.empNo)) ?? []
+  return {
+    sent: states.filter((x) => x === 'success').length,
+    issues: states.filter((x) => x === 'failed' || x === 'unknown').length,
+    total: states.length,
+  }
+})
 function runSummary(run: PayrollRun) {
   const cents = run.rows.reduce((sum, row) => sum + Math.round(Number(row.net || 0) * 100), 0)
   const total = (cents / 100).toLocaleString('zh-CN', {
@@ -75,7 +93,7 @@ const steps = computed(() => {
     } else if (!p.punches.length) {
       att = { status: '尚未导入', cls: 'pending', tone: 'todo' }
       attDetail = attendance.value.hasRoster
-        ? `请导入 ${month} 的打卡记录`
+        ? `请导入 ${month.value} 的打卡记录`
         : '请先在员工管理中建立在职档案'
     } else if (a.pending > 0) {
       att = { status: `待核对 ${a.pending} 项`, cls: 'warn', tone: 'warn' }
@@ -86,9 +104,16 @@ const steps = computed(() => {
     }
   }
 
+  if (p && !p.locked && p.punches.length && month.value >= currentMonth && !a?.pending) {
+    att.status = '待月结'
+    attDetail = '暂无待核对异常，月份结束后才能锁定考勤'
+  }
   let pay = { status: '尚未生成', cls: 'pending', tone: 'todo' }
   let payDetail = '先锁定本月考勤，再按出勤生成工资条'
-  if (lockedRun.value) {
+  if (lockedRun.value?.blocked || (!lockedRun.value && draftRun.value?.blocked)) {
+    pay = { status: '需重算', cls: 'warn', tone: 'warn' }
+    payDetail = lockedRun.value?.blocked || draftRun.value?.blocked || ''
+  } else if (lockedRun.value) {
     pay = { status: `已锁定 · V${lockedRun.value.version}`, cls: 'success', tone: 'ok' }
     payDetail = `${runSummary(lockedRun.value)} · 可交给工资发送`
   } else if (draftRun.value) {
@@ -101,25 +126,31 @@ const steps = computed(() => {
 
   let send = { status: '待准备', cls: 'pending', tone: 'todo' }
   let sendDetail = '生成并锁定工资条后，即可选择工资条发送'
-  if (sentOk.value) {
-    send = { status: '已发送', cls: 'success', tone: 'ok' }
-    sendDetail = `本月成功 ${sentOk.value} 条${sentFailed.value ? ` · 失败 ${sentFailed.value} 条` : ''}${
-      sentUnknown.value ? ` · 待核对 ${sentUnknown.value} 条` : ''
-    }`
-  } else if (sentFailed.value || sentUnknown.value) {
-    send = { status: '发送需处理', cls: 'warn', tone: 'warn' }
-    sendDetail = `失败 ${sentFailed.value} 条${sentUnknown.value ? ` · 待核对 ${sentUnknown.value} 条` : ''}`
-  } else if (lockedRun.value) {
-    send = { status: '待发送', cls: 'warn', tone: 'warn' }
-    sendDetail = `已锁定工资条 V${lockedRun.value.version} 可发送`
+  const { sent, issues, total } = receipts.value
+  if (pay.tone === 'ok' && total) {
+    const done = sent === total
+    send = {
+      status: done ? '全部已提交' : issues ? '需处理' : sent ? '部分已提交' : '待发送',
+      cls: done ? 'success' : 'warn',
+      tone: done ? 'ok' : 'warn',
+    }
+    sendDetail =
+      'V' +
+      lockedRun.value?.version +
+      ' · 已提交 ' +
+      sent +
+      ' / ' +
+      total +
+      ' 人' +
+      (issues ? ' · ' + issues + ' 人失败或待核对' : '')
   }
 
   return [
     {
-      title: '员工管理',
+      title: '核对员工档案',
       icon: 'users',
       tab: 'contacts' as const,
-      action: '管理员工档案',
+      action: active ? '核对员工' : '建立档案',
       detail: active
         ? `在职 ${active} 人 · ${directory.value?.departments.length ?? 0} 个部门${
             missingInfo.value ? `（${missingInfo.value} 人缺少工号或邮箱）` : ''
@@ -128,15 +159,15 @@ const steps = computed(() => {
       ...staff,
     },
     {
-      title: '考勤管理',
+      title: '导入并锁定考勤',
       icon: 'clock',
       tab: 'attendance' as const,
-      action: '进入考勤管理',
+      action: !p?.punches.length ? '导入打卡记录' : '查看考勤',
       detail: attDetail,
       ...att,
     },
     {
-      title: '薪资管理',
+      title: '生成并锁定工资条',
       icon: 'wallet',
       tab: 'payroll' as const,
       action: '进入薪资管理',
@@ -144,163 +175,244 @@ const steps = computed(() => {
       ...pay,
     },
     {
-      title: '工资发送',
+      title: '审核并发送工资条',
       icon: 'send',
-      tab: 'send' as const,
-      action: '进入工资发送',
+      tab: send.tone === 'ok' ? ('logs' as const) : ('send' as const),
+      action: send.tone === 'ok' ? '查看发送记录' : '进入工资发送',
       detail: sendDetail,
       ...send,
     },
   ]
 })
-</script>
 
+const next = computed(() => steps.value.findIndex((s) => s.tone !== 'ok'))
+const done = computed(() => steps.value.filter((s) => s.tone === 'ok').length)
+</script>
 <template>
-  <section class="home">
-    <div class="home-hero">
-      <div>
-        <span class="eyebrow">本月工作台 · {{ month }}</span>
-        <h2>从考勤到工资条发送，一站完成</h2>
-        <p>建议按顺序操作：维护员工档案 → 导入并锁定本月考勤 → 生成并锁定工资条 → 选择工资条发送。</p>
+  <section class="desk">
+    <header>
+      <h2>工资发放流程</h2>
+      <input
+        type="month"
+        aria-label="工资月份"
+        :value="month"
+        :disabled="loading"
+        min="2000-01"
+        max="2099-12"
+        @change="changeMonth"
+      />
+      <button class="btn sm" :disabled="loading" @click="load()">
+        <Icon name="refresh" :size="15" />刷新
+      </button>
+    </header>
+    <p v-if="loading" class="empty">正在读取流程进度…</p>
+    <p v-else-if="error" class="alerts">{{ error }}，请刷新重试。</p>
+    <template v-else>
+      <div class="guide" aria-live="polite">
+        <div>
+          <small>{{ month }} · 已完成 {{ done }} / 4 步</small>
+          <h3>
+            {{ next === -1 ? '本期工资条已全部提交' : '第 ' + (next + 1) + ' 步 · ' + steps[next].title }}
+          </h3>
+          <p>{{ next === -1 ? '可在发送日志中查看提交结果。' : steps[next].detail }}</p>
+        </div>
+        <button class="btn primary" @click="emit('navigate', steps[next < 0 ? 3 : next].tab)">
+          {{ steps[next < 0 ? 3 : next].action }} →
+        </button>
       </div>
-      <button class="btn sm" :disabled="loading" @click="load">
-        <Icon name="refresh" :size="15" />{{ loading ? '加载中…' : '刷新' }}
-      </button>
-    </div>
-    <p v-if="error" class="alerts" role="alert">{{ error }}</p>
-    <div class="flow">
-      <button
-        v-for="(s, i) in steps"
-        :key="s.tab"
-        type="button"
-        class="step-card"
-        :class="s.tone"
-        @click="emit('navigate', s.tab)"
-      >
-        <span class="step-top">
-          <span class="step-no">{{ i + 1 }}</span>
-          <span class="step-icon"><Icon :name="s.icon" :size="22" /></span>
-          <b>{{ s.title }}</b>
-          <span class="badge" :class="s.cls">{{ s.status }}</span>
-        </span>
-        <span class="step-detail">{{ s.detail }}</span>
-        <span class="step-go">{{ s.action }} →</span>
-      </button>
-    </div>
+      <ol aria-label="工资发放四步流程">
+        <li v-for="(s, i) in steps" :key="s.tab" :class="{ current: i === next, done: s.tone === 'ok' }">
+          <span class="num">{{ i + 1 }}</span>
+          <button
+            class="row"
+            :aria-current="i === next ? 'step' : undefined"
+            @click="emit('navigate', s.tab)"
+          >
+            <span class="symbol"><Icon :name="s.icon" :size="22" /></span>
+            <span class="text"
+              ><strong>{{ s.title }}</strong
+              ><small>{{ s.detail }}</small></span
+            >
+            <span class="badge" :class="s.cls">{{ s.tone === 'ok' ? '✓ ' : '' }}{{ s.status }}</span>
+            <span class="link">{{ s.action }} →</span>
+          </button>
+        </li>
+      </ol>
+    </template>
   </section>
 </template>
-
 <style scoped>
-.home {
-  display: grid;
-  gap: 18px;
+.desk {
+  max-width: 1080px;
+  margin: auto;
+  color: #203544;
 }
-.home-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 24px;
-  border-radius: var(--radius);
-  background: linear-gradient(120deg, #e9f8f4, #f6fbfa 60%, #eef5fb);
-  border: 1px solid #d5eae5;
-}
-.eyebrow {
-  color: var(--primary);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-}
-.home-hero h2 {
-  margin: 6px 0 8px;
-  font-size: 21px;
-  line-height: 1.4;
-}
-.home-hero p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  max-width: 660px;
-}
-.flow {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.step-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-  text-align: left;
-  padding: 20px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  border-left: 4px solid #cbd8e1;
-  background: white;
-  color: var(--text);
-  font: inherit;
-  transition: 0.18s;
-  box-shadow: 0 2px 5px #172e4806;
-}
-.step-card:hover {
-  border-color: #9fd7cc;
-  border-left-color: var(--primary);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px #00857514;
-}
-.step-card.ok {
-  border-left-color: #16a37b;
-}
-.step-card.warn {
-  border-left-color: #e0a030;
-}
-.step-top {
+header,
+.guide,
+li,
+.row,
+.symbol,
+.num {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }
-.step-no {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--primary);
-  color: white;
-  font-size: 12px;
-  font-weight: 700;
+header {
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+h2 {
+  margin: 0 auto 0 0;
+  font-size: 21px;
+}
+.guide {
+  background: linear-gradient(110deg, #e1f5ef, #f6fbfa);
+  border: 1px solid #bde4db;
+  border-radius: 16px;
+  padding: 22px 26px;
+  justify-content: space-between;
+  gap: 16px;
+}
+.guide small,
+.link {
+  color: #057364;
+  font-weight: 600;
+}
+h3 {
+  font-size: 22px;
+  margin: 8px 0;
+  color: #084f49;
+}
+p,
+.text small {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #536979;
+  margin: 0;
+}
+ol {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0;
+}
+li {
+  gap: 20px;
+  position: relative;
+  padding: 6px 0;
+}
+li:not(:last-child):before {
+  content: '';
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  height: 100%;
+  width: 2px;
+  background: #d2dfe4;
+}
+li.done:before {
+  background: #6bc4ae;
+}
+.num,
+.symbol {
+  justify-content: center;
+  width: 42px;
+  height: 42px;
   flex: none;
 }
-.step-icon {
-  display: inline-flex;
-  color: var(--primary);
+.num {
+  position: relative;
+  border-radius: 50%;
+  background: #edf2f6;
+  color: #586d7b;
+  font-size: 18px;
+  font-weight: 700;
+  border: 2px solid #d2dfe4;
+  box-sizing: border-box;
 }
-.step-top b {
-  font-size: 15px;
+.current .num,
+.done .num {
+  background: #087c6e;
+  color: white;
+  border-color: #087c6e;
 }
-.step-top .badge {
-  margin-left: auto;
+.current .num {
+  box-shadow: 0 0 0 5px #d9f2ec;
 }
-.step-detail {
+.row {
+  flex: 1;
+  gap: 18px;
+  background: white;
+  border: 1px solid #dbe4e9;
+  border-radius: 14px;
+  padding: 18px 22px;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+.row:hover,
+.current .row {
+  border-color: #11927e;
+  background: #f8fffd;
+  box-shadow: 0 3px 12px #087c6e10;
+}
+.symbol {
+  border-radius: 12px;
+  color: #087c6e;
+  background: #e8f7f3;
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.text small {
+  display: block;
+  margin-top: 5px;
+}
+.link {
+  min-width: 110px;
+  text-align: right;
   font-size: 13px;
-  color: var(--muted);
-  line-height: 1.7;
-  min-height: 2.6em;
-}
-.step-go {
-  font-size: 13px;
-  color: var(--primary);
-  font-weight: 500;
 }
 @media (max-width: 760px) {
-  .flow {
-    grid-template-columns: 1fr;
+  .guide {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 16px;
   }
-  .home-hero {
-    padding: 18px;
+  li {
+    gap: 10px;
+  }
+  .num {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+  li:not(:last-child):before {
+    left: 14px;
+  }
+  .symbol {
+    display: none;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 9px;
+    padding: 14px;
+  }
+  .text {
+    grid-column: 1/-1;
+  }
+  .link {
+    min-width: 0;
+  }
+  .badge {
+    justify-self: start;
+  }
+  h3 {
+    font-size: 18px;
   }
 }
 </style>
