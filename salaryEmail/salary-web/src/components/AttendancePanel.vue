@@ -611,9 +611,14 @@ const guidance = computed(() => {
                   </option>
                 </select></label
               >
-              <small class="wide"
-                >确认出勤按整段班次计时。仅缺一次卡时建议先补卡。认可打卡保留原计算结果。</small
-              >
+              <div class="kind-help wide">
+                <small v-if="selected.work"><b>确认出勤：</b>按整段班次计入工时，清除迟到早退。</small>
+                <small v-if="selected.work"><b>确认缺勤：</b>按缺勤处理，工时为 0。</small>
+                <small
+                  v-if="!selected.work || (selected.worked && !selected.status.includes('缺卡'))"
+                ><b>认可打卡：</b>接受现有打卡计算结果，不新增打卡。</small>
+                <small class="help-foot">仅缺一次卡建议先补卡；核对错了可撤回。</small>
+              </div>
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
               解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。修正后请重新锁定考勤并重新算薪。已发送邮件不会撤回。
@@ -808,6 +813,21 @@ dialog h3 {
 }
 .wide {
   grid-column: 1/-1;
+}
+.kind-help {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f6f9fb;
+}
+.kind-help small {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.kind-help b {
+  color: var(--text);
 }
 @media (max-width: 900px) {
   .att-tabs {
