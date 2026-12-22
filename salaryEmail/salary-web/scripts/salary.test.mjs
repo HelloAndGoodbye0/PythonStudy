@@ -289,7 +289,7 @@ test('completed report persists without counting unknown deliveries as failed',a
 test('salary mail groups the template, escapes notes and respects hidden fields in both formats', async () => {
   const { renderHtml, renderText } = await import('../shared/render.ts')
   const emp = {name:'模拟员工',sheet:'明细',items:[
-    {key:'工号',value:'0012'}, {key:'部门',value:'隐藏部门'},
+    {key:'工号',value:'0012'}, {key:'姓名',value:'模拟员工'}, {key:'部门',value:'隐藏部门'},
     {key:'基本工资',value:'6000'}, {key:'应发合计',value:'6000',bold:true},
     {key:'减',value:'',bold:true}, {key:'养老保险',value:'480'},
     {key:'实发总计',value:'5520',bold:true}, {key:'备注',value:'<a> & 测试'}
@@ -299,6 +299,7 @@ test('salary mail groups the template, escapes notes and respects hidden fields 
     const body = render(emp,'月度工资','',style)
     assert.match(body,/0012[\s\S]*工资收入[\s\S]*6,000\.00[\s\S]*扣款明细[\s\S]*480\.00[\s\S]*5,520\.00[\s\S]*备注/)
     assert.doesNotMatch(body,/隐藏部门/)
+    assert.equal(body.split('模拟员工').length - 1,1)
     assert.equal(body.split('5,520.00').length,2)
   }
   assert.match(renderHtml(emp,'工资'),/&lt;a&gt; &amp; 测试/)

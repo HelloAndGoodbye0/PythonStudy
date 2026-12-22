@@ -77,7 +77,11 @@ function layout(e: Employee, style?: SlipStyle) {
     const kind = fields.get(it)
     if (it === net || it.key === '扣款合计' || kind === 'separator') continue
     if (kind === 'deduction') { deductions.push(it); continue }
-    if (kind === 'info') { info.push(it); continue }
+    if (kind === 'info') {
+      if (/^(姓名|员工姓名)$/.test(it.key) && it.value === e.name) continue
+      info.push(it)
+      continue
+    }
     if (kind === 'note') { notes.push(it); continue }
     if (structured && kind === 'other') { other.push(it); continue }
     if (it.bold && !it.value) {
