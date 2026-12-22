@@ -198,6 +198,12 @@ function draft(source: string): Batch {
     version: 1,
   }
 }
+function archivedBatch(payrollId: string): (Batch & { at?: string }) | null {
+  const row = sql
+    .prepare(`SELECT data FROM batches WHERE json_extract(data,'$.payrollId')=? ORDER BY rowid DESC LIMIT 1`)
+    .get(payrollId)
+  return row ? JSON.parse(String(row.data)) : null
+}
 if (!restore()) {
   if (fs.existsSync(DB_FILE)) {
     const old = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
@@ -429,15 +435,26 @@ export const store = {
   },
 
   setEmployees(list: Employee[], source: string, run?: PayrollRun) {
+    const previous = run ? archivedBatch(run.id) : null
     const fresh = list !== db.employees
     db.employees = list
     if (fresh) {
-      db.batch = draft(source)
+      db.batch = previous
+        ? {
+            id: previous.id,
+            revision: crypto.randomUUID(),
+            approved: false,
+            month: previous.month,
+            type: previous.type,
+            version: previous.version,
+            payrollId: previous.payrollId,
+          }
+        : draft(source)
       if(run) Object.assign(db.batch,{payrollId:run.id, month:run.month,version:run.version})
     }
     invalidate()
     db.source = source
-    if (fresh) db.importedAt = new Date().toISOString()
+    if (fresh) db.importedAt = previous?.at || new Date().toISOString()
     persist()
   },
 

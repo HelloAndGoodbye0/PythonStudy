@@ -314,6 +314,13 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(sent, 1)
   assert.equal((await call('job/' + job.jobId)).state, 'done')
 
+  const reloadedSameRun = await call('payroll/runs/' + generated.id + '/use', {})
+  assert.equal(reloadedSameRun.count, 1)
+  const afterReload = await call('employees')
+  assert.equal(afterReload.meta.batch.id, meta.batch.id)
+  assert.equal(afterReload.employees[0].lastStatus, 'success')
+  assert.equal((await call('history')).batches.filter((b) => b.id === meta.batch.id).length, 1)
+
   const logList = await call('logs')
   const sentLog = logList.logs.find((l) => l.status === 'success' && l.email === 'jia@example.org')
   assert.ok(sentLog?.hasMail)

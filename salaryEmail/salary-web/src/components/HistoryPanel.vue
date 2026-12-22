@@ -255,7 +255,7 @@ onMounted(() => load())
           <span class="spacer" /><span class="muted">共 {{ batches.length }} 个批次</span>
         </div>
         <p class="note">
-          每次导入独立保存。发送进度按本批次内每人的最近一次结果统计，不包含其他批次的发送记录。
+          每份工资条独立保存；同一工资条重复载入会复用原批次。发送进度按本批次内每人的最近一次结果统计，不包含其他批次的发送记录。
         </p>
         <div v-if="batches.length" class="table-wrap" ref="tableArea">
           <table class="grid">
