@@ -9,11 +9,28 @@ const rows = ref<{ key: string; enabled: boolean; base: string; rate: string }[]
 const busy = ref(false),
   message = ref(''),
   error = ref('')
-function reset() {
+const previousMonth = computed(() => {
+  if (!month.value) return ''
+  const [year, m] = month.value.split('-').map(Number)
+  return new Date(Date.UTC(year, m - 2, 1)).toISOString().slice(0, 7)
+})
+const previous = computed(() => policyFor(policies.value, previousMonth.value))
+const copied = ref(false)
+function fill(source?: Policy) {
   rows.value = insuranceKeys.map((key) => {
-    const r = policy.value?.rules.find((t) => t.key === key)
+    const r = source?.rules.find((t) => t.key === key)
     return { key, enabled: !!r, base: String(r?.base ?? ''), rate: String(r?.rate ?? '') }
   })
+}
+function copyPrevious() {
+  if (!previous.value) return
+  fill(previous.value)
+  copied.value = true
+  message.value = error.value = ''
+}
+function reset() {
+  fill(policy.value)
+  copied.value = false
   message.value = error.value = ''
 }
 watch([month, policies], reset, { immediate: true, flush: 'sync' })
@@ -58,7 +75,20 @@ async function save() {
       }}</small>
     </summary>
     <fieldset :disabled="busy">
-      <label>生效月份 <input type="month" v-model="month" /></label>
+      <div class="quick">
+        <label>生效月份 <input type="month" v-model="month" /></label>
+        <button type="button" class="btn sm" :disabled="!previous?.rules.length" @click="copyPrevious">
+          沿用上月标准{{ previousMonth ? '（' + previousMonth + '）' : '' }}
+        </button>
+        <button type="button" v-if="copied" class="text-btn" @click="reset">恢复原设置</button>
+      </div>
+      <p role="status" class="source" v-if="month">
+        <template v-if="copied">已带入 {{ previousMonth }} 的标准，请核对后保存为 {{ month }} 的设置。上月数据不会改变。</template>
+        <template v-else-if="policy?.rules.length && policy.month !== month">{{ month }} 已自动沿用 {{ policy.month }} 起执行的标准，无需重复保存。</template>
+        <template v-else-if="!previous?.rules.length">上月未启用公司社保标准，暂无可复制的设置。</template>
+        <template v-else>{{ month }} 已有独立设置，可用上月标准替换，保存后生效。</template>
+      </p>
+      <span v-if="policies.length">已保存月份 </span>
       <button v-for="p in policies" :key="p.month" class="text-btn" @click="month = p.month">
         {{ p.month }}
       </button>
@@ -124,6 +154,8 @@ fieldset {
   min-width: 0;
   font-size: 14px;
 }
+.quick { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.source { color:var(--primary); background:#edf8f5; border-radius:8px; padding:10px 14px }
 .insurance-row {
   display: flex;
   align-items: center;
