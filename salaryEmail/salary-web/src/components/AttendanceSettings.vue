@@ -41,7 +41,10 @@ function save() {
   emit('save', { action: 'settings', rules: rules.value, calendar: calendar.value })
 }
 
-const penalties = ref<PenaltyRules>(structuredClone(props.p.penaltyRules ?? defaultPenaltyRules('', '')))
+function cloneRules(value: PenaltyRules): PenaltyRules {
+  return JSON.parse(JSON.stringify(value)) as PenaltyRules
+}
+const penalties = ref<PenaltyRules>(cloneRules(props.p.penaltyRules ?? defaultPenaltyRules('', '')))
 const amountText = ref<Record<string, string>>({})
 const capText = ref<Record<string, string>>({})
 const tierAmountText = ref<Record<string, string[]>>({})
@@ -66,7 +69,7 @@ syncPenaltyInputs()
 watch(
   () => props.p.penaltyRules,
   (value) => {
-    penalties.value = structuredClone(value ?? defaultPenaltyRules('', ''))
+    penalties.value = cloneRules(value ?? defaultPenaltyRules('', ''))
     syncPenaltyInputs()
   },
 )
@@ -84,7 +87,7 @@ function hasTiers(item: PenaltyRule) {
 }
 function changeMode(item: PenaltyRule) {
   item.basis = basisFor(item.key, item.mode)
-  if (hasTiers(item) && !item.tiers.length) item.tiers = structuredClone(defaultTiers(item.key))
+  if (hasTiers(item) && !item.tiers.length) item.tiers = JSON.parse(JSON.stringify(defaultTiers(item.key)))
   syncPenaltyInputs()
 }
 function addTier(item: PenaltyRule) {
@@ -219,9 +222,9 @@ const trial = computed(() =>
       <button class="btn primary" @click="save">保存规则并重新计算</button>
     </section>
     <section class="card">
-      <h3>考勤扣款规则</h3>
+      <h3>考勤扣款规则（公司统一）</h3>
       <p class="muted">
-        仅对 {{ p.month }} 生效。迟到默认按分段累计费率计算，超过免扣分钟后按次数追加；旷工按薪资时薪 × 旷工工时计算。规则在锁定考勤时快照，修改后需重新生成工资条。
+        配置一次后所有月份沿用，无需每月重复设置。迟到默认按分段累计费率计算，超过免扣分钟后按次数追加；旷工按薪资时薪 × 旷工工时计算。规则在锁定考勤时快照，修改后已生成工资条需重新生成。
       </p>
       <div class="table-wrap">
         <table class="grid penalty-grid">

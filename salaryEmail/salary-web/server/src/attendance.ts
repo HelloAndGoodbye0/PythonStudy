@@ -10,7 +10,7 @@ import {
   type Period,
   type Shift,
 } from '../../shared/attendance'
-import { defaultPenaltyRules, normalizePenaltyRules } from '../../shared/attendancePenalty'
+import { defaultPenaltyRules, normalizePenaltyRules, type PenaltyRules } from '../../shared/attendancePenalty'
 import { clock, punchKey, readAttendance, workbook } from './attendanceFiles'
 import { store } from './store'
 
@@ -55,7 +55,7 @@ function initial(month: string): Period {
     month,
     people: roster(),
     rules: structuredClone(defaults),
-    penaltyRules: defaultPenaltyRules(randomUUID(), new Date().toISOString()),
+    penaltyRules: globalPenaltyRules(),
     calendar: {},
     punches: [],
     leaves: [],
@@ -68,6 +68,15 @@ function initial(month: string): Period {
 function load(key: string) {
   ensure(/^20\d\d-(0[1-9]|1[0-2])$/.test(key), '请选择有效考勤月份')
   return store.attendance(key) ?? initial(key)
+}
+/** 扣款规则为公司统一配置；首次使用时从已有月份迁移，之后所有月份共用同一版本。 */
+export function globalPenaltyRules(): PenaltyRules {
+  const saved = store.attendancePenaltyRules()
+  if (saved) return saved
+  const migrated = store.allAttendance().find((p) => p.penaltyRules)?.penaltyRules
+  const rules = migrated ?? defaultPenaltyRules(randomUUID(), new Date().toISOString())
+  store.saveAttendancePenaltyRules(rules)
+  return rules
 }
 // 旧月份保留原始记录，接口只返回考勤字段。
 function attendanceRules(r: Shift) {
@@ -112,6 +121,7 @@ function view(raw: Period) {
       snapshot: undefined,
       requests: undefined,
       rules: attendanceRules(p.rules),
+      penaltyRules: globalPenaltyRules(),
       events: p.events.filter(
         (e) => !/^.*? (登记\S+ \d{4}-\d\d-\d\dT|\S+ \d{4}-\d\d-\d\dT\S+ 已(通过|驳回|撤销))/.test(e.action),
       ),
@@ -170,8 +180,10 @@ function change(p: Period, b: any): string {
   }
   if (b.action === 'penaltyRules') {
     ensure(b.rules && typeof b.rules === 'object', '请填写考勤扣款规则')
-    p.penaltyRules = normalizePenaltyRules(b.rules, randomUUID(), new Date().toISOString())
-    return '更新考勤扣款规则'
+    const rules = normalizePenaltyRules(b.rules, randomUUID(), new Date().toISOString())
+    store.saveAttendancePenaltyRules(rules)
+    p.penaltyRules = rules
+    return '更新公司统一考勤扣款规则'
   }
   if (b.action === 'sync') {
     const active = roster()
@@ -195,7 +207,7 @@ function change(p: Period, b: any): string {
       '没有有效工作日，请核对当月名单及工作日历',
     )
     const a = currentAnalysis(scope)
-    p.penaltyRules ??= defaultPenaltyRules(randomUUID(), new Date().toISOString())
+    p.penaltyRules = globalPenaltyRules()
     ensure(a.summary.every(s=>s.expected>0),"存在应出勤为零的员工，请核对在岗区间和工作日历")
     ensure(!a.pending, '仍有考勤异常待核对')
     ensure(b.confirmed === true, '请先核对汇总')
@@ -313,7 +325,7 @@ export function registerAttendance(
       locked: p.locked,
       unit: 'minutes',
       rules: attendanceRules(p.rules),
-      penaltyRules: p.penaltyRules,
+      penaltyRules: globalPenaltyRules(),
       employees: p.snapshot.summary.map(attendanceFields),
     })
   })

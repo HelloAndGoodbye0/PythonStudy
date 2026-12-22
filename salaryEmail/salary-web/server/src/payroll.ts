@@ -4,6 +4,7 @@ import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
 import { minutes } from '../../shared/attendance'
+import { globalPenaltyRules } from './attendance'
 import {
   calculateRow,
   profileFor, personalBase, normalizeProfile,
@@ -203,6 +204,7 @@ export function registerPayroll(app: Express) {
     ensure(monthPattern.test(month), '请选择工资月份')
     const period = store.attendance(month)
     ensure(period?.locked && period.snapshot, '请先选择已锁定出勤数据的月份')
+    const penaltyRules = globalPenaltyRules()
     const newVersion = req.body?.newVersion === true
     const existing = store.payrollRuns(month)
     const draft = existing.find((r) => r.status === 'draft')
@@ -237,12 +239,12 @@ export function registerPayroll(app: Express) {
         },
         standard,
         previous?.adjustments ?? [],
-        period.penaltyRules,
+        penaltyRules,
       )
     })
     if (draft && !newVersion) {
       draft.insurancePolicy = insurancePolicy
-      draft.penaltyRules = period.penaltyRules
+      draft.penaltyRules = penaltyRules
       draft.excluded = excludedNames
       draft.rows = rows
       draft.source = { month, version: period.version, locked: period.locked! }
@@ -257,7 +259,7 @@ export function registerPayroll(app: Express) {
       version: Math.max(0, ...existing.map((r) => r.version)) + 1,
       excluded: excludedNames,
       insurancePolicy,
-      penaltyRules: period.penaltyRules,
+      penaltyRules,
       status: 'draft',
       source: { month, version: period.version, locked: period.locked! },
       standardMinutes: standard,
@@ -370,7 +372,7 @@ export function registerPayroll(app: Express) {
     )
     if (run.penaltyRules)
       ensure(
-        period.penaltyRules?.revision === run.penaltyRules.revision,
+        globalPenaltyRules().revision === run.penaltyRules.revision,
         '考勤扣款规则已变更，请重新生成工资条',
       )
     for (const row of run.rows) {

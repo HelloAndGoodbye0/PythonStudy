@@ -502,6 +502,7 @@ test('考勤扣款规则随锁定快照进入工资条', async () => {
       { key: '缺卡扣款', enabled: true, basis: 'missedCount', free: 0, step: 1, amountCents: 1500, capCents: 0 },
     ],
   }, 'penalty-2027-01', new Date().toISOString())
+  store.saveAttendancePenaltyRules(rules)
   store.saveAttendance(month, {
     month,
     people: [{ id: person.id, empNo: person.empNo, name: person.name, department: person.department }],
@@ -542,6 +543,28 @@ test('考勤扣款规则随锁定快照进入工资条', async () => {
   assert.equal(run.penaltyRules.revision, 'penalty-2027-01')
   assert.equal(run.rows[0].items.find((i) => i.key === '迟到扣款').value, '30.00')
   assert.equal(run.rows[0].items.find((i) => i.key === '缺卡扣款').value, '30.00')
+})
+
+test('考勤扣款规则为公司统一配置，新月份自动沿用', async () => {
+  await call('auth/login', { password: 'payroll-secret' })
+  const first = await call('attendance/2027-02')
+  const second = await call('attendance/2027-03')
+  assert.equal(second.period.penaltyRules.revision, first.period.penaltyRules.revision)
+
+  const saved = await call('attendance/2027-02', {
+    version: first.period.version,
+    action: 'penaltyRules',
+    rules: {
+      items: [
+        { key: '缺卡扣款', enabled: true, basis: 'missedCount', free: 0, step: 1, amountCents: 1234, capCents: 0 },
+      ],
+    },
+  })
+  assert.notEqual(saved.period.penaltyRules.revision, first.period.penaltyRules.revision)
+  const inherited = await call('attendance/2027-03')
+  assert.equal(inherited.period.penaltyRules.revision, saved.period.penaltyRules.revision)
+  assert.equal(inherited.period.penaltyRules.items.find((i) => i.key === '缺卡扣款').amountCents, 1234)
+  assert.equal(inherited.period.version, second.period.version)
 })
 
 test('角色限制在服务端执行', async () => {

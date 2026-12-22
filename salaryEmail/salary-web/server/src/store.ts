@@ -16,6 +16,7 @@ import type {
 } from '../../shared/types'
 import { normalizeProfile } from '../../shared/salary'
 import type { PayrollRun, SalaryProfile } from '../../shared/salary'
+import type { PenaltyRules } from '../../shared/attendancePenalty'
 
 const DB_FILE = path.join(DATA_DIR, 'db.json')
 
@@ -261,6 +262,17 @@ export const store = {
   attendanceMapping():Record<string,string>|undefined {
     const row=sql.prepare("SELECT data FROM attendance_config WHERE key='mapping'").get()
     return row ? JSON.parse(String(row.data)) : undefined
+  },
+  attendancePenaltyRules():PenaltyRules|undefined {
+    const row=sql.prepare("SELECT data FROM attendance_config WHERE key='penaltyRules'").get()
+    return row ? JSON.parse(String(row.data)) : undefined
+  },
+  saveAttendancePenaltyRules(rules:PenaltyRules){
+    sql.prepare("INSERT OR REPLACE INTO attendance_config(key,data) VALUES('penaltyRules',?)").run(JSON.stringify(rules))
+  },
+  allAttendance():import('../../shared/attendance').Period[] {
+    return sql.prepare('SELECT data FROM attendance ORDER BY period DESC').all()
+      .map((row) => JSON.parse(String(row.data)))
   },
   saveAttendance(key:string,period:import('../../shared/attendance').Period,mapping?:Record<string,string>){
     transaction(()=>{
