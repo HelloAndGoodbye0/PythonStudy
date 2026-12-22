@@ -6,7 +6,7 @@ import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
 
-const props=defineProps<{readonly?:boolean;initialMonth?:string}>()
+const props = defineProps<{ readonly?: boolean; initialMonth?: string }>()
 const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
@@ -176,46 +176,116 @@ async function open(op: string, title: string, person = '', date = '', time = ''
   await nextTick()
   dialog.value?.showModal()
 }
-function lock() {
-  if (confirm('确认本月人员、日历和出勤数据均已核实？锁定后修改需解锁并注明原因。'))
-    save({ action: 'lock', confirmed: true })
-}
+const editable = computed(() => !props.readonly && !p.value?.locked)
+const validPunches = computed(() => p.value?.punches.filter((v) => !v.voidReason).length || 0)
+const zeroDays = computed(() => a.value?.summary.filter((s) => !s.expected).length || 0)
+const statusText = computed(() => {
+  if (p.value?.locked) return '已锁定'
+  if (!p.value?.people.length) return '待导入'
+  if (a.value?.pending) return '待核对'
+  if (zeroDays.value) return '待检查'
+  return month.value >= now.toISOString().slice(0, 7) ? '待月结' : '可锁定'
+})
+const guidance = computed(() => {
+  if (p.value?.locked)
+    return (
+      '版本 V' +
+      p.value.version +
+      ' · ' +
+      new Date(p.value.locked).toLocaleString('zh-CN') +
+      ' 锁定，可用于算薪。'
+    )
+  if (!state.value?.hasRoster) return '请先建立员工档案，并在考勤设置中同步名单。'
+  if (!p.value?.people.length) return '请核对班次和工作日历，再导入整月打卡表。'
+  if (a.value?.pending) return '还有 ' + a.value.pending + ' 项异常待核对，处理完毕后再锁定。'
+  if (zeroDays.value) return zeroDays.value + ' 人应出勤为零，请检查工作日历和在岗区间。'
+  if (statusText.value === '待月结') return '暂无待核对异常，月份结束后才能锁定。'
+  return '异常已处理完毕，请核对当月名单和汇总后锁定。'
+})
 </script>
 <template>
   <section class="attendance">
-    <div class="bar controls">
-      <input
-        type="month"
-        aria-label="考勤月份"
-        min="2000-01"
-        max="2099-12"
-        :value="month"
-        :disabled="busy"
-        @change="
-          (e) => {
-            const v = (e.target as HTMLInputElement).value
-            if (/^20\d\d-\d\d$/.test(v)) {
-              month = v
-              go(0)
-              load()
-            }
-          }
-        "
-      />
-      <span class="badge" :class="p?.locked ? 'success' : 'warn'">{{ p?.locked ? '已锁定' : '未锁定' }}</span>
-      <span class="spacer" />
-      <button class="text-btn" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
-    </div>
-    <div v-if="p" class="current-file" role="status">
-      <span>当前导入文件</span>
-      <template v-if="p.importFile">
-        <strong>{{ p.importFile.name }}</strong>
-        <span v-if="!p.importFile.name.toLowerCase().endsWith('.csv')"
-          >工作表 · {{ p.importFile.sheet }}</span
-        >
+    <section class="month-head">
+      <div class="bar controls">
+        <label class="month-picker"
+          >考勤月份
+          <input
+            type="month"
+            aria-label="考勤月份"
+            min="2000-01"
+            max="2099-12"
+            :value="month"
+            :disabled="busy"
+            @change="
+              (e) => {
+                const v = (e.target as HTMLInputElement).value
+                if (/^20\d\d-\d\d$/.test(v)) {
+                  month = v
+                  go(0)
+                  load()
+                }
+              }
+            "
+          />
+        </label>
+        <span v-if="p" class="badge" :class="p.locked ? 'success' : 'warn'">{{ statusText }}</span>
+        <span v-if="readonly" class="muted">只读</span>
+        <span class="spacer" />
+        <button class="text-btn" :disabled="busy" @click="load">
+          <Icon name="refresh" :size="15" />刷新
+        </button>
+        <template v-if="p && a">
+          <a v-if="p.people.length" class="btn sm" :href="url + '/export'">{{
+            p.locked ? '导出 Excel' : '导出草稿'
+          }}</a>
+          <button
+            v-if="!readonly && p.locked"
+            class="btn sm unlock"
+            :disabled="busy"
+            @click="open('unlock', '解锁本月考勤')"
+          >
+            解锁月份
+          </button>
+          <button v-else-if="editable && a.pending && page !== 3" class="btn primary sm" @click="go(3)">
+            核对异常（{{ a.pending }}）
+          </button>
+          <button v-else-if="editable && zeroDays && !a.pending && page !== 5" class="btn sm" @click="go(5)">
+            检查考勤设置
+          </button>
+          <button
+            v-else-if="editable && statusText === '可锁定'"
+            class="btn primary sm"
+            :disabled="busy"
+            @click="open('lock', '锁定本月考勤')"
+          >
+            锁定月份
+          </button>
+          <button
+            v-else-if="editable && !p.people.length && page !== 0 && state?.hasRoster"
+            class="btn primary sm"
+            @click="go(0)"
+          >
+            导入打卡记录
+          </button>
+        </template>
+      </div>
+      <template v-if="p">
+        <div class="month-summary">
+          <strong v-if="p.people.length">{{ p.people.length }} 人 · {{ validPunches }} 条有效打卡</strong>
+          <span>{{ guidance }}</span>
+        </div>
+        <div v-if="p.importFile || p.punches.length" class="current-file" role="status">
+          <span>当前导入文件</span>
+          <template v-if="p.importFile">
+            <strong>{{ p.importFile.name }}</strong>
+            <span v-if="!p.importFile.name.toLowerCase().endsWith('.csv')"
+              >工作表 · {{ p.importFile.sheet }}</span
+            >
+          </template>
+          <span v-else>{{ p.punches.length ? '历史记录未保存文件名' : '本月尚未导入' }}</span>
+        </div>
       </template>
-      <span v-else>{{ p.punches.length ? '历史记录未保存文件名' : '本月尚未导入' }}</span>
-    </div>
+    </section>
     <nav aria-label="考勤管理子导航" class="att-tabs">
       <button
         v-for="(label, i) in pages"
@@ -224,7 +294,7 @@ function lock() {
         :aria-current="page === i ? 'page' : undefined"
         @click="go(i)"
       >
-        {{ label }}
+        {{ i === 0 && p && !editable ? '打卡记录' : label }}
       </button>
     </nav>
     <p v-if="error && !dialog?.open" class="alerts" role="alert">{{ error }}</p>
@@ -243,34 +313,6 @@ function lock() {
             </div>
           </button>
         </div>
-        <section class="guide-line">
-          <div v-if="p.locked">
-            <b>本月已完成考勤确认</b>
-            <p>可导出汇总和明细。解锁后算薪接口将暂停提供本月数据。</p>
-          </div>
-          <div v-else-if="!state?.hasRoster">
-            <b>请先在员工管理中建立在职档案</b>
-            <p>已有在职员工时，请在考勤设置中同步最新名单。</p>
-          </div>
-          <div v-else-if="!p.punches.length">
-            <b>先核对工作日历，再导入打卡表</b>
-            <p>当前班次 {{ p.rules.start }}–{{ p.rules.end }}，节假日与调休需在考勤设置中确认。</p>
-          </div>
-          <div v-else-if="a.pending">
-            <b>本月还有 {{ a.pending }} 项待处理</b>
-            <p>核对缺卡、迟到、早退等异常，也可在员工月历逐日查看打卡时间。</p>
-          </div>
-          <div v-else>
-            <b>当前没有待处理事项</b>
-            <p>核对每位员工的出勤天数和工时，正式月份结束后可锁定。</p>
-          </div>
-          <button v-if="!readonly && !p.locked && !state?.hasRoster" class="btn primary" @click="go(5)">考勤设置</button>
-          <button v-else-if="!readonly && !p.locked && !p.punches.length" class="btn primary" @click="go(0)">
-            导入打卡记录
-          </button>
-          <button v-else-if="a.pending" class="btn primary" @click="go(3)">核对异常</button>
-          <button v-else class="btn primary" @click="go(4)">查看月度汇总</button>
-        </section>
         <div class="overview">
           <section class="card">
             <h3>异常处理</h3>
@@ -306,26 +348,20 @@ function lock() {
           </section>
         </div>
       </template>
-      <AttendanceSettings v-else-if="page === 5" :key="p.version" :p="p" :busy="busy || !!readonly" @save="save" />
+      <AttendanceSettings
+        v-else-if="page === 5"
+        :key="p.version"
+        :p="p"
+        :busy="busy || !!readonly"
+        @save="save"
+      />
       <section v-else class="card records">
         <div class="panel-head">
-          <h3>{{ pages[page] }}</h3>
+          <h3>{{ page === 0 && !editable ? '打卡记录' : pages[page] }}</h3>
           <span class="spacer" />
           <template v-if="page === 0 && !readonly && !p.locked">
             <button class="btn" :disabled="busy || !p.people.length" @click="open('punch', '手动添加打卡')">
               手动补卡
-            </button>
-          </template>
-          <template v-if="page === 4">
-            <a class="btn" :href="url + '/export'">导出 Excel{{ p.locked ? '' : ' 草稿' }}</a>
-            <button v-if="readonly" class="muted" disabled>只读</button><button v-else-if="p.locked" class="btn" @click="open('unlock', '解锁本月考勤')">解锁月份</button>
-            <button
-              v-else
-              class="btn primary"
-              :disabled="busy || !!a.pending || !p.people.length || month >= now.toISOString().slice(0, 7)"
-              @click="lock"
-            >
-              确认并锁定
             </button>
           </template>
         </div>
@@ -338,7 +374,7 @@ function lock() {
           @done="finishImport"
           @loading="busy = $event"
         />
-        <p class="muted" v-if="page === 0">
+        <p class="muted" v-if="page === 0 && editable">
           每次导入都会替换所选月份的全部打卡和核对结果，请上传完整的月度打卡表。
         </p>
         <p class="muted" v-if="page === 2 || page === 3">
@@ -346,12 +382,6 @@ function lock() {
         </p>
         <template v-if="page === 4">
           <p class="muted">到岗天数按有正常工时的日期计数，折算天数按正常工时除以标准日工时计算。</p>
-          <p v-if="!p.locked" class="alerts">
-            锁定前请核对工作日历与当月名单。剩余 {{ a.pending }} 项待处理，正式月份需结束后才能锁定。
-          </p>
-          <p v-else class="notice">
-            已锁定 · 版本 {{ p.version }} · {{ new Date(p.locked).toLocaleString('zh-CN') }}
-          </p>
         </template>
         <template v-if="page === 2 && p.people.length">
           <div class="bar">
@@ -410,7 +440,7 @@ function lock() {
                 <th>时间</th>
                 <th>打卡类型 / 设备</th>
                 <th>来源</th>
-                <th>操作</th>
+                <th>{{ editable ? '操作' : '状态' }}</th>
               </tr>
             </thead>
             <tbody>
@@ -431,8 +461,8 @@ function lock() {
                     class="text-btn"
                     @click="open('void', '作废打卡', v.person, v.date, v.time)"
                   >
-                    作废
-                  </button>
+                    作废</button
+                  ><span v-else class="badge success">有效</span>
                 </td>
               </tr>
             </tbody>
@@ -446,7 +476,7 @@ function lock() {
                 <th>状态</th>
                 <th>正常工时</th>
                 <th>迟到 / 早退（分）</th>
-                <th>操作</th>
+                <th v-if="editable">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -463,8 +493,8 @@ function lock() {
                 </td>
                 <td>{{ hours(v.worked) }} h</td>
                 <td>{{ v.late }} / {{ v.early }}</td>
-                <td>
-                  <div class="buttons" v-if="!readonly && !p.locked">
+                <td v-if="editable">
+                  <div class="buttons">
                     <button class="text-btn" @click="open('punch', '手动补卡', v.person, v.date)">
                       补卡
                     </button>
@@ -534,9 +564,13 @@ function lock() {
         @cancel="busy && $event.preventDefault()"
         @close="error = ''"
       >
-        <form @submit.prevent="save({ ...form, action })">
-          <h3>{{ heading }}</h3>
-          <div class="inputs">
+        <form @submit.prevent="save(action === 'lock' ? { action, confirmed: true } : { ...form, action })">
+          <h3>{{ heading }} · {{ month }}</h3>
+          <div v-if="action === 'lock'">
+            <p>{{ p.people.length }} 名员工 · {{ validPunches }} 条有效打卡 · {{ a.pending }} 项待核对</p>
+            <p>请确认已核实当月名单、工作日历和考勤汇总。锁定后可生成工资条，修改考勤需先解锁。</p>
+          </div>
+          <div v-else class="inputs">
             <label class="wide" v-if="action === 'punch'"
               >员工
               <select required v-model="form.person">
@@ -568,7 +602,7 @@ function lock() {
               >
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
-              解锁后该月停止提供算薪数据。请在修正后重新锁定。
+              解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。修正后请重新锁定考勤并重新算薪。已发送邮件不会撤回。
             </p>
             <label class="wide"
               >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
@@ -613,7 +647,7 @@ function lock() {
   max-width: 100%;
 }
 .controls {
-  margin-top: 0;
+  margin: 0;
 }
 .att-tabs {
   order: initial;
@@ -860,20 +894,67 @@ dialog h3 {
     font-size: 11px;
   }
 }
+.month-head {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 20px;
+}
+.month-picker,
+.month-summary,
 .current-file {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
-  padding: 12px 16px;
-  background: #edf7f5;
-  border-radius: 10px;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.month-picker {
+  font-weight: 600;
+  font-size: 14px;
+}
+.month-summary,
+.current-file {
+  color: var(--muted);
   font-size: 13px;
-  color: #496661;
+  line-height: 1.6;
+}
+.month-summary {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.month-summary strong {
+  color: #146758;
+}
+.current-file {
+  margin-top: 5px;
 }
 .current-file strong {
-  color: #075e55;
+  color: #344956;
   overflow-wrap: anywhere;
   min-width: 0;
+}
+.unlock {
+  color: #994810;
+  border-color: #e9bc98;
+  background: #fff9f2;
+}
+@media (max-width: 620px) {
+  .month-head {
+    padding: 12px;
+  }
+  .controls {
+    gap: 9px;
+  }
+  .month-picker {
+    gap: 6px;
+  }
+  .controls .spacer {
+    display: none;
+  }
+  .month-summary,
+  .current-file {
+    gap: 4px 8px;
+  }
 }
 </style>
