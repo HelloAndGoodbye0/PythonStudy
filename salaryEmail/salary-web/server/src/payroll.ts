@@ -332,7 +332,7 @@ export function registerPayroll(app: Express) {
     const profiles = store.payrollProfiles()
     ensure(
       policyFor(store.insurancePolicies(), run.month)?.revision === run.insurancePolicy?.revision,
-      '社保设置已变更，请重新生成工资条',
+      '公司统一扣款设置已变更，请重新生成工资条',
     )
     for (const row of run.rows) {
       ensure(row.attendance.expected > 0 && !row.attendance.pending, row.name + ' 考勤异常，请重新核算')

@@ -5,7 +5,7 @@ export type SalaryMethod = 'fixed' | 'days' | 'hours' | 'daily' | 'hourly'
 export type DeductionMode = 'fixed' | 'baseRate'
 
 export interface SalaryDeduction {
-  contribution?:{base:number;rate:number;personal:boolean}
+  contribution?:{base?:number;rate?:number;personal:boolean;fixed?:boolean}
   key: string
   /** 计算方式：fixed 固定金额；baseRate 基本工资 × 个人比例（缺省按 fixed 兼容旧档案） */
   mode?: DeductionMode

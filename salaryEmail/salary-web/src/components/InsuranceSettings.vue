@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch,nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { req } from '../api'
 import { policyFor, insuranceKeys, insuranceAmount, validateRules, type Policy } from '../../shared/insurance'
 const policies = defineModel<Policy[]>({ required: true })
 const month = ref(new Date(Date.now() + 28800000).toISOString().slice(0, 7))
 const policy = computed(() => policyFor(policies.value, month.value))
+const extras = ref<{ key: string; mode: string; base: string; rate: string; amount: string }[]>([])
+async function addProject() {
+  extras.value.push({ key: '', mode: 'fixed', base: '', rate: '', amount: '' })
+  await nextTick()
+  document.querySelector<HTMLInputElement>('.insurance .extra:last-of-type input')?.focus()
+}
 const rows = ref<{ key: string; enabled: boolean; base: string; rate: string }[]>([])
 const busy = ref(false),
   message = ref(''),
@@ -17,6 +23,15 @@ const previousMonth = computed(() => {
 const previous = computed(() => policyFor(policies.value, previousMonth.value))
 const copied = ref(false)
 function fill(source?: Policy) {
+  extras.value = (source?.rules ?? [])
+    .filter((r) => !insuranceKeys.includes(r.key))
+    .map((r) => ({
+      key: r.key,
+      mode: r.amount !== undefined ? 'fixed' : 'rate',
+      amount: String(r.amount ?? ''),
+      base: String(r.base ?? ''),
+      rate: String(r.rate ?? ''),
+    }))
   rows.value = insuranceKeys.map((key) => {
     const r = source?.rules.find((t) => t.key === key)
     return { key, enabled: !!r, base: String(r?.base ?? ''), rate: String(r?.rate ?? '') }
@@ -37,17 +52,24 @@ watch([month, policies], reset, { immediate: true, flush: 'sync' })
 async function save() {
   error.value = message.value = ''
   try {
-    const rules = validateRules(
-      rows.value
+    if (extras.value.some((r) => insuranceKeys.includes(r.key.trim())))
+      throw Error('社保项目请直接在上方勾选')
+    const rules = validateRules([
+      ...rows.value
         .filter((r) => r.enabled)
         .map((r) => ({ key: r.key, base: Number(r.base), rate: Number(r.rate) })),
-    )
+      ...extras.value.map((r) =>
+        r.mode === 'fixed'
+          ? { key: r.key.trim(), amount: Number(r.amount) }
+          : { key: r.key.trim(), base: Number(r.base), rate: Number(r.rate) },
+      ),
+    ])
     if (!month.value) throw Error('请选择生效月份')
     if (
       !confirm(
         '确认从 ' +
           month.value +
-          ' 起应用公司社保设置？同名个人旧扣款将由启用的规则替代。已有草稿需重新生成，锁定工资不变。',
+          ' 起应用公司统一扣款设置？同名个人旧扣款将由启用的规则替代。已有草稿需重新生成，锁定工资不变。',
       )
     )
       return
@@ -69,9 +91,9 @@ async function save() {
 <template>
   <details class="card insurance">
     <summary>
-      公司社保设置 · 养老 / 医疗 / 失业
+      公司统一扣款设置
       <small>{{
-        policy?.rules.length ? policy.month + ' 起执行 ' + policy.rules.length + ' 项' : '未启用统一缴费'
+        policy?.rules.length ? policy.month + ' 起执行 ' + policy.rules.length + ' 项' : '未启用统一扣款'
       }}</small>
     </summary>
     <fieldset :disabled="busy">
@@ -83,15 +105,22 @@ async function save() {
         <button type="button" v-if="copied" class="text-btn" @click="reset">恢复原设置</button>
       </div>
       <p role="status" class="source" v-if="month">
-        <template v-if="copied">已带入 {{ previousMonth }} 的标准，请核对后保存为 {{ month }} 的设置。上月数据不会改变。</template>
-        <template v-else-if="policy?.rules.length && policy.month !== month">{{ month }} 已自动沿用 {{ policy.month }} 起执行的标准，无需重复保存。</template>
-        <template v-else-if="!previous?.rules.length">上月未启用公司社保标准，暂无可复制的设置。</template>
+        <template v-if="copied"
+          >已带入 {{ previousMonth }} 的标准，请核对后保存为 {{ month }} 的设置。上月数据不会改变。</template
+        >
+        <template v-else-if="policy?.rules.length && policy.month !== month"
+          >{{ month }} 已自动沿用 {{ policy.month }} 起执行的标准，无需重复保存。</template
+        >
+        <template v-else-if="!previous?.rules.length"
+          >上月未启用公司统一扣款标准，暂无可复制的设置。</template
+        >
         <template v-else>{{ month }} 已有独立设置，可用上月标准替换，保存后生效。</template>
       </p>
       <span v-if="policies.length">已保存月份 </span>
       <button v-for="p in policies" :key="p.month" class="text-btn" @click="month = p.month">
         {{ p.month }}
       </button>
+      <h4>社保个人缴费</h4>
       <p>填写个人缴费部分。启用后全员默认采用统一标准，员工档案可单独调整。未启用的险种仍按原档案扣款。</p>
       <div class="insurance-row" v-for="(r, i) in rows" :key="r.key">
         <label><input type="checkbox" v-model="r.enabled" /> {{ r.key }}</label>
@@ -128,9 +157,30 @@ async function save() {
           基数应用到三项
         </button>
       </div>
+      <div class="quick extra-head">
+        <h4>自定义扣款</h4>
+        <button type="button" class="btn sm" @click="addProject">＋ 新增项目</button>
+      </div>
+      <p>住房公积金可按基数和比例计算，住宿费可设固定金额。项目名称用于匹配员工例外，改名后请重新核对。</p>
+      <div class="insurance-row extra" v-for="(item, i) in extras" :key="i">
+        <label>项目名称<input v-model="item.key" maxlength="30" placeholder="如住房公积金" /></label>
+        <select aria-label="扣款计算方式" v-model="item.mode">
+          <option value="fixed">固定金额</option>
+          <option value="rate">基数 × 比例</option>
+        </select>
+        <label v-if="item.mode === 'fixed'"
+          >金额（元）<input type="number" min="0.01" step="0.01" v-model="item.amount"
+        /></label>
+        <template v-else>
+          <label>基数（元）<input type="number" min="0.01" step="0.01" v-model="item.base" /></label>
+          <label>比例（%）<input type="number" min="0.01" max="100" step="0.01" v-model="item.rate" /></label>
+          <strong>¥{{ (insuranceAmount(Number(item.base), Number(item.rate)) / 100).toFixed(2) }}</strong>
+        </template>
+        <button type="button" class="text-btn" @click="extras.splice(i, 1)">移除</button>
+      </div>
       <p>同月保存会更新该月设置，后续月份沿用至下一版生效。停用后同名旧扣款恢复生效。</p>
       <p class="alerts" v-if="error">{{ error }}</p>
-      <button class="btn primary" @click="save">保存公司社保设置</button> {{ message }}
+      <button class="btn primary" @click="save">保存公司统一扣款设置</button> {{ message }}
     </fieldset>
   </details>
 </template>
@@ -154,8 +204,24 @@ fieldset {
   min-width: 0;
   font-size: 14px;
 }
-.quick { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
-.source { color:var(--primary); background:#edf8f5; border-radius:8px; padding:10px 14px }
+.quick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.source {
+  color: var(--primary);
+  background: #edf8f5;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.extra-head {
+  justify-content: space-between;
+}
+.extra input:not([type='number']) {
+  width: 150px;
+}
 .insurance-row {
   display: flex;
   align-items: center;

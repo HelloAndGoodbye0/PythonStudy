@@ -582,10 +582,10 @@ onMounted(load)
             </section>
           </div>
           <section v-if="selected.profile.deductions.some(d=>d.contribution)" class="breakdown-group">
-            <h4>社保缴费依据</h4>
+            <h4>统一扣款依据</h4>
             <div v-for="d in selected.profile.deductions.filter(d=>d.contribution)" :key="d.key" class="detail">
               <span>{{d.key}} · {{d.contribution?.personal?'个人设置':'公司标准'}}</span>
-              <b>{{d.contribution?.base}} 元 × {{d.contribution?.rate}}%</b>
+              <b v-if="d.contribution?.fixed">固定 {{money(d.amountCents)}} 元</b><b v-else>{{d.contribution?.base}} 元 × {{d.contribution?.rate}}%</b>
             </div>
           </section>
           <section v-if="selected.adjustments.length" class="breakdown-group">

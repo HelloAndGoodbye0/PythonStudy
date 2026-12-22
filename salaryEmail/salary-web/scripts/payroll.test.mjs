@@ -425,3 +425,16 @@ test('公司社保按月继承，个人按险种例外，旧扣款不重复，�
   await call('auth/login',{password:'hr-test'})
   await call(endpoint,undefined,403)
 })
+
+test('自定义扣款支持金额、比例、个人覆盖及同名替换',async()=>{
+ const {validateRules,applyPolicy}=await import('../shared/insurance.ts')
+ const rules=validateRules([{key:'住宿费',amount:120.55},{key:'住房公积金',base:5000,rate:7}])
+ const policy={month:'2026-11',rules}
+ const p={deductions:[{key:'住房公积金',amountCents:10000}]}
+ assert.deepEqual(applyPolicy(p,policy).map(x=>x.amountCents),[12055,35000])
+ const insurance=validateRules([{key:'住宿费',amount:60},{key:'住房公积金',base:6000}],true)
+ assert.deepEqual(applyPolicy({...p,insurance},policy).map(x=>x.amountCents),[6000,42000])
+ assert.throws(()=>validateRules([{key:'扣款合计',amount:1}]))
+ assert.throws(()=>validateRules([{key:'餐费',amount:-1}]))
+ assert.throws(()=>validateRules([...rules,rules[0]]))
+})

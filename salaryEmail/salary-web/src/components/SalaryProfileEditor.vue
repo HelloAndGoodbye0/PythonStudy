@@ -44,19 +44,24 @@ const previewMonth=ref([draft.value.effectiveFrom,nextMonth].sort().at(-1)!)
 const policy=computed(()=>policyFor(props.policies,previewMonth.value))
 const managed=(key:string)=>policy.value?.rules.some(r=>r.key===key.trim())
 function override(key:string){return insurance.value.find(r=>r.key===key)}
+function incompatible(r:Rule){
+ const old=override(r.key)
+ return old&&!old.skip&&(r.amount!==undefined?(old.base!==undefined||old.rate!==undefined):old.amount!==undefined)
+}
 function setMode(key:string,mode:string){
  insurance.value=insurance.value.filter(r=>r.key!==key)
  if(mode!=='company')insurance.value.push({key,skip:mode==='skip'})
 }
-function updateRule(key:string,field:'base'|'rate',event:Event){
+function updateRule(key:string,field:'base'|'rate'|'amount',event:Event){
  const input=event.target as HTMLInputElement
  override(key)![field]=input.value===''?undefined:input.valueAsNumber
 }
 function personalRules(){
- return insurance.value.filter(r=>r.skip||r.base!==undefined||r.rate!==undefined)
+ return insurance.value.filter(r=>r.skip||r.amount!==undefined||r.base!==undefined||r.rate!==undefined)
 }
 function previewFee(r:Rule){
  const custom=override(r.key)
+ if(r.amount!==undefined)return custom?.skip?'0.00':(custom?.amount??r.amount).toFixed(2)
  return custom?.skip?'0.00':yuan(insuranceAmount(custom?.base || r.base!,custom?.rate || r.rate!))
 }
 const deductions = ref<DeductionRow[]>(
@@ -236,19 +241,22 @@ onBeforeUnmount(() => modal.value?.close())
       </fieldset>
 
       <fieldset :disabled="busy">
-        <legend>个人社保</legend>
+        <legend>个人扣款例外</legend>
         <label>查看公司标准月份 <input type="month" v-model="previewMonth"/></label>
         <p class="hint">留空的基数或比例自动沿用公司标准。个人例外随本档案生效，查看月份仅用于预览。</p>
-        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请在薪资档案页设置公司社保。</p>
+        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请前往薪资档案页的「公司统一扣款设置」。</p>
         <div v-for="r in policy?.rules" :key="r.key" class="personal">
          <b>{{r.key}}</b>
+         <button v-if="incompatible(r)" type="button" class="text-btn" @click="setMode(r.key,'company')">计算方式已变化，重置为公司标准</button>
          <select :aria-label="r.key+'缴费方式'" :value="override(r.key)?.skip?'skip':override(r.key)?'custom':'company'" @change="setMode(r.key,($event.target as HTMLSelectElement).value)">
          <option value="company">跟随公司</option><option value="custom">单独设置</option><option value="skip">不缴纳</option></select>
-         <span>公司 {{r.base}} 元 × {{r.rate}}%</span><strong>¥{{previewFee(r)}}</strong>
+         <span>公司 <template v-if="r.amount!==undefined">{{r.amount}} 元</template><template v-else>{{r.base}} 元 × {{r.rate}}%</template></span><strong>¥{{previewFee(r)}}</strong>
          <template v-if="override(r.key)&&!override(r.key)?.skip">
+         <label v-if="r.amount!==undefined">个人金额（元）<input type="number" step="0.01" :placeholder="String(r.amount)" :value="override(r.key)?.amount" @input="updateRule(r.key,'amount',$event)"/></label>
+         <template v-else>
          <label>个人基数（元）<input type="number" min="0.01" step="0.01" :placeholder="String(r.base)" :value="override(r.key)?.base" @input="updateRule(r.key,'base',$event)"/></label>
          <label>个人比例（%）<input type="number" min="0.01" max="100" step="0.01" :placeholder="String(r.rate)" :value="override(r.key)?.rate" @input="updateRule(r.key,'rate',$event)"/></label>
-         </template>
+         </template></template>
         </div>
       </fieldset>
       <fieldset :disabled="busy">

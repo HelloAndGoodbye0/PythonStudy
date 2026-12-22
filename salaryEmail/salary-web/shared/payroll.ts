@@ -11,6 +11,10 @@ export const separator = /^(减|扣款|扣减项|扣款明细)$/
 const identity = /^(工号|员工编号|部门|所属部门|部门名称|所在部门|岗位|职位|员工工号|员工号|人员编号|身份证号|入职日期|序号|职位名称|职务|姓名|员工姓名|员工ID|工资月份|月份|所属月份|发放月份|人员类别|银行卡号|开户行|公司|公司名称|在职状态|状态)$/
 const notes = /^(备注|说明|附言|其他说明)$/
 const nonAmount = /天数|小时|时长|次数|出勤天|考勤天|工时|日期|单价|比例|基数|税率|编号|说明|备注|数量|^考勤$|出勤率|请假天|工作日/
+export function validDeductionName(key:string){
+ return !identity.test(key)&&!notes.test(key)&&!grossKeys.test(key)&&!netKeys.test(key)&&!separator.test(key)&&
+ !nonAmount.test(key)&&!/小计|合计|总计|^(基本工资|岗位工资|津贴|全勤奖|绩效奖金|加班补贴|考勤扣款)$/.test(key)
+}
 type Kind = 'income' | 'deduction' | 'summary' | 'info' | 'note' | 'other' | 'separator'
 
 // 按每张工作表的原始顺序识别，再应用显示设置。旧表没有分隔列时沿用已知扣款名。
