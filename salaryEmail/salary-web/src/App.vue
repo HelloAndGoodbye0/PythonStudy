@@ -355,15 +355,12 @@ async function doLogout() {
           </button>
         </nav>
         <div class="account">
+          <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':'财务'}}</span>
           <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
         </div>
       </div>
     </header>
     <main class="shell">
-      <div class="page-title">
-        <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':'财务'}}</span><h1>{{sections.find(x=>x.id===currentSection)?.title}}</h1>
-        <span><Icon name="calendar" :size="16"/>{{tab==='send'&&stage!==1?batch?.month:workMonth}} · 工作月份</span>
-      </div>
       <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资发送子导航">
         <button v-for="page in payrollPages.filter(x=>role==='admin'||['send','logs'].includes(x.id))"  :key="page.id" :disabled="stage>=4"
           :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">

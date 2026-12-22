@@ -328,7 +328,7 @@ table.grid td.num {
 
 .shell{width:min(1220px,92%);margin:auto}
 .topbar{background:white;border-bottom:1px solid var(--border)}
-.topbar .shell,.brand,nav,nav button,.account,.text-btn,.page-title,.page-title span,.panel-head,.btn,.metrics button,.metrics i,.drop,.steps>div,.search{display:flex;align-items:center}
+.topbar .shell,.brand,nav,nav button,.account,.text-btn,.panel-head,.btn,.metrics button,.metrics i,.drop,.steps>div,.search{display:flex;align-items:center}
 .brand{gap:10px;font-size:22px;font-weight:750;letter-spacing:1px;white-space:nowrap}
 nav{margin-left:clamp(28px,5vw,84px);gap:clamp(18px,2.45vw,44px)}
 nav button,.text-btn{border:0;background:none;color:#536579;gap:7px;white-space:nowrap;padding:0;font-size:14px}
@@ -338,9 +338,6 @@ nav .active{font-weight:650}
 nav .active:after{content:'';height:3px;background:var(--primary);position:absolute;inset:auto 0 0;border-radius:4px}
 .account{margin-left:auto;gap:21px}
 .text-btn{font-size:13px;text-decoration:none}
-.page-title{justify-content:space-between;gap:10px;margin:28px 0 20px}
-.page-title h1{font-size:25px;line-height:1.45;margin:0;letter-spacing:.5px}
-.page-title span{color:var(--muted);font-size:13px;gap:8px}
 main.shell{padding-bottom:60px}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:20px}
 .metrics button,.card{background:white;border-radius:var(--radius);border:1px solid #e2e9ee;box-shadow:0 2px 5px #172e4804}
@@ -439,9 +436,6 @@ table.grid tbody tr.picked{background:#eefaf6}
 }
 @media(max-width:600px){
  .metrics{grid-template-columns:repeat(2,1fr);margin-bottom:14px}
- .page-title{margin:18px 0 14px}
- .page-title h1{font-size:21px}
- .page-title span{font-size:11px}
  .brand{font-size:19px}
  .brand img{width:30px;height:30px}
  .card{padding:15px;margin-bottom:14px}
@@ -573,6 +567,5 @@ main.shell .btn:disabled{cursor:not-allowed}
 @media(max-width:720px){
  main.shell .walk{justify-content:space-between;padding:12px}
  main.shell :is(.att-tabs,.main-tabs,.payroll-nav)>button{flex:1 0 42%;padding:8px;font-size:13px}
- main.shell .page-title{gap:8px;flex-wrap:wrap}
  main.shell .quick-adjust form{grid-template-columns:1fr}
 }
