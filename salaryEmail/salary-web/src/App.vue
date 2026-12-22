@@ -88,7 +88,6 @@ async function retry(ids:string[],batchId?:string){
 const dirty = ref(false)
 const smtpReady=ref(false)
 const preparing=ref(false)
-const monthInput=ref<HTMLInputElement|null>(null)
 const scheduleOpen=ref(false)
 const scheduled=ref<string|null>(null)
 const problem=ref('')
@@ -161,7 +160,7 @@ async function editTemplate(){
   document.getElementById('template-editor')?.scrollIntoView()
 }
 function preview(id:string){
-  if(dirty.value){notify('请先保存月份和工资类型，再预览或测试','err');return}
+  if(dirty.value){notify('请先保存修改，再预览或测试','err');return}
   previewId.value=id
 }
 function showRows(key:string){
@@ -265,8 +264,7 @@ async function prepare(ids:string[]=[],approve=false){
   if(!b||preparing.value)return
   problem.value=''
   if(!b.month){
-    problem.value='未识别到工资月份，请先选择所属月份。'
-    monthInput.value?.focus()
+    problem.value='未识别到工资月份，请回到薪资管理重新生成工资条。'
     return
   }
   if(approve&&!confirm('确认本期全部员工的工资信息？此操作不会发送邮件。请在下一步设置预约时间。'))return
@@ -303,7 +301,7 @@ async function refreshAfterSend(){
 async function reconcile(id: string, status: string) {
   if (!batch.value || !confirm('请确认已核对邮件服务器记录。标记未提交后将允许重新发送。')) return
   try {
-    if(dirty.value)throw Error('请先保存月份修改后重新核对')
+    if(dirty.value)throw Error('请先保存修改后重新核对')
     let revision=batch.value.revision
     if(!batch.value.approved)revision=(await api.batch({revision,approve:true})).revision
     await api.reconcile(revision, id, status)
@@ -391,20 +389,19 @@ async function doLogout() {
       <template v-if="stage===2&&batch">
       <div v-if="!batch.month || dirty || missing.length || checkErrors.length || needsReview || allSent" class="guide-line" aria-live="polite">
         <div>
-          <b v-if="!batch.month">请先选择工资所属月份</b>
+          <b v-if="!batch.month">工资条缺少月份，请回到薪资管理重新生成</b>
           <b v-else-if="dirty">请保存刚才的修改，系统会重新检查工资表</b>
           <b v-else-if="missing.length">请先补全 {{missing.length}} 人的邮箱</b>
           <b v-else-if="checkErrors.length">有 {{checkErrors.length}} 项问题需要修正</b>
           <b v-else-if="needsReview">请先核对上次结果未知的邮件</b>
           <b v-else-if="allSent">本期 {{employees.length}} 人的邮件均已被发件服务器接受，无需重复发送</b>
-          <p v-if="!batch.month||dirty">所属月份以工资表为准。正常发放保留默认版本即可。</p>
+          <p v-if="!batch.month||dirty">工资月份以工资条为准，不能在此修改。</p>
           <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请到员工管理修正员工资料。</p>
           <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资管理调整档案后重新生成工资条。即使只发给部分员工，也需要整张表通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
           <p v-else-if="allSent">可前往「批次与审计」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
         </div>
-        <button class="btn primary" v-if="!batch.month" @click="monthInput?.focus()">选择月份</button>
-        <button class="btn primary" v-else-if="dirty" :disabled="preparing" @click="prepare()">保存并检查</button>
+        <button class="btn primary" v-if="dirty" :disabled="preparing" @click="prepare()">保存并检查</button>
         <button class="btn primary" v-else-if="missing.length" @click="bindId=missing[0].id">为 {{missing[0].name}} 补邮箱</button>
         <button class="btn" v-else-if="checkErrors.length" @click="locateErrors">查看问题 ↓</button>
         <button v-else-if="allSent&&!needsReview" class="btn" @click="navigate('logs')">查看发送记录</button>
@@ -417,20 +414,11 @@ async function doLogout() {
       </div>
       <section class="card batch">
         <div class="toolbar">
-          <label>工资月份 <input ref="monthInput" :disabled="!!batch.payrollId" type="month" v-model="batch.month" @input="dirty=true;problem=''" /></label>
-          <label>工资类型
-            <select :disabled="!!batch.payrollId" v-model="batch.type" @change="dirty=true">
-              <option v-for="t in ['月度工资','年终奖金','绩效奖金','补发工资']" :key="t">{{t}}</option>
-            </select>
-          </label>
-          <span v-if="batch.payrollId">已绑定工资条 V{{batch.version}}，更正请到薪资管理生成新版</span>
-          <details v-else>
+          <details v-if="!batch.payrollId">
             <summary>更正版本 · V{{batch.version}}</summary>
             <label>仅更正重发时增加版本 <input type="number" min="1" style="width:70px" v-model.number="batch.version" @input="dirty=true"/></label>
           </details>
 
-          <span class="spacer"/>
-          <span class="mini muted">密送邮箱 · {{bcc||'无'}}</span>
         </div>
         <div v-if="problem" role="alert" class="alerts">{{problem}}</div>
         <div v-if="!batch.month" class="alerts" role="alert">{{problem||'未识别到月份，请选择本次工资所属月份。'}}</div>
