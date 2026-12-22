@@ -12,6 +12,8 @@ export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)
     run.source.month !== run.month
   )
     return '来源考勤已解锁或变更，请重新算薪'
+  if (run.penaltyRules && p.penaltyRules?.revision !== run.penaltyRules.revision)
+    return '考勤扣款规则已变更，请重新算薪'
   if (runs.some((r) => r.month === run.month && r.status === 'locked' && r.version > run.version))
     return '已有更高锁定版本，请使用新版'
   if (run.rows.some((r) => r.attendance.expected <= 0 || r.profile.effectiveFrom > run.month))

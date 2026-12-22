@@ -1,4 +1,6 @@
 import type { SalaryItem } from './types'
+import type { PenaltyRules } from './attendancePenalty'
+import { calculateAttendancePenalties } from './attendancePenalty'
 
 export type SalaryMethod = 'fixed' | 'days' | 'hours' | 'daily' | 'hourly'
 
@@ -83,9 +85,16 @@ export interface AttendanceSlice {
   days: number
   worked: number
   absent: number
+  late: number
   lateCount: number
+  early: number
   earlyCount: number
+  missedCount: number
+  makeupCount: number
+  lateEvents: number[]
+  leaveCount: number
   pending: number
+  policyAbsent?: number
 }
 
 export interface PayrollAdjustment {
@@ -117,6 +126,7 @@ export interface AdjustmentEvent extends PayrollAdjustment {
 }
 export interface PayrollRun {
  insurancePolicy?:import('./insurance').Policy
+  penaltyRules?: PenaltyRules
   adjustmentsLog?: AdjustmentEvent[]
   excluded?: string[]
   blocked?: string
@@ -184,8 +194,9 @@ export function calculateRow(input: {
   attendance: AttendanceSlice
   adjustments: PayrollAdjustment[]
   standardMinutes: number
+  penaltyRules?: PenaltyRules
 }): CalculatedRow {
-  const { attendance, adjustments, standardMinutes } = input
+  const { attendance, adjustments, standardMinutes, penaltyRules } = input
   const profile = normalizeProfile(input.profile)
   if (!Number.isFinite(standardMinutes) || standardMinutes <= 0)
     throw Error('出勤班次的日标准工时无效，请先核对考勤设置')
@@ -198,7 +209,7 @@ export function calculateRow(input: {
     attendance.present > attendance.expected ||
     attendance.worked < 0 ||
     attendance.absent < 0 ||
-    attendance.worked + attendance.absent > attendance.expected * standardMinutes
+    attendance.worked + attendance.absent > attendance.expected * Math.max(standardMinutes, 480)
   )
     throw Error('考勤存在待核对或超出班次的数据')
   const factor = (cents: number, method = profile.method) => {
@@ -220,11 +231,15 @@ export function calculateRow(input: {
     { key: '基本工资', cents: earnedBase },
   ]
   const attended =
-    attendance.present === attendance.expected &&
-    attendance.absent === 0 &&
-    attendance.lateCount === 0 &&
-    attendance.earlyCount === 0 &&
-    attendance.pending === 0
+    (attendance.present ?? 0) === attendance.expected &&
+    (attendance.absent ?? 0) === 0 &&
+    (attendance.late ?? 0) === 0 &&
+    (attendance.lateCount ?? 0) === 0 &&
+    (attendance.earlyCount ?? 0) === 0 &&
+    (attendance.missedCount ?? 0) === 0 &&
+    (attendance.makeupCount ?? 0) === 0 &&
+    (attendance.leaveCount ?? 0) === 0 &&
+    (attendance.pending ?? 0) === 0
   if (profile.fullAttendanceCents > 0)
     income.push({ key: '全勤奖', cents: attended ? profile.fullAttendanceCents : 0 })
   for (const item of profile.incomes ?? []) {
@@ -236,17 +251,36 @@ export function calculateRow(input: {
     income.push({ key: item.key, cents: factor(item.amountCents, item.method) })
   }
 
-  const deduction: { key: string; cents: number }[] = (profile.deductions ?? [])
+  const deduction: { key: string; cents: number; note?: string }[] = (profile.deductions ?? [])
     .map((d) => ({
       key: d.key,
       cents: deductionAmountCents(d),
     }))
     .filter((d) => d.key && d.cents > 0)
 
-  if (profile.method === 'fixed' && attendance.expected && attendance.absent > 0) {
+  const policyAbsent = Math.max(0, attendance.policyAbsent ?? 0)
+  const confirmedAbsent = Math.max(0, attendance.absent - policyAbsent)
+  if (profile.method === 'fixed' && attendance.expected && confirmedAbsent > 0) {
     const total = attendance.expected * standardMinutes
     const base = (profile.incomes??[]).reduce((sum,i)=>sum+(i.absenceBase&&!i.method&&!i.rate?i.amountCents:0),profile.baseCents)
-    deduction.push({ key: '考勤扣款', cents: Math.min(base, Math.round((base * attendance.absent) / total)) })
+    deduction.push({
+      key: '缺勤扣薪',
+      cents: Math.min(base, Math.round((base * confirmedAbsent) / total)),
+      note: `已确认缺勤 ${(confirmedAbsent / 60).toFixed(2)} 小时`,
+    })
+  }
+
+  const minuteRateCents =
+    profile.method === 'hourly'
+      ? Math.round(profile.baseCents / 60)
+      : profile.method === 'daily'
+        ? Math.round(profile.baseCents / 480)
+        : Math.round(profile.baseCents / (attendance.expected * 480))
+  for (const penalty of calculateAttendancePenalties(
+    { ...attendance, absent: policyAbsent, minuteRateCents },
+    penaltyRules,
+  )) {
+    deduction.push({ key: penalty.key, cents: penalty.cents, note: penalty.note })
   }
 
   for (const a of adjustments || []) {
@@ -268,7 +302,7 @@ export function calculateRow(input: {
     ...income.map((i) => ({ key: i.key, value: money(i.cents), bold: false })),
     { key: '应发合计', value: money(grossCents), bold: true },
     { key: '减', value: '', bold: false },
-    ...deduction.map((i) => ({ key: i.key, value: money(i.cents), bold: false })),
+    ...deduction.map((i) => ({ key: i.key, value: money(i.cents), bold: false, note: i.note })),
     { key: '扣款合计', value: money(deductionCents), bold: true },
     { key: '实发总计', value: money(netCents), bold: true },
     {

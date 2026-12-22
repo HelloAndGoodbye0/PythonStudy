@@ -123,7 +123,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
           expected: 21,
           present: 21,
           days: 21,
-          worked: 10080,
+          worked: 9450,
           late: 0,
           lateCount: 0,
           early: 0,
@@ -379,6 +379,171 @@ test('部分出勤、独立折算、零应出勤和单价计薪', async () => {
   profile.incomes = [{ key: '奖金', rate: 10, amountCents: 0 }]
   assert.equal(calc('hours'), 2750)
 })
+
+test('考勤扣款规则按计量依据计算并写入工资条', async () => {
+  const { calculateAttendancePenalties, normalizePenaltyRules } = await import('../shared/attendancePenalty.ts')
+  const { calculateRow } = await import('../shared/salary.ts')
+  const rules = normalizePenaltyRules({
+    items: [
+      { key: '迟到扣款', enabled: true, basis: 'lateCount', free: 1, step: 1, amountCents: 2000, capCents: 3000 },
+      { key: '早退扣款', enabled: true, basis: 'earlyMinutes', free: 0, step: 30, amountCents: 1000, capCents: 0 },
+      { key: '缺卡扣款', enabled: true, basis: 'missedCount', free: 0, step: 1, amountCents: 1500, capCents: 0 },
+    ],
+  }, 'test-rule', '2026-12-22')
+  const penalties = calculateAttendancePenalties(
+    { late: 60, lateCount: 3, early: 45, earlyCount: 1, missedCount: 2 },
+    rules,
+  )
+  assert.deepEqual(penalties.map((p) => [p.key, p.cents]), [
+    ['迟到扣款', 3000],
+    ['早退扣款', 2000],
+    ['缺卡扣款', 3000],
+  ])
+  const result = calculateRow({
+    profile: {
+      method: 'fixed',
+      baseCents: 100000,
+      fullAttendanceCents: 0,
+      incomes: [],
+      deductions: [],
+    },
+    attendance: {
+      expected: 21,
+      present: 21,
+      worked: 9450,
+      absent: 0,
+      late: 60,
+      lateCount: 3,
+      early: 45,
+      earlyCount: 1,
+      missedCount: 2,
+      pending: 0,
+    },
+    standardMinutes: 450,
+    adjustments: [],
+    penaltyRules: rules,
+  })
+  assert.equal(result.deductionCents, 8000)
+  assert.match(result.items.find((i) => i.key === '迟到扣款').note, /迟到次数 3/)
+})
+
+test('扣款规则支持制度默认和阶梯区间', async () => {
+  const {
+    calculateAttendancePenalties,
+    defaultPenaltyRules,
+    normalizePenaltyRules,
+  } = await import('../shared/attendancePenalty.ts')
+  const defaults = defaultPenaltyRules('default-rule', '2026-12-22')
+  assert.equal(defaults.items[0].mode, 'progressiveRate')
+  assert.equal(defaults.items[0].basis, 'lateMinutes')
+  assert.equal(defaults.items[0].free, 0)
+  assert.deepEqual(defaults.items[0].tiers.map((t) => t.rateCents), [0, 250, 500, 750])
+  assert.equal(defaults.items[1].mode, 'eventCount')
+  assert.equal(defaults.items[1].free, 10)
+  assert.equal(defaults.items[2].mode, 'perDuration')
+  assert.equal(defaults.items[4].mode, 'hourly')
+
+  const tiered = normalizePenaltyRules({
+    items: [{
+      key: '迟到扣款',
+      enabled: true,
+      mode: 'tiered',
+      free: 0,
+      tiers: [
+        { from: 0, amountCents: 1000 },
+        { from: 30, amountCents: 2000 },
+        { from: 60, amountCents: 5000 },
+      ],
+    }],
+  }, 'tier-rule', '2026-12-22')
+  const calc = (late) => calculateAttendancePenalties(
+    { late, lateCount: 1, early: 0, earlyCount: 0, missedCount: 0 },
+    tiered,
+  )[0]
+  assert.equal(calc(20).cents, 1000)
+  assert.equal(calc(45).cents, 2000)
+  assert.equal(calc(75).cents, 5000)
+  assert.match(calc(45).note, /30-59分钟/)
+})
+
+test('制度示例：迟到 64 分钟按分段费率加次数条款共扣 430 元', async () => {
+  const { calculateAttendancePenalties, defaultPenaltyRules } = await import('../shared/attendancePenalty.ts')
+  const rules = defaultPenaltyRules('policy-example', '2026-12-22')
+  const penalties = calculateAttendancePenalties(
+    {
+      late: 64,
+      lateCount: 8,
+      lateEvents: [5, 6, 5, 11, 18, 7, 6, 6],
+      early: 0,
+      earlyCount: 0,
+      missedCount: 0,
+      absent: 0,
+    },
+    rules,
+  )
+  assert.deepEqual(penalties.map((p) => [p.key, p.cents]), [
+    ['迟到扣款', 23000],
+    ['迟到次数附加扣款', 20000],
+  ])
+  assert.match(penalties[0].note, /累计迟到 64 分钟/)
+  assert.match(penalties[1].note, /超出 10 分钟后 6 次/)
+})
+
+test('考勤扣款规则随锁定快照进入工资条', async () => {
+  await call('auth/login', { password: 'payroll-secret' })
+  const { normalizePenaltyRules } = await import('../shared/attendancePenalty.ts')
+  const contacts = (await call('contacts')).contacts
+  const person = contacts.find((c) => c.empNo === 'P001')
+  assert.ok(person)
+  const month = '2027-01'
+  const rules = normalizePenaltyRules({
+    items: [
+      { key: '迟到扣款', enabled: true, basis: 'lateCount', free: 0, step: 1, amountCents: 2000, capCents: 3000 },
+      { key: '缺卡扣款', enabled: true, basis: 'missedCount', free: 0, step: 1, amountCents: 1500, capCents: 0 },
+    ],
+  }, 'penalty-2027-01', new Date().toISOString())
+  store.saveAttendance(month, {
+    month,
+    people: [{ id: person.id, empNo: person.empNo, name: person.name, department: person.department }],
+    rules: structuredClone(defaults),
+    penaltyRules: rules,
+    calendar: {},
+    punches: [],
+    resolutions: [],
+    events: [],
+    version: 1,
+    locked: new Date().toISOString(),
+    snapshot: {
+      daily: [],
+      summary: [{
+        id: person.id,
+        empNo: person.empNo,
+        name: person.name,
+        department: person.department,
+        expected: 21,
+        present: 21,
+        days: 21,
+        worked: 9450,
+        absent: 0,
+        late: 60,
+        lateCount: 3,
+        early: 0,
+        earlyCount: 0,
+        missedCount: 2,
+        pending: 0,
+      }],
+      pending: 0,
+    },
+  })
+  const run = await call('payroll/generate', {
+    month,
+    excluded: contacts.filter((c) => c.active && c.id !== person.id).map((c) => c.id),
+  })
+  assert.equal(run.penaltyRules.revision, 'penalty-2027-01')
+  assert.equal(run.rows[0].items.find((i) => i.key === '迟到扣款').value, '30.00')
+  assert.equal(run.rows[0].items.find((i) => i.key === '缺卡扣款').value, '30.00')
+})
+
 test('角色限制在服务端执行', async () => {
   await call('auth/login', { password: 'hr-test' })
   assert.equal((await call('auth/state')).role, 'hr')

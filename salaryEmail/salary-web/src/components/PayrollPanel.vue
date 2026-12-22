@@ -619,7 +619,7 @@ onMounted(async()=>{
           <div class="breakdown">
             <section v-for="group in groups" :key="group.title" class="breakdown-group">
               <h4>{{group.title}} <small>{{group.items.length}} 项</small></h4>
-              <div v-for="(item,i) in group.items" :key="i" class="detail"><span>{{item.key}}</span><b>{{item.value}}</b></div>
+              <div v-for="(item,i) in group.items" :key="i" class="detail"><span>{{item.key}}<small v-if="item.note">{{item.note}}</small></span><b>{{item.value}}</b></div>
               <small v-if="!group.items.length">无{{group.title}}</small>
             </section>
           </div>
@@ -735,6 +735,7 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
 .slip .detail{padding:8px 0;align-items:center}
 .slip .detail+.detail{border-top:1px dashed #e3ecf1}
 .slip .detail b{margin-left:auto}
+.slip .detail small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .slip-body>section{margin-top:12px}
 @media(max-width:580px){.slip header,.slip footer,.slip-body{padding:12px}.totals{grid-template-columns:1fr 1fr}.totals div{padding:10px}.totals div:last-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}.totals div:last-child b{font-size:19px;margin:0}}
 .breakdown{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;margin-bottom:8px}

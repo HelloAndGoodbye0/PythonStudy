@@ -1,5 +1,5 @@
 import type { Express, RequestHandler } from 'express'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   analyze,
   dates,
@@ -10,6 +10,7 @@ import {
   type Period,
   type Shift,
 } from '../../shared/attendance'
+import { defaultPenaltyRules, normalizePenaltyRules } from '../../shared/attendancePenalty'
 import { clock, punchKey, readAttendance, workbook } from './attendanceFiles'
 import { store } from './store'
 
@@ -21,12 +22,13 @@ function attendanceScope(p: Period): Period {
       p.importedIds ??
       p.punches.filter((v) => v.source.startsWith('文件导入')).map((v) => v.person),
   )
-  if (!ids.size) for (const v of p.punches) ids.add(v.person)
+  if (!ids.size) for (const c of p.people) ids.add(c.id)
   const lastImport = p.events.findIndex((e) => e.action.startsWith('整月导入 '))
   return {
     ...p,
     people: p.people.filter((c) => ids.has(c.id)),
     punches: p.punches.filter((v) => ids.has(v.person)),
+    leaves: (p.leaves ?? []).filter((v) => ids.has(v.person)),
     resolutions: p.resolutions.filter((v) => ids.has(v.person)),
     events: lastImport < 0 ? p.events : p.events.slice(0, lastImport + 1),
     importedPeople: ids.size,
@@ -53,8 +55,10 @@ function initial(month: string): Period {
     month,
     people: roster(),
     rules: structuredClone(defaults),
+    penaltyRules: defaultPenaltyRules(randomUUID(), new Date().toISOString()),
     calendar: {},
     punches: [],
+    leaves: [],
     resolutions: [],
     events: [],
     version: 0,
@@ -67,8 +71,14 @@ function load(key: string) {
 }
 // 旧月份保留原始记录，接口只返回考勤字段。
 function attendanceRules(r: Shift) {
-  const { start, lunch, resume, end, grace, early, punches, weekdays } = r
-  return { start, lunch, resume, end, grace, early, punches, weekdays }
+  const {
+    start, lunch, resume, end, grace, early, punches, weekdays,
+    lateToAbsentAfter, makeupOnDutyLimit, makeupOffDutyLimit,
+  } = r
+  return {
+    start, lunch, resume, end, grace, early, punches, weekdays,
+    lateToAbsentAfter, makeupOnDutyLimit, makeupOffDutyLimit,
+  }
 }
 function attendanceFields<T extends object>(row: T) {
   const copy = { ...row } as T & { leave?: number; ot?: number; byType?: unknown; restOt?: number }
@@ -124,6 +134,14 @@ function rules(r: Shift) {
     '请检查打卡次数和宽限时间',
   )
   ensure(
+    Number.isInteger(r.lateToAbsentAfter) && r.lateToAbsentAfter >= 0 && r.lateToAbsentAfter <= 480,
+    '迟到转旷工阈值无效',
+  )
+  ensure(
+    [r.makeupOnDutyLimit, r.makeupOffDutyLimit].every((v) => Number.isInteger(v) && v >= 0 && v <= 31),
+    '补签次数无效',
+  )
+  ensure(
     Array.isArray(r.weekdays) &&
       r.weekdays.length &&
       r.weekdays.every((n) => Number.isInteger(n) && n >= 0 && n < 7),
@@ -150,6 +168,11 @@ function change(p: Period, b: any): string {
     p.resolutions = []
     return '更新考勤规则和工作日历，重新核对异常'
   }
+  if (b.action === 'penaltyRules') {
+    ensure(b.rules && typeof b.rules === 'object', '请填写考勤扣款规则')
+    p.penaltyRules = normalizePenaltyRules(b.rules, randomUUID(), new Date().toISOString())
+    return '更新考勤扣款规则'
+  }
   if (b.action === 'sync') {
     const active = roster()
     const keep = new Set(scope.people.map((c) => c.id))
@@ -172,6 +195,7 @@ function change(p: Period, b: any): string {
       '没有有效工作日，请核对当月名单及工作日历',
     )
     const a = currentAnalysis(scope)
+    p.penaltyRules ??= defaultPenaltyRules(randomUUID(), new Date().toISOString())
     ensure(a.summary.every(s=>s.expected>0),"存在应出勤为零的员工，请核对在岗区间和工作日历")
     ensure(!a.pending, '仍有考勤异常待核对')
     ensure(b.confirmed === true, '请先核对汇总')
@@ -185,6 +209,29 @@ function change(p: Period, b: any): string {
     delete p.locked
     delete p.snapshot
     return '解锁月份 · ' + why
+  }
+  if (b.action === 'leave') {
+    p.leaves ??= []
+    const why = reason(b.reason)
+    if (b.remove) {
+      const before = p.leaves.length
+      p.leaves = p.leaves.filter((v) => v.id !== b.id)
+      ensure(p.leaves.length !== before, '请假记录不存在')
+      return '删除请假记录 · ' + why
+    }
+    ensure(person, '请选择员工')
+    ensure(days.includes(d), '日期超出当月范围')
+    const hours = Number(b.hours)
+    ensure(Number.isFinite(hours) && hours > 0 && hours <= 24, '请假时长无效')
+    p.leaves.push({
+      id: randomUUID(),
+      person: person.id,
+      date: d,
+      hours,
+      type: String(b.type || '事假').slice(0, 20),
+      reason: why,
+    })
+    return person.empNo + ' ' + d + ' 请假 ' + hours + ' 小时 · ' + why
   }
   ensure(['range', 'resolve', 'undo', 'void', 'punch'].includes(b.action), '不支持该考勤操作')
   ensure(person, '请选择员工')
@@ -218,13 +265,32 @@ function change(p: Period, b: any): string {
   }
   const time = clock(String(b.time))
   ensure(time, '请填写有效打卡时间')
-  const record = { person: person.id, date: d, time, source: '手动补卡 · ' + why }
+  const midday = (minutes(p.rules.lunch) + minutes(p.rules.resume)) / 2
+  const makeupType =
+    b.makeupType === 'onDuty' || b.makeupType === 'offDuty'
+      ? b.makeupType
+      : minutes(time.slice(0, 5)) < midday
+        ? 'onDuty'
+        : 'offDuty'
+  const record = {
+    person: person.id,
+    date: d,
+    time,
+    source: '手动补卡 · ' + why,
+    makeupType: b.action === 'punch' ? makeupType : undefined,
+  }
   const old = p.punches.find((v) => !v.voidReason && punchKey(v) === punchKey(record))
+  if (b.action === 'punch') {
+    ensure(!old, '重复打卡或无效操作')
+    const used = p.punches.filter((v) => !v.voidReason && v.makeupType === makeupType).length
+    const limit = makeupType === 'onDuty' ? p.rules.makeupOnDutyLimit : p.rules.makeupOffDutyLimit
+    ensure(used < limit, makeupType === 'onDuty' ? '本月上班补签次数已用完' : '本月下班补签次数已用完')
+  }
   if (b.action === 'void') {
     ensure(old, '打卡不存在或已作废')
     old.voidReason = why
   } else {
-    ensure(b.action === 'punch' && !old, '重复打卡或无效操作')
+    ensure(b.action === 'punch', '不支持该考勤操作')
     p.punches.push(record)
   }
   clear(person.id, d, d)
@@ -247,6 +313,7 @@ export function registerAttendance(
       locked: p.locked,
       unit: 'minutes',
       rules: attendanceRules(p.rules),
+      penaltyRules: p.penaltyRules,
       employees: p.snapshot.summary.map(attendanceFields),
     })
   })

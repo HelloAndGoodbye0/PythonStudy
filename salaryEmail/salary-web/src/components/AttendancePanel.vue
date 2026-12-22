@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted } from 'vue'
 import { req } from '../api'
-import { dates, type View, type Daily } from '../../shared/attendance'
+import { dates, minutes, type View, type Daily } from '../../shared/attendance'
 import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ readonly?: boolean; initialMonth?: string; guided?:boolean; canPay?:boolean }>()
 const emit=defineEmits<{month:[string];payroll:[]}>()
-const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
+const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置', '请假记录']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
 const month = ref(props.initialMonth || now.toISOString().slice(0, 7))
@@ -68,7 +68,7 @@ const punches = computed(
 const summary = computed(() => a.value?.summary.filter((v) => hit(v.id)) || [])
 const count = computed(
   () =>
-    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0][page.value],
+    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0, p.value?.leaves?.length ?? 0][page.value],
 )
 const size = 31
 function slice<T>(rows: T[]) {
@@ -160,24 +160,44 @@ const dialog = ref<HTMLDialogElement>()
 const action = ref(''),
   heading = ref('')
 const form = ref({
+  id: '',
   person: '',
   date: '',
   time: '',
   reason: '',
   kind: '',
+  makeupType: 'onDuty' as 'onDuty' | 'offDuty',
+  hours: 8,
+  leaveType: '事假',
 })
 const selected = ref<Daily>()
-async function open(op: string, title: string, person = '', date = '', time = '') {
+function makeupTypeOf(time: string) {
+  const r = p.value!.rules
+  const midday = (minutes(r.lunch) + minutes(r.resume)) / 2
+  return minutes(time.slice(0, 5)) < midday ? 'onDuty' : 'offDuty'
+}
+function makeupUsed(type: 'onDuty' | 'offDuty') {
+  return p.value?.punches.filter((v) => !v.voidReason && v.makeupType === type).length ?? 0
+}
+function makeupLimit(type: 'onDuty' | 'offDuty') {
+  return type === 'onDuty'
+    ? (p.value?.rules.makeupOnDutyLimit ?? 1)
+    : (p.value?.rules.makeupOffDutyLimit ?? 3)
+}
+const leaveRows = computed(() => [...(p.value?.leaves ?? [])].sort((a, b) => b.date.localeCompare(a.date)))
+async function open(op: string, title: string, person = '', date = '', time = '', id = '') {
   error.value = message.value = ''
   selected.value = a.value?.daily.find((d) => d.person === person && d.date === date)
   heading.value = title
   action.value = op
   const d = date || days.value[0]
   const r = p.value!.rules
+  const clock = time || r.start
   form.value = {
+    id,
     person: person || p.value!.people[0]?.id || '',
     date: d,
-    time: time || r.start,
+    time: clock,
     reason: '',
     kind:
       op === 'resolve'
@@ -185,9 +205,33 @@ async function open(op: string, title: string, person = '', date = '', time = ''
           ? '认可打卡'
           : '确认出勤'
         : '',
+    makeupType: makeupTypeOf(clock),
+    hours: 8,
+    leaveType: '事假',
   }
   await nextTick()
   dialog.value?.showModal()
+}
+function submitBody() {
+  if (action.value === 'leaveRemove')
+    return {
+      action: 'leave',
+      remove: true,
+      id: form.value.id,
+      person: form.value.person,
+      date: form.value.date,
+      reason: form.value.reason,
+    }
+  if (action.value === 'leave')
+    return {
+      action: 'leave',
+      person: form.value.person,
+      date: form.value.date,
+      hours: form.value.hours,
+      type: form.value.leaveType,
+      reason: form.value.reason,
+    }
+  return { ...form.value, action: action.value }
 }
 const editable = computed(() => !props.readonly && !p.value?.locked)
 const validPunches = computed(() => p.value?.punches.filter((v) => !v.voidReason).length || 0)
@@ -366,9 +410,59 @@ const guidance = computed(() => {
         v-else-if="page === 5"
         :key="p.version"
         :p="p"
+        :analysis="a"
         :busy="busy || !!readonly"
         @save="save"
       />
+      <section v-else-if="page === 6" class="card records">
+        <div class="panel-head">
+          <h3>请假记录</h3>
+          <span class="spacer" />
+          <button
+            v-if="editable && p.people.length"
+            class="btn primary"
+            :disabled="busy"
+            @click="open('leave', '新增请假记录')"
+          >
+            新增请假
+          </button>
+        </div>
+        <p class="muted">
+          请假按月记录，只用于全勤奖排除；请假扣款仍按薪资档案或财务调整处理。补签需向行政报备，上班每月 {{ makeupLimit('onDuty') }} 次、下班每月 {{ makeupLimit('offDuty') }} 次。
+        </p>
+        <div v-if="!leaveRows.length" class="empty">本月暂无请假记录</div>
+        <div v-else class="table-wrap">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>员工 / 工号</th>
+                <th>日期</th>
+                <th>类型</th>
+                <th>时长</th>
+                <th>原因</th>
+                <th v-if="editable">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="leave in leaveRows" :key="leave.id">
+                <td>{{ who(leave.person) }}</td>
+                <td>{{ leave.date }}</td>
+                <td>{{ leave.type }}</td>
+                <td>{{ leave.hours }} 小时</td>
+                <td class="reason">{{ leave.reason }}</td>
+                <td v-if="editable">
+                  <button
+                    class="text-btn"
+                    @click="open('leaveRemove', '删除请假记录', leave.person, leave.date, '', leave.id)"
+                  >
+                    删除
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <section v-else class="card records">
         <div class="panel-head">
           <h3>{{ page === 0 && !editable ? '打卡记录' : pages[page] }}</h3>
@@ -540,6 +634,7 @@ const guidance = computed(() => {
                 <th>折算天数</th>
                 <th>工时</th>
                 <th>迟到 / 早退</th>
+                <th>补签 / 请假</th>
                 <th>缺勤</th>
                 <th>待核对</th>
               </tr>
@@ -560,6 +655,7 @@ const guidance = computed(() => {
                     >{{ s.late }} 分 / {{ s.early }} 分</small
                   >
                 </td>
+                <td>{{ s.makeupCount }} 次 / {{ s.leaveCount }} 次</td>
                 <td>{{ hours(s.absent) }} h</td>
                 <td>{{ s.pending }}</td>
               </tr>
@@ -578,14 +674,14 @@ const guidance = computed(() => {
         @cancel="busy && $event.preventDefault()"
         @close="error = ''"
       >
-        <form @submit.prevent="save(action === 'lock' ? { action, confirmed: true } : { ...form, action },($event.submitter as HTMLButtonElement)?.value==='next')">
+        <form @submit.prevent="save(action === 'lock' ? { action, confirmed: true } : submitBody(),($event.submitter as HTMLButtonElement)?.value==='next')">
           <h3>{{ heading }} · {{ month }}</h3>
           <div v-if="action === 'lock'">
             <p>{{ p.people.length }} 名员工 · {{ validPunches }} 条有效打卡 · {{ a.pending }} 项待核对</p>
             <p>请确认已核实当月名单、工作日历和考勤汇总。锁定后可生成工资条，修改考勤需先解锁。</p>
           </div>
           <div v-else class="inputs">
-            <label class="wide" v-if="action === 'punch'"
+            <label class="wide" v-if="action === 'punch' || action === 'leave'"
               >员工
               <select required v-model="form.person">
                 <option v-for="c in p.people" :key="c.id" :value="c.id">{{ who(c.id) }}</option>
@@ -599,6 +695,27 @@ const guidance = computed(() => {
                 >日期<input type="date" required v-model="form.date" :min="days[0]" :max="days.at(-1)"
               /></label>
               <label>打卡时间<input type="time" required step="1" v-model="form.time" /></label>
+              <label
+                >补签类型<select v-model="form.makeupType">
+                  <option value="onDuty">上班补签 · 已用 {{ makeupUsed('onDuty') }}/{{ makeupLimit('onDuty') }}</option>
+                  <option value="offDuty">下班补签 · 已用 {{ makeupUsed('offDuty') }}/{{ makeupLimit('offDuty') }}</option>
+                </select>
+              </label>
+              <small class="wide">补签需向行政报备，并计入全勤奖排除条件。</small>
+            </template>
+            <template v-if="action === 'leave'">
+              <label
+                >日期<input type="date" required v-model="form.date" :min="days[0]" :max="days.at(-1)"
+              /></label>
+              <label
+                >时长（小时）<input type="number" required min="0.5" max="24" step="0.5" v-model.number="form.hours"
+              /></label>
+              <label
+                >类型<select v-model="form.leaveType">
+                  <option>事假</option><option>病假</option><option>年假</option><option>调休</option><option>婚假</option><option>其他</option>
+                </select>
+              </label>
+              <small class="wide">请假会取消本月全勤奖；请假扣款请在薪资档案或财务调整中处理。</small>
             </template>
             <template v-if="action === 'resolve' && selected">
               <div class="wide">{{ selected.status }} · {{ selected.times.join('、') || '无打卡' }}</div>
@@ -622,6 +739,9 @@ const guidance = computed(() => {
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
               解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。修正后请重新锁定考勤并重新算薪。已发送邮件不会撤回。
+            </p>
+            <p v-if="action === 'leaveRemove'" class="alerts wide">
+              删除该请假记录后，本月全勤奖判断会立即重算。
             </p>
             <label class="wide"
               >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
@@ -677,7 +797,7 @@ const guidance = computed(() => {
   width: 100%;
   margin: 16px 0;
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   padding: 5px;
   background: white;
   gap: 4px;
@@ -831,7 +951,7 @@ dialog h3 {
 }
 @media (max-width: 900px) {
   .att-tabs {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -2,7 +2,7 @@ import type { SalaryItem } from './types'
 
 const deductionKeys = new Set([
   '养老保险', '医疗保险', '失业保险', '住房公积金', '个人所得税', '请假扣款', '其他扣款',
-  '社保', '医保', '失业', '公积金', '个税', '已预支工资', '补扣工资', '缺勤扣款', '事假扣款', '病假扣款',
+  '社保', '医保', '失业', '公积金', '个税', '已预支工资', '补扣工资', '缺勤扣款', '缺勤扣薪', '迟到扣款', '迟到次数附加扣款', '早退扣款', '缺卡扣款', '旷工扣款', '事假扣款', '病假扣款',
 ])
 const grossKeys = /^(应发合计|应发总计|应发工资|应发金额|应发)$/
 const netKeys = /^(实发总计|实发工资|实发合计|实发金额|实发)$/
@@ -13,7 +13,7 @@ const notes = /^(备注|说明|附言|其他说明)$/
 const nonAmount = /天数|小时|时长|次数|出勤天|考勤天|工时|日期|单价|比例|基数|税率|编号|说明|备注|数量|^考勤$|出勤率|请假天|工作日/
 export function validDeductionName(key:string){
  return !identity.test(key)&&!notes.test(key)&&!grossKeys.test(key)&&!netKeys.test(key)&&!separator.test(key)&&
- !nonAmount.test(key)&&!/小计|合计|总计|^(基本工资|岗位工资|津贴|全勤奖|绩效奖金|加班补贴|考勤扣款)$/.test(key)
+ !nonAmount.test(key)&&!/小计|合计|总计|^(基本工资|岗位工资|津贴|全勤奖|绩效奖金|加班补贴|考勤扣款|迟到扣款|迟到次数附加扣款|早退扣款|缺卡扣款|旷工扣款)$/.test(key)
 }
 type Kind = 'income' | 'deduction' | 'summary' | 'info' | 'note' | 'other' | 'separator'
 

@@ -13,6 +13,7 @@ import {
   type PayrollRow,
   type SalaryProfile,
 } from '../../shared/salary'
+import type { PenaltyRules } from '../../shared/attendancePenalty'
 import type { Employee } from '../../shared/types'
 import { loadSettings } from './config'
 import { resolveEmails } from './review'
@@ -104,7 +105,7 @@ function parseProfile(body: any): SalaryProfile {
   })
 }
 
-function recalculate(row: PayrollRow, standard: number) {
+function recalculate(row: PayrollRow, standard: number, penaltyRules?: PenaltyRules) {
   const missing=row.profile.deductions.find(d=>d.mode==='baseRate'&&!d.personalBaseCents)
   ensure(!missing,row.name+' 的'+missing?.key+'未设置个人基数，请先补充薪资档案')
   const result = calculateRow({
@@ -112,6 +113,7 @@ function recalculate(row: PayrollRow, standard: number) {
     attendance: row.attendance,
     adjustments: row.adjustments,
     standardMinutes: standard,
+    penaltyRules,
   })
   row.items = result.items
   row.gross = (result.grossCents / 100).toFixed(2)
@@ -124,6 +126,7 @@ function buildRow(
   profile: SalaryProfile,
   standard: number,
   adjustments: PayrollAdjustment[] = [],
+  penaltyRules?: PenaltyRules,
 ): PayrollRow {
   const row: PayrollRow = {
     employeeId: a.id,
@@ -137,8 +140,15 @@ function buildRow(
       days: a.days,
       worked: a.worked,
       absent: a.absent,
+      late: a.late,
       lateCount: a.lateCount,
+      early: a.early,
       earlyCount: a.earlyCount,
+      missedCount: a.missedCount,
+      makeupCount: a.makeupCount ?? 0,
+      policyAbsent: a.policyAbsent ?? 0,
+      lateEvents: a.lateEvents ?? [],
+      leaveCount: a.leaveCount ?? 0,
       pending: a.pending,
     },
     adjustments: structuredClone(adjustments),
@@ -147,7 +157,7 @@ function buildRow(
     deduction: '0.00',
     net: '0.00',
   }
-  recalculate(row, standard)
+  recalculate(row, standard, penaltyRules)
   return row
 }
 
@@ -227,10 +237,12 @@ export function registerPayroll(app: Express) {
         },
         standard,
         previous?.adjustments ?? [],
+        period.penaltyRules,
       )
     })
     if (draft && !newVersion) {
       draft.insurancePolicy = insurancePolicy
+      draft.penaltyRules = period.penaltyRules
       draft.excluded = excludedNames
       draft.rows = rows
       draft.source = { month, version: period.version, locked: period.locked! }
@@ -245,6 +257,7 @@ export function registerPayroll(app: Express) {
       version: Math.max(0, ...existing.map((r) => r.version)) + 1,
       excluded: excludedNames,
       insurancePolicy,
+      penaltyRules: period.penaltyRules,
       status: 'draft',
       source: { month, version: period.version, locked: period.locked! },
       standardMinutes: standard,
@@ -306,7 +319,7 @@ export function registerPayroll(app: Express) {
     })
     if (old >= 0) row.adjustments[old] = adjustment
     else row.adjustments.push(adjustment)
-    recalculate(row, run.standardMinutes)
+    recalculate(row, run.standardMinutes, run.penaltyRules)
     run.updatedAt = now()
     store.savePayrollRun(run)
     res.json({ ok: true, row })
@@ -334,7 +347,7 @@ export function registerPayroll(app: Express) {
     const before = row.adjustments.length
     row.adjustments = row.adjustments.filter((a) => a.key !== key)
     ensure(row.adjustments.length !== before, '调整项不存在')
-    recalculate(row, run.standardMinutes)
+    recalculate(row, run.standardMinutes, run.penaltyRules)
     run.updatedAt = now()
     store.savePayrollRun(run)
     res.json({ ok: true, row })
@@ -355,6 +368,11 @@ export function registerPayroll(app: Express) {
       policyFor(store.insurancePolicies(), run.month)?.revision === run.insurancePolicy?.revision,
       '公司统一扣款设置已变更，请重新生成工资条',
     )
+    if (run.penaltyRules)
+      ensure(
+        period.penaltyRules?.revision === run.penaltyRules.revision,
+        '考勤扣款规则已变更，请重新生成工资条',
+      )
     for (const row of run.rows) {
       ensure(!row.profile.deductions.some(d=>d.mode==='baseRate'&&!d.personalBaseCents),row.name+' 的比例扣款缺少个人基数，请补充档案并重算')
       ensure(row.attendance.expected > 0 && !row.attendance.pending, row.name + ' 考勤异常，请重新核算')

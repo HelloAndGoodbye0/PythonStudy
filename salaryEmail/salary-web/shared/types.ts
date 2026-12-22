@@ -3,6 +3,8 @@ export interface SalaryItem {
   key: string
   /** 展示值 */
   value: string
+  /** 可选的计算依据说明 */
+  note?: string
   /** 是否加粗（合计/实发等） */
   bold: boolean
 }

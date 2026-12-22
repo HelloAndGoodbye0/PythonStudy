@@ -546,8 +546,8 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   await act('punch',{person,date:'2024-04-01',time:'17:00',reason:'补卡'},400)
   await act('sync',{version:0},400)
   const pay=await call(path+'/payroll')
-  assert.equal(pay.employees[0].worked,480)
-  assert.equal(pay.employees[0].absent,480)
+  assert.equal(pay.employees[0].worked,450)
+  assert.equal(pay.employees[0].absent,450)
   assert.equal(pay.employees[0].leave,undefined)
   assert.equal(pay.employees[0].ot,undefined)
   assert.equal((await getBook('')).getWorksheet('审批记录'),undefined)
@@ -557,7 +557,7 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   await act('undo',{person,date:'2024-04-02',reason:'重新核实'})
   assert.equal(v.analysis.pending,1)
   await act('resolve',{date:'2024-04-02',person,kind:'确认缺勤',reason:'核实'})
-  assert.equal(v.analysis.summary[0].absent,480)
+  assert.equal(v.analysis.summary[0].absent,450)
   await act('punch',{person,date:'2024-04-02',time:'09:00',reason:'补卡'})
   assert.equal(v.analysis.daily[1].status,'缺卡')
   await act('void',{person,date:'2024-04-02',time:'09:00',reason:'误录'})
@@ -625,11 +625,98 @@ test('grace and four-punch checks retain actual minutes',async()=>{
   p.rules.punches=4
   p.punches=['09:05:00','12:00:00','13:00:00','17:50:00'].map(time=>({date:'2024-04-01',time,person:p.people[0].id}))
   const row=analyze(p,'2024-05-01').daily[0]
-  assert.equal(row.worked,465)
+  assert.equal(row.worked,435)
   assert.equal(row.late,0)
   assert.equal(row.early,10)
   p.punches.pop()
-  assert.match(analyze(p,'2024-05-01').daily[0].status,/缺卡/)
+  const missing=analyze(p,'2024-05-01').daily[0]
+  assert.match(missing.status,/缺卡/)
+  assert.equal(missing.missedCount,1)
+})
+
+test('制度判定：9:30 后签到按旷工，补签和请假进入汇总', async () => {
+  const { analyze, defaults } = await import('../shared/attendance.ts')
+  const person = { id: 'E1', empNo: 'E001', name: '甲', department: '技术部' }
+  const make = (extra = {}) => ({
+    month: '2026-11',
+    people: [person],
+    rules: structuredClone(defaults),
+    calendar: {},
+    punches: [],
+    leaves: [],
+    resolutions: [],
+    events: [],
+    version: 0,
+    ...extra,
+  })
+  const punch = (date, time, makeupType) => ({ person: 'E1', date, time, source: '测试', makeupType })
+  const half = analyze(make({
+    punches: [punch('2026-11-02', '09:31:00'), punch('2026-11-02', '18:00:00')],
+  }), '2026-11-30')
+  const halfRow = half.daily.find((d) => d.date === '2026-11-02')
+  assert.match(halfRow.status, /旷工半天/)
+  assert.equal(halfRow.absent, 240)
+  assert.equal(halfRow.policyAbsent, 240)
+  assert.equal(halfRow.worked, 210)
+
+  const full = analyze(make({ punches: [punch('2026-11-02', '09:31:00')] }), '2026-11-30')
+  const fullRow = full.daily.find((d) => d.date === '2026-11-02')
+  assert.match(fullRow.status, /旷工全天/)
+  assert.equal(fullRow.absent, 480)
+  assert.equal(fullRow.policyAbsent, 480)
+  assert.equal(fullRow.worked, 0)
+
+  const facts = analyze(make({
+    punches: [
+      punch('2026-11-02', '09:10:00', 'onDuty'),
+      punch('2026-11-02', '18:00:00'),
+      punch('2026-11-03', '09:00:00'),
+      punch('2026-11-03', '18:10:00', 'offDuty'),
+      punch('2026-11-04', '09:00:00'),
+      punch('2026-11-04', '18:00:00'),
+    ],
+    leaves: [{ id: 'L1', person: 'E1', date: '2026-11-04', hours: 8, type: '年假', reason: '休假' }],
+  }), '2026-11-30')
+  assert.equal(facts.summary[0].makeupCount, 2)
+  assert.equal(facts.summary[0].leaveCount, 1)
+})
+
+test('补签次数限制和请假记录可通过考勤接口维护', async () => {
+  const path = 'attendance/2024-06'
+  let v = await call(path)
+  const active = (await call('contacts')).contacts.find((c) => c.active)
+  assert.ok(active, '测试需要至少一名在职员工')
+  const person = active.id
+  const act = async (action, body = {}, status = 200) => {
+    const res = await call(path, { version: v.period.version, action, ...body }, status)
+    if (status === 200) v = res
+  }
+  await act('range', { person, from: '2024-06-01', to: '2024-06-30' })
+  await act('punch', { person, date: '2024-06-01', time: '09:10', makeupType: 'onDuty', reason: '上班补签' })
+  await act('punch', { person, date: '2024-06-02', time: '09:10', makeupType: 'onDuty', reason: '第二次上班补签' }, 400)
+  for (const date of ['2024-06-03', '2024-06-04', '2024-06-05'])
+    await act('punch', { person, date, time: '18:10', makeupType: 'offDuty', reason: '下班补签' })
+  await act('punch', { person, date: '2024-06-06', time: '18:10', makeupType: 'offDuty', reason: '第四次下班补签' }, 400)
+  await act('leave', { person, date: '2024-06-07', hours: 8, type: '年假', reason: '休假' })
+  assert.equal(v.analysis.summary[0].makeupCount, 4)
+  assert.equal(v.analysis.summary[0].leaveCount, 1)
+  const leave = v.period.leaves[0]
+  assert.ok(leave?.id)
+  await act('leave', { id: leave.id, reason: '记录有误', remove: true })
+  assert.equal(v.analysis.summary[0].leaveCount, 0)
+})
+
+test('考勤扣款规则按版本保存且不改变考勤版本',async()=>{
+  const path='attendance/2024-04'
+  const before=await call(path)
+  const rules={items:[{key:'迟到扣款',enabled:true,basis:'lateCount',free:1,step:1,amountCents:2000,capCents:3000}]}
+  const saved=await call(path,{version:before.period.version,action:'penaltyRules',rules})
+  assert.equal(saved.period.version,before.period.version)
+  assert.equal(saved.period.penaltyRules.items.length,5)
+  assert.equal(saved.period.penaltyRules.items[0].enabled,true)
+  assert.equal(saved.period.penaltyRules.items[0].amountCents,2000)
+  assert.ok(saved.period.penaltyRules.revision)
+  await call(path,{version:saved.period.version,action:'penaltyRules',rules:{items:[{key:'迟到扣款',mode:'无效方式'}]}},400)
 })
 
 test('attendance scope follows the latest file while the full roster remains available for matching',async()=>{

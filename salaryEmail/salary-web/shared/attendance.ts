@@ -1,3 +1,5 @@
+import type { PenaltyRules } from './attendancePenalty'
+
 export type Person = {
   id: string
   empNo: string
@@ -15,16 +17,22 @@ export type Shift = {
   early: number
   punches: number
   weekdays: number[]
+  lateToAbsentAfter: number
+  makeupOnDutyLimit: number
+  makeupOffDutyLimit: number
 }
 export const defaults: Shift = {
   start: '09:00',
-  lunch: '12:00',
-  resume: '13:00',
+  lunch: '11:50',
+  resume: '13:20',
   end: '18:00',
-  grace: 5,
+  grace: 0,
   early: 0,
   punches: 2,
   weekdays: [1, 2, 3, 4, 5],
+  lateToAbsentAfter: 30,
+  makeupOnDutyLimit: 1,
+  makeupOffDutyLimit: 3,
 }
 export type Punch = {
   person: string
@@ -35,6 +43,15 @@ export type Punch = {
   punchType?: string
   note?: string
   voidReason?: string
+  makeupType?: 'onDuty' | 'offDuty'
+}
+export interface LeaveRecord {
+  id: string
+  person: string
+  date: string
+  hours: number
+  type: string
+  reason: string
 }
 export type Resolution = {
   person: string
@@ -47,8 +64,10 @@ export type Period = {
   importFile?: { name: string; sheet: string }
   people: Person[]
   rules: Shift
+  penaltyRules?: PenaltyRules
   calendar: Record<string, boolean>
   punches: Punch[]
+  leaves: LeaveRecord[]
   importedPeople?: number
   importedIds?: string[]
   resolutions: Resolution[]
@@ -115,8 +134,11 @@ export type Daily = {
   worked: number
   late: number
   early: number
+  missedCount: number
+  makeupCount: number
   pending: boolean
   absent: number
+  policyAbsent: number
 }
 export type Summary = Person & {
   expected: number
@@ -127,7 +149,12 @@ export type Summary = Person & {
   lateCount: number
   early: number
   earlyCount: number
+  missedCount: number
+  makeupCount: number
+  lateEvents: number[]
+  leaveCount: number
   absent: number
+  policyAbsent: number
   pending: number
 }
 export type Analysis = { daily: Daily[]; summary: Summary[]; pending: number }
@@ -135,12 +162,18 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
   const daily: Daily[] = [],
     summary: Summary[] = []
   const index = new Map<string, string[]>()
+  const makeupIndex = new Map<string, number>()
   for (const punch of p.punches) {
     if (punch.voidReason) continue
     const key = punch.person + '|' + punch.date
     const list = index.get(key) ?? []
     list.push(punch.time)
     index.set(key, list)
+    if (punch.makeupType) makeupIndex.set(key, (makeupIndex.get(key) ?? 0) + 1)
+  }
+  const leaveIndex = new Map<string, number>()
+  for (const leave of p.leaves ?? []) {
+    leaveIndex.set(leave.person, (leaveIndex.get(leave.person) ?? 0) + 1)
   }
   const resolved = new Map(p.resolutions.map((r) => [r.person + '|' + r.date, r]))
   const month = dates(p.month),
@@ -157,7 +190,12 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       lateCount: 0,
       early: 0,
       earlyCount: 0,
+      missedCount: 0,
+      makeupCount: 0,
+      lateEvents: [],
+      leaveCount: leaveIndex.get(person.id) ?? 0,
       absent: 0,
+      policyAbsent: 0,
       pending: 0,
     }
     for (const date of month) {
@@ -172,7 +210,10 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         worked: 0,
         late: 0,
         early: 0,
+        missedCount: 0,
+        makeupCount: makeupIndex.get(key) ?? 0,
         absent: 0,
+        policyAbsent: 0,
         status: '',
         pending: false,
       }
@@ -201,15 +242,32 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
             p.rules.punches === 2
               ? clocks
               : clocks.filter((t) => (a === shift[0][0] ? t < midday : t >= midday))
-          if (new Set(punches).size < 2) {
+          const unique = [...new Set(punches)].sort((x, y) => x - y)
+          if (!unique.length) {
             flags.push('缺卡')
+            row.missedCount++
             continue
           }
-          const first = punches[0],
-            last = punches[punches.length - 1]
+          const first = unique[0],
+            last = unique[unique.length - 1]
+          const late = first - part[0][0]
+          const lateLimit = p.rules.lateToAbsentAfter ?? 30
+          if (part[0][0] === shift[0][0] && late > lateLimit) {
+            const afternoonPunch = clocks.some((t) => t >= shift[1][0])
+            const absentMinutes = afternoonPunch ? 240 : 480
+            row.absent += absentMinutes
+            row.policyAbsent += absentMinutes
+            row.worked = Math.max(0, need - absentMinutes)
+            flags.push(afternoonPunch ? '旷工半天' : '旷工全天')
+            continue
+          }
+          if (unique.length < 2) {
+            flags.push('缺卡')
+            row.missedCount++
+            continue
+          }
+          const early = part[part.length - 1][1] - last
           row.worked += length(part) - length(cut(part, first, last))
-          const late = first - part[0][0],
-            early = part[part.length - 1][1] - last
           if (late > p.rules.grace) {
             row.late += late
             flags.push('迟到')
@@ -226,11 +284,13 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       if (fix?.kind === '确认出勤') {
         row.worked = need
         row.late = row.early = 0
+        row.missedCount = 0
       }
       if (fix?.kind === '确认缺勤') {
         row.worked = 0
         row.absent = need
         row.late = row.early = 0
+        row.missedCount = 0
       }
       row.pending = flags.length > 0 && !fix && date <= today && !ongoing
       row.status =
@@ -246,10 +306,16 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       if (row.worked) s.present++
       s.worked += row.worked
       s.absent += row.absent
+      s.policyAbsent += row.policyAbsent
       s.late += row.late
       s.early += row.early
-      if (row.late) s.lateCount++
+      if (row.late) {
+        s.lateCount++
+        s.lateEvents.push(row.late)
+      }
       if (row.early) s.earlyCount++
+      s.missedCount += row.missedCount
+      s.makeupCount += row.makeupCount
     }
     s.days = Number((s.worked / standard).toFixed(4))
     summary.push(s)
