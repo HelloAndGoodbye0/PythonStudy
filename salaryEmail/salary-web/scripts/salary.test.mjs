@@ -662,6 +662,7 @@ test('制度判定：9:30 后签到按旷工，补签和请假进入汇总', asy
   const full = analyze(make({ punches: [punch('2026-11-02', '09:31:00')] }), '2026-11-30')
   const fullRow = full.daily.find((d) => d.date === '2026-11-02')
   assert.match(fullRow.status, /旷工全天/)
+  assert.doesNotMatch(fullRow.status, /未覆盖班次/)
   assert.equal(fullRow.absent, 480)
   assert.equal(fullRow.policyAbsent, 480)
   assert.equal(fullRow.worked, 0)

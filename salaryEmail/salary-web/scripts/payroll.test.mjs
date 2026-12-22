@@ -487,6 +487,13 @@ test('制度示例：迟到 64 分钟按分段费率加次数条款共扣 430 �
   ])
   assert.match(penalties[0].note, /累计迟到 64 分钟/)
   assert.match(penalties[1].note, /超出 10 分钟后 6 次/)
+
+  const legacy = calculateAttendancePenalties(
+    { late: 64, lateCount: 8, early: 0, earlyCount: 0, missedCount: 0, absent: 0 },
+    rules,
+  )
+  assert.equal(legacy.find((p) => p.key === '迟到次数附加扣款')?.cents, 20000)
+  assert.match(legacy.find((p) => p.key === '迟到次数附加扣款').note, /按平均分钟估算/)
 })
 
 test('考勤扣款规则随锁定快照进入工资条', async () => {

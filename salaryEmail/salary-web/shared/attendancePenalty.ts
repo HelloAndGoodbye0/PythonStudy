@@ -339,9 +339,14 @@ export function calculateAttendancePenalties(
       cents = result.cents
       note = `累计迟到 ${value} 分钟 · ${result.note}`
     } else if (mode === 'eventCount') {
-      const result = eventCount(rule, attendance.lateEvents ?? [])
+      const source = Array.isArray(attendance.lateEvents) ? attendance.lateEvents : []
+      const estimated = !source.length && values.lateCount > 0 && values.lateMinutes > 0
+      const events = estimated
+        ? Array.from({ length: values.lateCount }, () => values.lateMinutes / values.lateCount)
+        : source
+      const result = eventCount(rule, events)
       cents = result.cents
-      note = result.note ? `迟到次数附加 · ${result.note}` : ''
+      note = result.note ? `迟到次数附加 · ${estimated ? '按平均分钟估算 · ' : ''}${result.note}` : ''
     } else if (mode === 'hourly') {
       const rate = Number(attendance.minuteRateCents) || 0
       if (!value || !rate) continue

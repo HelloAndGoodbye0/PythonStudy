@@ -277,7 +277,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
             flags.push('早退')
           }
         }
-        if (!row.worked && !flags.includes('缺卡')) flags.push('未覆盖班次')
+        if (!row.worked && !row.policyAbsent && !flags.includes('缺卡')) flags.push('未覆盖班次')
       }
       const ongoing = date === today && nowMinutes < shift[1][1]
       const fix = resolved.get(key)
