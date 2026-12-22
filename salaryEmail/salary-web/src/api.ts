@@ -159,6 +159,7 @@ export const api = {
   logs: () => req<{ logs: LogEntry[] }>('/api/logs'),
 
   /** 薪资管理系统 */
+  payrollProgress:()=>req<{month:string;version:number;sent:number;issues:number;total:number}[]>('/api/payroll/progress'),
   payrollMonths: () => req<{ months: string[] }>('/api/payroll/months'),
   payrollProfiles: () => req<{ profiles: SalaryProfile[] }>('/api/payroll/profiles'),
   payrollProfileHistory: (employeeId: string) =>

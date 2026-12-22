@@ -489,6 +489,32 @@ export const store = {
   },
 
   // ---------------- 薪资管理 ----------------
+  payrollProgress() {
+    // Only the newest version of each imported month is actionable.
+    const periods = sql.prepare(`
+      SELECT a.period AS month, r.version, r.status, json_extract(r.data,'$.rows') AS staff
+      FROM attendance a LEFT JOIN salary_runs r ON r.id=(
+        SELECT id FROM salary_runs WHERE month=a.period ORDER BY version DESC LIMIT 1
+      )
+      WHERE json_array_length(a.data,'$.punches')>0 OR json_extract(a.data,'$.locked') IS NOT NULL
+      ORDER BY a.period DESC`).all()
+    const statuses=sql.prepare(`SELECT json_extract(data,'$.empNo') AS employee,
+      json_extract(data,'$.status') AS status FROM deliveries WHERE period=? ORDER BY rowid`)
+    return periods.map(row=>{
+      const month=String(row.month)
+      const staff: {empNo:string}[]=row.staff?JSON.parse(String(row.staff)):[]
+      const latest=new Map<string,string>()
+      if(row.status==='locked'){
+        for(const entry of statuses.all(month+'/月度工资/'+row.version)){
+          if(entry.employee)latest.set(String(entry.employee),String(entry.status))
+        }
+      }
+      const states=staff.map(person=>latest.get(person.empNo))
+      const sent=states.filter(s=>s==='success').length
+      const issues=states.filter(s=>s==='failed'||s==='unknown').length
+      return {month,version:Number(row.version),sent,issues,total:states.length}
+    })
+  },
   lockedAttendanceMonths(): string[] {
     return sql
       .prepare("SELECT period FROM attendance WHERE json_extract(data,'$.locked') IS NOT NULL ORDER BY period DESC")

@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, watch, ref } from 'vue'
 import { api, req } from '../api'
 import type { View } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
-import type { Directory, LogEntry } from '../../shared/types'
+import type { Directory } from '../../shared/types'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send' | 'logs'): void
+  (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send' | 'logs', runId?:string): void
 }>()
 const month = defineModel<string>('month', { required: true })
 const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
@@ -16,13 +16,12 @@ const error = ref('')
 const directory = ref<Directory>()
 const attendance = ref<View>()
 const runs = ref<PayrollRun[]>([])
-const logs = ref<LogEntry[]>([])
+const progress=ref<Awaited<ReturnType<typeof api.payrollProgress>>>([])
 
 function changeMonth(e: Event) {
   const m = (e.target as HTMLInputElement).value
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) return
   month.value = m
-  load(m)
 }
 async function load(target = month.value) {
   loading.value = true
@@ -31,38 +30,26 @@ async function load(target = month.value) {
     api.contacts(),
     req<View>('/api/attendance/' + target),
     api.payrollRuns(target),
-    api.logs(),
+    api.payrollProgress(),
   ])
+  if(target!==month.value)return
   if (d.status === 'fulfilled') directory.value = d.value
   if (a.status === 'fulfilled') attendance.value = a.value
   if (p.status === 'fulfilled') runs.value = p.value.runs
-  if (l.status === 'fulfilled') logs.value = l.value.logs
+  if (l.status === 'fulfilled') progress.value=l.value
   const failed = [d, a, p, l].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
   if (failed) error.value = failed.reason?.message || '读取本月进度失败，请刷新重试'
   loading.value = false
 }
-onMounted(() => load())
+watch(month,m=>load(m),{immediate:true})
 
 const activeContacts = computed(() => directory.value?.contacts.filter((c) => c.active) ?? [])
 const missingInfo = computed(() => activeContacts.value.filter((c) => !c.empNo || !c.email).length)
-const lockedRun = computed(
-  () => [...runs.value].filter((r) => r.status === 'locked').sort((x, y) => y.version - x.version)[0],
-)
-const draftRun = computed(() => runs.value.find((r) => r.status === 'draft'))
-const receipts = computed(() => {
-  const run = lockedRun.value,
-    latest = new Map<string, string>()
-  if (run)
-    for (const l of logs.value)
-      if (l.period === month.value + '/月度工资/' + run.version && l.empNo && !latest.has(l.empNo))
-        latest.set(l.empNo, l.status)
-  const states = run?.rows.map((r) => latest.get(r.empNo)) ?? []
-  return {
-    sent: states.filter((x) => x === 'success').length,
-    issues: states.filter((x) => x === 'failed' || x === 'unknown').length,
-    total: states.length,
-  }
-})
+const latest=computed(()=>runs.value[0])
+const lockedRun=computed(()=>latest.value?.status==='locked'?latest.value:undefined)
+const draftRun=computed(()=>latest.value?.status==='draft'?latest.value:undefined)
+const receipts=computed(()=>progress.value.find(item=>item.month===month.value&&item.version===lockedRun.value?.version)
+  ?? {sent:0,issues:0,total:0})
 function runSummary(run: PayrollRun) {
   const cents = run.rows.reduce((sum, row) => sum + Math.round(Number(row.net || 0) * 100), 0)
   const total = (cents / 100).toLocaleString('zh-CN', {
@@ -162,7 +149,7 @@ const steps = computed(() => {
       title: '导入并锁定考勤',
       icon: 'clock',
       tab: 'attendance' as const,
-      action: !p?.punches.length ? '导入打卡记录' : '查看考勤',
+      action: !p?.punches.length ? '导入打卡记录' : a?.pending ? '核对异常' : '查看月度汇总',
       detail: attDetail,
       ...att,
     },
@@ -170,7 +157,7 @@ const steps = computed(() => {
       title: '生成并锁定工资条',
       icon: 'wallet',
       tab: 'payroll' as const,
-      action: '进入薪资管理',
+      action: draftRun.value ? '核对工资草稿' : lockedRun.value ? '查看工资条' : '前往工资核算',
       detail: payDetail,
       ...pay,
     },
@@ -211,12 +198,13 @@ const done = computed(() => steps.value.filter((s) => s.tone === 'ok').length)
       <div class="guide" aria-live="polite">
         <div>
           <small>{{ month }} · 已完成 {{ done }} / 4 步</small>
+          <progress :value="done" max="4" aria-label="本月完成进度"/>
           <h3>
             {{ next === -1 ? '本期工资条已全部提交' : '第 ' + (next + 1) + ' 步 · ' + steps[next].title }}
           </h3>
           <p>{{ next === -1 ? '可在发送日志中查看提交结果。' : steps[next].detail }}</p>
         </div>
-        <button class="btn primary" @click="emit('navigate', steps[next < 0 ? 3 : next].tab)">
+        <button class="btn primary" @click="emit('navigate', steps[next < 0 ? 3 : next].tab,lockedRun?.id)">
           {{ steps[next < 0 ? 3 : next].action }} →
         </button>
       </div>
@@ -226,7 +214,7 @@ const done = computed(() => steps.value.filter((s) => s.tone === 'ok').length)
           <button
             class="row"
             :aria-current="i === next ? 'step' : undefined"
-            @click="emit('navigate', s.tab)"
+            @click="emit('navigate', s.tab,lockedRun?.id)"
           >
             <span class="symbol"><Icon :name="s.icon" :size="22" /></span>
             <span class="text"
@@ -242,6 +230,8 @@ const done = computed(() => steps.value.filter((s) => s.tone === 'ok').length)
   </section>
 </template>
 <style scoped>
+progress{display:block;margin:9px 0;width:min(280px,100%);height:6px;accent-color:var(--primary)}
+
 .desk {
   max-width: 1080px;
   margin: auto;

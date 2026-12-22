@@ -33,7 +33,8 @@ const filtered = computed(() => {
   })
 })
 
-const visibleIds = computed(() => filtered.value.map((e) => e.id))
+const eligible=(e:EmployeeSummary)=>e.valid&&(!e.lastStatus||e.lastStatus==="failed")
+const visibleIds = computed(() => filtered.value.filter(eligible).map((e) => e.id))
 const allChecked = computed(
   () => visibleIds.value.length > 0 && visibleIds.value.every((id) => props.selected.includes(id)),
 )
@@ -58,7 +59,7 @@ function toggleAll() {
 }
 
 function pickBy(pred: (e: EmployeeSummary) => boolean) {
-  setSelected(filtered.value.filter(pred).map(e=>e.id))
+  setSelected(filtered.value.filter(eligible).filter(pred).map(e=>e.id))
 }
 
 const sourceText: Record<string, string> = {
@@ -82,7 +83,7 @@ const selectedCount = computed(() => props.selected.length)
 
   <div class="card roster" id="roster">
     <div class="guide-line">
-      <div><b>第 3 步 · 这次要发给谁？</b>
+      <div><b>核对收件人</b>
       <p>只发给几个人，请勾选姓名左侧的方框。批量选择只包含当前筛选范围内尚未发送的员工。更改筛选会清空选择。</p>
       <p>想先看工资条？点击员工右侧的「预览 / 测试」。</p></div>
       <button v-if="pending.length" class="btn" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送（{{pending.length}} 人）</button>
@@ -135,7 +136,7 @@ const selectedCount = computed(() => props.selected.length)
         </thead>
         <tbody>
           <tr v-for="e in filtered" :key="e.id" :class="{picked:selectedSet.has(e.id)}">
-            <td><input type="checkbox" :aria-label="'选择'+e.name" :checked="selectedSet.has(e.id)" @change="toggle(e.id)" /></td>
+            <td><input type="checkbox" :aria-label="'选择'+e.name" :disabled="!eligible(e)" :checked="selectedSet.has(e.id)" @change="toggle(e.id)" /></td>
             <td>{{e.empNo||"—"}}</td><td>{{ e.name || '(无姓名)' }}</td>
             <td>
               {{ e.email || '—' }}
@@ -173,7 +174,7 @@ const selectedCount = computed(() => props.selected.length)
             <td>
               <div class="row-actions">
                 <button class="btn sm" @click="emit('preview', e.id)">预览 / 测试</button>
-                <button class="btn sm" v-if="e.valid" :disabled="busy" @click="emit('send-one', e.id)">单独核对</button>
+                <button class="btn sm" v-if="eligible(e)" :disabled="busy" @click="emit('send-one', e.id)">单独核对</button>
                 <button class="btn sm" @click="emit('bind', e.id)">{{e.valid?'改邮箱':'补邮箱'}}</button>
               </div>
             </td>

@@ -4,8 +4,8 @@ import type { Contact, Directory } from '../../shared/types'
 import Icon from './Icon.vue'
 
 const person = defineModel<Contact>({required:true})
-const props = defineProps<{ directory:Directory; busy:boolean; error:string }>()
-const emit = defineEmits<{save:[]; cancel:[]; 'clear-error':[]}>()
+const props = defineProps<{ canPay?:boolean; directory:Directory; busy:boolean; error:string }>()
+const emit = defineEmits<{save:[continuePay:boolean]; cancel:[]; 'clear-error':[]}>()
 const modal = ref<HTMLDialogElement>()
 const form = ref<HTMLFormElement>()
 const initial = JSON.stringify(person.value)
@@ -36,7 +36,7 @@ function issue(key:string){
 function cancel(){
   if(!props.busy && (!changed.value || confirm('所填资料尚未保存，确定放弃修改吗？'))) emit('cancel')
 }
-async function submit(){
+async function submit(event:SubmitEvent){
   if(props.busy)return
   submitted.value=true
   if(Object.keys(errors.value).length){
@@ -44,7 +44,7 @@ async function submit(){
     form.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
     return
   }
-  emit('save')
+  emit('save',(event.submitter as HTMLButtonElement)?.value==='pay')
 }
 onMounted(()=>modal.value?.showModal())
 onBeforeUnmount(()=>modal.value?.close())
@@ -113,6 +113,7 @@ onBeforeUnmount(()=>modal.value?.close())
       <span><i>*</i> 必填项</span>
       <button class="btn" :disabled="busy" @click="cancel">取消</button>
       <button class="btn primary" :disabled="busy" form="person-form">{{busy?'保存中…':original?'保存修改':'保存员工'}}</button>
+      <button v-if="canPay && person.active" class="btn" :disabled="busy" form="person-form" value="pay">保存并设置薪资 →</button>
     </footer>
   </dialog>
 </template>

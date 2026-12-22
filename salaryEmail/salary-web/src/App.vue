@@ -31,19 +31,33 @@ function assist(id:'contacts'|'settings'){
   returnToSend.value=true
   navigate(id)
 }
-function choose(){
-  if(!check.value?.ok||dirty.value||!batch.value?.month)return
-  filter.value='all'
-  step(3)
+const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
+const guided=ref(false)
+const profileTarget=ref('')
+function openProfile(id:string){
+  navigate('payroll')
+  profileTarget.value=id
 }
-function reviewAgain(){
-  selected.value=[]
-  check.value=null
-  step(2)
+const targetRun=ref('')
+function followTask(id:Tab,runId?:string){
+  navigate(id)
+  guided.value=true
+  if(id==='send'){
+    targetRun.value=runId||''
+    if(!runId||batch.value?.payrollId!==runId)step(1)
+  }
 }
+function checked(report:CheckReport|null){
+  check.value=report
+  if(report?.ok && autoSelect.value){
+    selected.value=employees.value.filter(e=>e.valid&&e.lastStatus===null).map(e=>e.id)
+    autoSelect.value=false
+  }
+}
+const autoSelect=ref(true)
 function adjustRecipients(){
   sendIds.value=[]
-  step(3)
+  step(2)
 }
 function locateErrors(){
   document.getElementById('check-errors')?.scrollIntoView({block:'center'})
@@ -115,7 +129,7 @@ const payrollPages = [
   {id:'history',title:'批次与审计'},
   {id:'settings',title:'邮件设置'}
 ] as const
-const today=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})
+
 const filter=ref('all')
 const metrics=computed(()=>{
   const rows=employees.value
@@ -127,6 +141,10 @@ const metrics=computed(()=>{
   ]
 })
 function navigate(id:Tab){
+  guided.value=false
+  targetRun.value=''
+  profileTarget.value=''
+  if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   if(role.value!=='admin' && ['settings','history'].includes(id)){notify('请联系管理员处理','err');return}
   tab.value=id
   if(id==='send')returnToSend.value=false
@@ -158,15 +176,16 @@ async function loadEmployees() {
   const r = await api.employees()
   if(batch.value?.revision!==r.meta.batch?.revision){
     check.value=null
+    autoSelect.value=true
+    filter.value="all"
     selected.value=[]
-    if(stage.value===3)step(2)
   }
   smtpReady.value=r.meta.smtpReady
   employees.value = r.employees
   dirty.value = false
   problem.value=''
   batch.value = r.meta.batch
-  if(stage.value===1&&batch.value)step(2)
+  if(stage.value===1&&batch.value?.month===workMonth.value&&(!targetRun.value||targetRun.value===batch.value.payrollId))step(2)
   if(!batch.value){step(1);sendIds.value=[]}
   scheduled.value=r.meta.scheduled
   bcc.value = r.meta.bcc
@@ -180,6 +199,7 @@ async function loadLogs() {
 }
 
 async function boot() {
+  booted.value=false
   try {
     const st = await api.authState()
     needPassword.value = st.needPassword
@@ -187,7 +207,12 @@ async function boot() {
     role.value=st.role||'admin'
     if(role.value==='hr'){tab.value='contacts';return}
     tab.value='home'
-    if (!st.needPassword || st.loggedIn) await Promise.all([loadEmployees(), loadLogs()])
+    if (!st.needPassword || st.loggedIn){
+      const current=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
+      const progress=await api.payrollProgress().catch(()=>[])
+      workMonth.value=progress.find(m=>m.month<=current&&(!m.total||m.sent<m.total))?.month||current
+      await Promise.all([loadEmployees(), loadLogs()])
+    }
   } catch (e: any) {
     notify(e.message || '初始化失败', 'err')
   } finally {
@@ -198,6 +223,8 @@ async function boot() {
 onMounted(boot)
 
 function onPayrollPicked(r: { month: string; version: number; count: number }) {
+  targetRun.value=''
+  workMonth.value=r.month
   void loadEmployees().then(() =>
     notify(`已载入 ${r.month} 第 ${r.version} 版工资条（${r.count} 人），请核对后发送`),
   ).catch((e) => notify(e.message, 'err'))
@@ -314,7 +341,7 @@ async function doLogout() {
     <main class="shell">
       <div class="page-title">
         <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':'财务'}}</span><h1>{{sections.find(x=>x.id===currentSection)?.title}}</h1>
-        <span><Icon name="calendar" :size="16"/>{{today}}</span>
+        <span><Icon name="calendar" :size="16"/>{{tab==='send'&&stage!==1?batch?.month:workMonth}} · 工作月份</span>
       </div>
       <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资发送子导航">
         <button v-for="page in payrollPages.filter(x=>role==='admin'||['send','logs'].includes(x.id))"  :key="page.id" :disabled="stage>=4"
@@ -327,20 +354,20 @@ async function doLogout() {
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
       <button class="btn" @click="navigate('send')">← 返回工资发送</button>
     </div>
-    <HomePanel v-model:month="workMonth" v-if="tab === 'home'" @navigate="navigate($event)" />
+    <HomePanel v-model:month="workMonth" v-if="tab === 'home'" @navigate="followTask" />
     <template v-else-if="tab === 'send'">
       <div class="walk" aria-label="工资发送步骤">
-        <span v-for="(label,i) in ['选择工资条','检查数据','选择员工','确认发送','查看结果']" :key="label" :aria-current="stage===i+1?'step':undefined" :class="{current:stage===i+1,finished:stage>i+1}"><i>{{stage>i+1?'✓':i+1}}</i>{{label}}</span>
+        <span v-for="(label,i) in ['选择工资条','核对并发送','发送结果']" :key="label" :aria-current="visibleStage===i+1?'step':undefined" :class="{current:visibleStage===i+1,finished:visibleStage>i+1}"><i>{{visibleStage>i+1?'✓':i+1}}</i>{{label}}</span>
       </div>
       <template v-if="stage<=3">
       <div v-if="!smtpReady" class="setup-note"><Icon name="settings"/>还没设置发件邮箱。可以先选择工资条、预览和模拟，正式发送前再配置。<button class="text-btn" @click="openSettings">去设置邮箱 →</button></div>
       <template v-if="stage===1">
-        <div v-if="batch" class="guide-line">
+        <div v-if="batch&&(!targetRun||targetRun===batch.payrollId)" class="guide-line">
           <div><b>当前待发送：{{batch.month}} · {{batch.type}} · V{{batch.version}}</b>
             <p>可继续处理现有工资表，或在下方选择另一份已锁定工资条替换。</p></div>
-          <button class="btn" @click="step(2)">继续处理当前工资表 →</button>
+          <button class="btn" @click="workMonth=batch.month||workMonth;step(2)">继续处理当前工资表 →</button>
         </div>
-        <PayrollPicker @loaded="onPayrollPicked" @navigate="navigate('payroll')" @error="notify($event, 'err')" />
+        <PayrollPicker :month="workMonth" @loaded="onPayrollPicked" @navigate="navigate('payroll')" @error="notify($event, 'err')" />
       </template>
 
       <template v-if="stage===2&&batch">
@@ -358,7 +385,7 @@ async function doLogout() {
           <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资管理调整档案后重新生成工资条。即使只发给部分员工，也需要整张表通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
           <p v-else-if="allSent">可前往「批次与审计」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
-          <p v-else>展开「工资对比」查看人员和金额变化。确认无误后，点击「下一步：选择员工」，此时不会发送邮件。</p>
+          <p v-else>展开「工资对比」查看人员和金额变化。确认无误后，在下方核对收件人，默认仅勾选待发送员工。</p>
         </div>
         <button class="btn primary" v-if="!batch.month" @click="monthInput?.focus()">选择月份</button>
         <button class="btn primary" v-else-if="dirty" :disabled="preparing" @click="prepare()">保存并检查</button>
@@ -392,23 +419,15 @@ async function doLogout() {
         <div v-if="problem" role="alert" class="alerts">{{problem}}</div>
         <div v-if="!batch.month" class="alerts" role="alert">{{problem||'未识别到月份，请选择本次工资所属月份。'}}</div>
         <div v-else-if="dirty" class="mini muted">点击上方「保存并检查」后继续。</div>
-        <CheckPanel v-else @checked="check=$event" :version="checkVersion" @error="notify($event,'err')"/>
+        <CheckPanel v-else @checked="checked" :version="checkVersion" @error="notify($event,'err')"/>
         <div v-for="e in employees.filter((x) => x.lastStatus === 'unknown')" :key="e.id" class="toolbar">
           {{ e.name }} · {{ e.email }} 提交结果未知
           <button class="btn sm" @click="reconcile(e.id, 'success')">已核实提交</button>
           <button class="btn sm" @click="reconcile(e.id, 'failed')">已核实未提交</button>
         </div>
       </section>
-      <div v-if="check?.ok&&!dirty&&batch.month" class="review-actions step-actions">
-        <span>{{check.issues.length?'请先核对上方提醒。':'工资表已通过检查。'}}下一步可以预览工资条、勾选收件人。</span>
-        <span class="spacer"/><button class="btn primary" @click="choose">下一步：选择员工 →</button>
-      </div>
       </template>
-      <template v-if="stage===3&&batch">
-      <div class="toolbar">
-        <button class="btn sm" @click="reviewAgain">← 上一步：检查数据</button>
-        <b>{{batch.month}} · {{batch.type}} · {{source}}</b>
-      </div>
+      <template v-if="stage===2&&batch&&check?.ok&&!dirty&&batch.month">
       <div v-if="source" class="metrics">
         <button v-for="m in metrics" :key="m.key" :class="[m.key,{chosen:filter===m.key&&filter!=='all'}]" :disabled="!source" @click="showRows(m.key)">
           <i><Icon :name="m.icon" :size="23"/></i>
@@ -459,9 +478,9 @@ async function doLogout() {
 
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
-    <AttendancePanel :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
-    <PayrollPanel :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="step(2); loadEmployees(); notify('工资条已载入，请核对后发送')" />
-    <ContactsPanel :readonly="role==='finance'" v-else-if="tab === 'contacts'" @changed="role!=='hr' && loadEmployees()"  />
+    <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
+    <PayrollPanel :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="workMonth=$event; step(2); navigate('send'); notify('工资条已载入，请核对后发送')" />
+    <ContactsPanel :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" v-else-if="tab === 'contacts'" @changed="role!=='hr' && loadEmployees()"  />
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"

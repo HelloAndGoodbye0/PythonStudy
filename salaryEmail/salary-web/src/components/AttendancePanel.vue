@@ -6,11 +6,13 @@ import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ readonly?: boolean; initialMonth?: string }>()
+const props = defineProps<{ readonly?: boolean; initialMonth?: string; guided?:boolean; canPay?:boolean }>()
+const emit=defineEmits<{month:[string];payroll:[]}>()
 const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
 const month = ref(props.initialMonth || now.toISOString().slice(0, 7))
+watch(month,m=>{if(m)emit('month',m)})
 const url = computed(() => '/api/attendance/' + month.value)
 const state = ref<View>()
 const p = computed(() => state.value?.period)
@@ -92,7 +94,9 @@ function go(n: number) {
 function finishImport(value: View) {
   importKey.value++
   day.value = query.value = ''
+  go(value.analysis.pending ? 3 : 4)
   apply(value)
+  message.value='已导入 '+value.period.importedPeople+' 人 · '+validPunches.value+' 条有效打卡，'+(value.analysis.pending?'请逐项核对异常':'请核对月度汇总')
 }
 function apply(value: View) {
   if (value.period.month !== month.value) return
@@ -125,8 +129,11 @@ async function switchImportMonth(target: string) {
   current.value = 1
   await nextTick()
 }
-onMounted(load)
-async function save(body: Record<string, unknown>) {
+onMounted(async()=>{
+  await load()
+  if(props.guided && p.value?.punches.length)go(!p.value.locked && a.value?.pending ? 3 : 4)
+})
+async function save(body: Record<string, unknown>,advance=false) {
   if (!p.value || busy.value) return
   busy.value = true
   message.value = error.value = ''
@@ -137,6 +144,12 @@ async function save(body: Record<string, unknown>) {
     })
     apply(value)
     dialog.value?.close()
+    if(advance && action.value==='resolve' && page.value===3){
+      const next=daily.value[0]
+      if(next)await open('resolve','核对异常',next.person,next.date)
+      else if(unresolved.value.length)go(3)
+      else go(4)
+    }
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -235,6 +248,7 @@ const guidance = computed(() => {
           <Icon name="refresh" :size="15" />刷新
         </button>
         <template v-if="p && a">
+          <button v-if="canPay && p.locked" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往工资核算 →</button>
           <a v-if="p.people.length" class="btn sm" :href="url + '/export'">{{
             p.locked ? '导出 Excel' : '导出草稿'
           }}</a>
@@ -564,7 +578,7 @@ const guidance = computed(() => {
         @cancel="busy && $event.preventDefault()"
         @close="error = ''"
       >
-        <form @submit.prevent="save(action === 'lock' ? { action, confirmed: true } : { ...form, action })">
+        <form @submit.prevent="save(action === 'lock' ? { action, confirmed: true } : { ...form, action },($event.submitter as HTMLButtonElement)?.value==='next')">
           <h3>{{ heading }} · {{ month }}</h3>
           <div v-if="action === 'lock'">
             <p>{{ p.people.length }} 名员工 · {{ validPunches }} 条有效打卡 · {{ a.pending }} 项待核对</p>
@@ -607,6 +621,9 @@ const guidance = computed(() => {
             <label class="wide"
               >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
             </label>
+            <div v-if="action==='resolve'" class="wide toolbar">
+              <button v-for="reason in ['已与员工核实','已与部门负责人核实','已核对外勤记录']" type="button" class="btn sm" :key="reason" @click="form.reason=reason">{{ reason }}</button>
+            </div>
           </div>
           <div v-if="error" class="alerts" role="alert">{{ error }}</div>
           <div class="bar">
@@ -618,7 +635,8 @@ const guidance = computed(() => {
             >
               取消
             </button>
-            <button class="btn primary" :disabled="busy">确认{{ heading }}</button>
+            <button class="btn" :class="{primary:action!=='resolve'||page!==3||daily.length<=1}" :disabled="busy">确认{{ heading }}</button>
+            <button v-if="page===3 && action==='resolve' && daily.length>1" class="btn primary" value="next" :disabled="busy">保存并核对下一条（剩 {{ daily.length-1 }} 条）</button>
           </div>
         </form>
       </dialog>

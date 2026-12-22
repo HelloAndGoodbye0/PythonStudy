@@ -4,6 +4,7 @@ import { api } from '../api'
 import type { PayrollRun } from '../../shared/salary'
 import Icon from './Icon.vue'
 
+const props=defineProps<{month:string}>()
 const emit = defineEmits<{
   loaded: [run: { month: string; version: number; count: number }]
   navigate: []
@@ -22,7 +23,7 @@ function totalMoney(run: PayrollRun) {
 async function load() {
   loading.value = true
   try {
-    runs.value = (await api.payrollRuns()).runs
+    runs.value = (await api.payrollRuns()).runs.sort((a,b)=>Number(b.month===props.month)-Number(a.month===props.month)||b.month.localeCompare(a.month)||b.version-a.version)
   } catch (e: any) {
     emit('error', e.message)
   } finally {
@@ -75,7 +76,7 @@ onMounted(load)
           <thead><tr><th>工资月份</th><th>版本</th><th>状态</th><th>人数</th><th>实发合计</th><th>来源出勤</th><th>时间</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="r in runs" :key="r.id">
-              <td data-label="工资月份"><b>{{ r.month }}</b></td>
+              <td data-label="工资月份"><b>{{ r.month }}</b> <span v-if="r.month===month" class="badge success">当前月份</span></td>
               <td data-label="版本">V{{ r.version }}</td>
               <td data-label="状态">
                 <span class="badge" :class="r.status === 'locked' ? 'success' : 'pending'">{{ r.status === 'locked' ? '已锁定' : '草稿' }}</span>

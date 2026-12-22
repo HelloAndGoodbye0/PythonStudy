@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, watch, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { METHODS, deductionAmountCents, personalBase, toCents, type SalaryProfile } from '../../shared/salary'
 import type { Contact } from '../../shared/types'
 import {insuranceAmount,policyFor,type Policy,type Rule} from '../../shared/insurance'
@@ -38,7 +38,8 @@ const incomes = ref(
   (props.profile?.incomes || []).map((d) => ({ key: d.key, absenceBase:!!d.absenceBase, amount: d.rate?String(d.rate):yuan(d.amountCents),method:d.rate?'rate':d.method||'' })),
 )
 const insurance=ref<Rule[]>((props.profile?.insurance??[]).map(r=>({...r})))
-const previewMonth=ref([draft.value.effectiveFrom,nextMonth].sort().at(-1)!)
+const previewMonth=ref([draft.value.effectiveFrom,initialMonth].sort().at(-1)!)
+watch(()=>draft.value.effectiveFrom,m=>{if(m)previewMonth.value=m})
 const policy=computed(()=>policyFor(props.policies,previewMonth.value))
 const managed=(key:string)=>policy.value?.rules.some(r=>r.key===key.trim())
 function override(key:string){return insurance.value.find(r=>r.key===key)}
@@ -137,6 +138,21 @@ const errors = computed(() => {
     deductions.value.forEach((_, i) => (out['deduction-key-' + i] = '扣款项目不能重名'))
   return out
 })
+const companyTotal=computed(()=>{
+  const rules=policy.value?.rules??[]
+  if(rules.some(incompatible))return null
+  return rules.reduce((sum,r)=>sum+Math.round(Number(previewFee(r))*100),0)
+})
+const estimate=computed(()=>{
+  if(Object.keys(errors.value).length||companyTotal.value===null||!previewMonth.value)return null
+  const daily=['daily','hourly'].includes(draft.value.method)
+  const base=toCents(draft.value.base)
+  const gross=base+toCents(draft.value.fullAttendance)+incomes.value.reduce((sum,d)=>
+    sum+(d.method==='rate'?Math.round(base*Math.round(Number(d.amount)*100)/10000):toCents(d.amount)),0)
+  const fees=companyTotal.value+deductions.value.reduce((sum,d)=>managed(d.key)?sum:
+    sum+toCents(d.mode==='baseRate'?deductionPreview(d):d.amount),0)
+  return {gross:daily?'按出勤计算':yuan(gross),fees:yuan(fees),net:daily?'待核算':yuan(gross-fees)}
+})
 const issue = (key: string) => (submitted.value ? errors.value[key] : undefined)
 
 function addIncome(key = '') {
@@ -234,10 +250,12 @@ onBeforeUnmount(() => modal.value?.close())
       </fieldset>
 
       <fieldset :disabled="busy">
-        <legend>个人扣款例外</legend>
+        <legend>公司扣款与个人例外</legend>
+        <details :open="insurance.length>0">
+          <summary>{{previewMonth}} · {{policy?.rules.length||0}} 项 · {{companyTotal===null?'需核对':('¥'+yuan(companyTotal))}}　{{insurance.length?'查看个人设置':'按公司标准 · 展开调整'}}</summary>
         <label>查看公司标准月份 <input type="month" v-model="previewMonth"/></label>
         <p class="hint">留空的基数或比例自动沿用公司标准。个人例外随本档案生效，查看月份仅用于预览。</p>
-        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请前往薪资档案页的「公司统一扣款设置」。</p>
+        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请前往「公司扣款设置」。</p>
         <div v-for="r in policy?.rules" :key="r.key" class="personal">
          <b>{{r.key}}</b>
          <button v-if="incompatible(r)" type="button" class="text-btn" @click="setMode(r.key,'company')">计算方式已变化，重置为公司标准</button>
@@ -251,6 +269,7 @@ onBeforeUnmount(() => modal.value?.close())
          <label>个人比例（%）<input type="number" min="0.01" max="100" step="0.01" :placeholder="String(r.rate)" :value="override(r.key)?.rate" @input="updateRule(r.key,'rate',$event)"/></label>
          </template></template>
         </div>
+        </details>
       </fieldset>
       <fieldset :disabled="busy">
         <legend>其他扣款</legend>
@@ -289,7 +308,7 @@ onBeforeUnmount(() => modal.value?.close())
         </div>
         <div class="quick">
           <button
-            v-for="q in quickDeductions"
+            v-for="q in quickDeductions.filter(item=>!managed(item.key))"
             :key="q.key"
             type="button"
             class="btn sm"
@@ -309,6 +328,13 @@ onBeforeUnmount(() => modal.value?.close())
       </fieldset>
     </form>
     <div v-if="error" class="warning" role="alert">{{ error }}</div>
+    <div class="estimate" aria-live="polite">
+      <template v-if="estimate">
+        <span>{{previewMonth}} 全勤试算（元）<small>不含当月调整</small></span>
+        <span>应发<b>{{estimate.gross}}</b></span><span>扣款<b>{{estimate.fees}}</b></span><span>实发<b>{{estimate.net}}</b></span>
+      </template>
+      <span v-else>请补全项目并核对金额、比例和公司规则后查看试算</span>
+    </div>
     <footer>
       <span><i>*</i> 必填项</span>
       <button class="btn" :disabled="busy" @click="cancel">取消</button>
@@ -318,9 +344,15 @@ onBeforeUnmount(() => modal.value?.close())
 </template>
 
 <style scoped>
-.editor{padding:0;border:0;border-radius:18px;color:#20364a;width:min(680px,94vw);max-height:94dvh;box-shadow:0 22px 80px #10263338;font-size:14px}
+.editor{padding:0;border:0;border-radius:18px;color:#20364a;width:min(780px,94vw);max-height:94dvh;box-shadow:0 22px 80px #10263338;font-size:14px}
 .editor[open]{display:flex;flex-direction:column}
 .editor::backdrop{background:#10243570}
+summary{cursor:pointer;color:var(--primary);font-size:13px;padding:10px;background:#f1f8f6;border-radius:8px;margin-bottom:12px}
+.estimate{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#eff9f6;padding:12px 24px;color:#44645d;font-size:12px;font-variant-numeric:tabular-nums}
+.estimate b,.estimate small{display:block;margin-top:4px}
+.estimate b{font-size:16px;color:#183844}
+.estimate span:last-child b{color:var(--primary)}
+@media(max-width:560px){.estimate{padding:8px 14px}.estimate span:first-child{width:100%}.estimate small{display:inline;margin-left:8px}.estimate b{font-size:13px}}
 header,footer,.symbol{display:flex;align-items:center}
 header,footer{gap:12px;padding:18px 26px;flex:none}
 header{background:#f3faf8;border-bottom:1px solid #deeee8;overflow-wrap:anywhere}

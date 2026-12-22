@@ -1,12 +1,15 @@
 <script setup lang="ts">
-defineProps<{readonly?:boolean}>()
+const props=defineProps<{readonly?:boolean;canPay?:boolean;month:string}>()
+import {profileFor,type SalaryProfile} from '../../shared/salary'
+const profiles=ref<SalaryProfile[]>()
+function hasProfile(id:string){return profiles.value && profileFor(profiles.value,id,props.month)}
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EmployeeEditor from './EmployeeEditor.vue'
 import Icon from './Icon.vue'
 import { api } from '../api'
 import type { Contact, Directory } from '../../shared/types'
 
-const emit = defineEmits<{ (e:'changed'):void }>()
+const emit = defineEmits<{ (e:'changed'):void; (e:'profile',id:string):void }>()
 const data = ref<Directory>({contacts:[], departments:[], revision:''})
 const busy = ref(false)
 const error = ref('')
@@ -82,7 +85,7 @@ async function run(task:()=>Promise<void>) {
   finally { busy.value=false }
 }
 function load(){
-  return run(async()=>{data.value=await api.contacts(); close(); page.value=1})
+  return run(async()=>{data.value=await api.contacts(); close(); page.value=1; if(props.canPay)profiles.value=(await api.payrollProfiles()).profiles})
 }
 onMounted(load)
 function edit(c?:Contact) {
@@ -91,7 +94,7 @@ function edit(c?:Contact) {
     position:c.position ?? c.extra?.['岗位'] ?? ''} :
     {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true}
 }
-function save() {
+function save(continuePay=false) {
   const person = draft.value
   if(!person)return
   run(async()=>{
@@ -107,6 +110,8 @@ function save() {
     page.value=Math.floor(result.contacts.findIndex(c=>c.empNo===person.empNo.trim())/size)+1
     message.value='已保存 '+person.name+' 的资料'
     emit('changed')
+    const saved=result.contacts.find(c=>c.empNo===person.empNo.trim())
+    if(continuePay && props.canPay && saved?.active)emit('profile',saved.id)
   })
 }
 function manage(){
@@ -156,7 +161,7 @@ function changeDepartment(target?:string){
     <div v-if="!draft&&!managing&&!removing" role="status"><p v-if="error" class="alerts">{{error}}</p><p v-else-if="message" class="notice">{{message}}</p></div>
     <div class="table-wrap" v-if="filtered.length">
       <table class="grid">
-        <thead><tr><th>姓名 / 工号</th><th>部门 / 岗位</th><th>手机号</th><th>工资接收邮箱</th><th>状态</th><th>操作</th></tr></thead>
+        <thead><tr><th>姓名 / 工号</th><th>部门 / 岗位</th><th>手机号</th><th>工资接收邮箱</th><th>状态</th><th v-if="canPay">{{month}} 薪资档案</th><th>操作</th></tr></thead>
         <tbody><tr v-for="c in filtered.slice((page-1)*size,page*size)" :key="c.id">
           <td class="who"><div class="identity"><span class="avatar" aria-hidden="true">{{c.name.slice(0,1)}}</span>
             <div><b>{{c.name}}</b><small>{{c.empNo||'待补工号'}}</small></div></div></td>
@@ -164,6 +169,7 @@ function changeDepartment(target?:string){
           <td class="phone">{{(c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码']) || '—'}}</td>
           <td class="mail">{{c.email||'—'}}</td>
           <td class="state"><span class="badge" :class="c.active?'success':'warn'">{{c.active?'在职':'已停用'}}</span></td>
+          <td class="salary-status" v-if="canPay"><button v-if="c.active" class="text-btn" :disabled="busy" @click="emit('profile',c.id)">{{ !profiles?'查看档案':hasProfile(c.id)?'已配置 · 编辑':'去配置 →' }}</button><span v-else>—</span></td>
           <td class="actions">
             <button v-if="!readonly" class="text-btn" :disabled="busy" @click="edit(c)">编辑</button>
             <button v-if="!readonly" class="text-btn remove" :disabled="busy" @click="askDelete(c)">删除</button>
@@ -193,7 +199,7 @@ function changeDepartment(target?:string){
         </div>
       </template>
     </dialog>
-    <EmployeeEditor v-if="draft" v-model="draft" :directory="data" :busy="busy" :error="error"
+    <EmployeeEditor :can-pay="canPay" v-if="draft" v-model="draft" :directory="data" :busy="busy" :error="error"
       @cancel="close" @save="save" @clear-error="error=''" />
     <div class="modal-mask" v-if="managing" @keydown.esc="!busy&&close()">
       <section class="modal" role="dialog" aria-modal="true" aria-label="部门管理">
@@ -252,9 +258,9 @@ dialog .filters{margin-bottom:0}
   .directory .table-wrap{max-height:none;overflow:visible;border:0}
   .directory table,.directory tbody{display:block}
   .directory thead{display:none}
-  .directory tr{display:grid;grid-template-columns:1fr auto;grid-template-areas:'who state' 'unit unit' 'phone phone' 'mail mail' 'actions actions';border:1px solid var(--border);padding:12px 14px;border-radius:12px;margin-bottom:12px}
+  .directory tr{display:grid;grid-template-columns:1fr auto;grid-template-areas:'who state' 'unit unit' 'phone phone' 'mail mail' 'salary salary' 'actions actions';border:1px solid var(--border);padding:12px 14px;border-radius:12px;margin-bottom:12px}
   .directory .grid td{border:0;padding:4px 0}
-  .who{grid-area:who}.state{grid-area:state}.unit{grid-area:unit}.phone{grid-area:phone}.mail{grid-area:mail}
+  .salary-status{grid-area:salary}.salary-status::before{content:"薪资档案　"}.who{grid-area:who}.state{grid-area:state}.unit{grid-area:unit}.phone{grid-area:phone}.mail{grid-area:mail}
   .unit small{display:inline;margin-left:8px}
   .phone:before,.mail:before,.unit:before{display:inline-block;width:56px;color:var(--muted)}
   .phone:before{content:'手机号'}.mail:before{content:'邮箱'}.unit:before{content:'部门'}

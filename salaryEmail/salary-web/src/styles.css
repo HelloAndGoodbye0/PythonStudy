@@ -555,3 +555,24 @@ nav button:disabled{cursor:default;opacity:.65}
   .payroll-nav button{font-size:13px;padding:0 2px}
 }
 @media(max-width:370px){.payroll-nav button{font-size:12px;padding:0}}
+
+/* 月度业务页面共用导航、操作与表格 */
+main.shell .walk{padding:16px 20px;border:1px solid var(--border);border-radius:14px;background:white;justify-content:center}
+main.shell :is(.att-tabs,.main-tabs,.payroll-nav){display:flex;flex-wrap:wrap;gap:6px;padding:6px;border:1px solid var(--border);border-radius:13px;background:#fff;margin-block:14px 20px}
+main.shell :is(.att-tabs,.main-tabs,.payroll-nav)>button{border:0;border-radius:9px;min-height:38px;padding:8px 16px;font-size:14px;color:#526879;background:transparent}
+main.shell :is(.att-tabs,.main-tabs,.payroll-nav)>button:is([aria-current=page],[aria-selected=true]){color:#006c5d;background:#e3f6ef;font-weight:650}
+main.shell :is(.att-tabs,.main-tabs,.payroll-nav)>button:hover:not(:disabled){background:#f0f7f6;color:#006c5d}
+main.shell :is(.grid td.money,.grid th.money,.metrics strong){font-variant-numeric:tabular-nums}
+main.shell table.grid td.money{text-align:right}
+main.shell table.grid th{font-weight:600;background:#f5f8fa;color:#506579}
+main.shell table.grid tbody tr:hover:not(.picked){background-color:#f7fbfa}
+main.shell .quick-adjust summary{cursor:pointer;color:var(--primary);font-weight:600}
+main.shell .quick-adjust form{margin-top:12px;align-items:end}
+main.shell :is(button,summary,input,select,textarea):focus-visible{outline:3px solid #259e8966;outline-offset:2px}
+main.shell .btn:disabled{cursor:not-allowed}
+@media(max-width:720px){
+ main.shell .walk{justify-content:space-between;padding:12px}
+ main.shell :is(.att-tabs,.main-tabs,.payroll-nav)>button{flex:1 0 42%;padding:8px;font-size:13px}
+ main.shell .page-title{gap:8px;flex-wrap:wrap}
+ main.shell .quick-adjust form{grid-template-columns:1fr}
+}

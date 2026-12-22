@@ -3,7 +3,8 @@ import { computed, ref, watch, nextTick } from 'vue'
 import { req } from '../api'
 import { policyFor, insuranceKeys, insuranceAmount, validateRules, type Policy } from '../../shared/insurance'
 const policies = defineModel<Policy[]>({ required: true })
-const month = ref(new Date(Date.now() + 28800000).toISOString().slice(0, 7))
+const props=defineProps<{initialMonth?:string}>()
+const month = ref(props.initialMonth||new Date(Date.now() + 28800000).toISOString().slice(0, 7))
 const policy = computed(() => policyFor(policies.value, month.value))
 const extras = ref<{ key: string; mode: string; base: string; rate: string; amount: string }[]>([])
 async function addProject() {
@@ -89,7 +90,7 @@ async function save() {
 }
 </script>
 <template>
-  <details class="card insurance">
+  <details open class="card insurance">
     <summary>
       公司统一扣款设置
       <small>{{

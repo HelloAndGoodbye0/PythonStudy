@@ -160,6 +160,7 @@ export function registerPayroll(app: Express) {
     store.saveInsurance({ month, rules: validateRules(rules), revision: crypto.randomUUID() })
     res.json(store.insurancePolicies())
   })
+  app.get('/api/payroll/progress', (_req,res)=>res.json(store.payrollProgress()))
   app.get('/api/payroll/months', (_req, res) => res.json({ months: store.lockedAttendanceMonths() }))
 
   app.get('/api/payroll/profiles', (_req, res) => res.json({ profiles: store.payrollProfiles() }))

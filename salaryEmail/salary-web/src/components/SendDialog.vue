@@ -107,11 +107,11 @@ async function cancel() {
       <h3 id="review-title">
         {{
           !started
-            ? '第 4 步 · 确认发送'
+            ? '第 2 步 · 确认发送'
             : failure
               ? '进度查询中断'
               : job?.state === 'done'
-                ? '第 5 步 · ' + (job.simulation ? '模拟报告' : '发送结果')
+                ? '第 3 步 · ' + (job.simulation ? '模拟报告' : '发送结果')
                 : job?.state === 'cancelled'
                   ? '发送已中止'
                   : '正在发送…'

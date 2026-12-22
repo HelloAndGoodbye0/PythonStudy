@@ -137,6 +137,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
 
   assert.deepEqual((await call('payroll/months')).months, ['2026-11'])
   const generated = await call('payroll/generate', { month: '2026-11' })
+  assert.deepEqual(await call('payroll/progress'),[{month:'2026-11',version:1,total:1,sent:0,issues:0}])
   assert.equal(generated.status, 'draft')
   assert.equal(generated.version, 1)
   assert.equal(generated.rows[0].gross, '8500.00')
@@ -361,6 +362,7 @@ test('角色限制在服务端执行', async () => {
   assert.equal((await call('auth/state')).role, 'hr')
   await call('contacts')
   await call('payroll/runs', undefined, 403)
+  await call('payroll/progress',undefined,403)
   await call('logs', undefined, 403)
   await call('auth/login', { password: 'finance-test' })
   await call('payroll/runs')
