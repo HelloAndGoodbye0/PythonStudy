@@ -6,6 +6,7 @@ import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
 
+defineProps<{readonly?:boolean}>()
 const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
@@ -263,8 +264,8 @@ function lock() {
             <b>当前没有待处理事项</b>
             <p>核对每位员工的出勤天数和工时，正式月份结束后可锁定。</p>
           </div>
-          <button v-if="!p.locked && !state?.hasRoster" class="btn primary" @click="go(5)">考勤设置</button>
-          <button v-else-if="!p.locked && !p.punches.length" class="btn primary" @click="go(0)">
+          <button v-if="!readonly && !p.locked && !state?.hasRoster" class="btn primary" @click="go(5)">考勤设置</button>
+          <button v-else-if="!readonly && !p.locked && !p.punches.length" class="btn primary" @click="go(0)">
             导入打卡记录
           </button>
           <button v-else-if="a.pending" class="btn primary" @click="go(3)">核对异常</button>
@@ -305,19 +306,19 @@ function lock() {
           </section>
         </div>
       </template>
-      <AttendanceSettings v-else-if="page === 5" :key="p.version" :p="p" :busy="busy" @save="save" />
+      <AttendanceSettings v-else-if="page === 5" :key="p.version" :p="p" :busy="busy || !!readonly" @save="save" />
       <section v-else class="card records">
         <div class="panel-head">
           <h3>{{ pages[page] }}</h3>
           <span class="spacer" />
-          <template v-if="page === 0 && !p.locked">
+          <template v-if="page === 0 && !readonly && !p.locked">
             <button class="btn" :disabled="busy || !p.people.length" @click="open('punch', '手动添加打卡')">
               手动补卡
             </button>
           </template>
           <template v-if="page === 4">
             <a class="btn" :href="url + '/export'">导出 Excel{{ p.locked ? '' : ' 草稿' }}</a>
-            <button v-if="p.locked" class="btn" @click="open('unlock', '解锁本月考勤')">解锁月份</button>
+            <button v-if="readonly" class="muted" disabled>只读</button><button v-else-if="p.locked" class="btn" @click="open('unlock', '解锁本月考勤')">解锁月份</button>
             <button
               v-else
               class="btn primary"
@@ -329,7 +330,7 @@ function lock() {
           </template>
         </div>
         <AttendanceImport
-          v-if="page === 0 && !p.locked"
+          v-if="page === 0 && !readonly && !p.locked"
           :key="importKey"
           :period="p"
           :url="url"
@@ -426,7 +427,7 @@ function lock() {
                 <td>
                   <span v-if="v.voidReason">已作废 · {{ v.voidReason }}</span
                   ><button
-                    v-else-if="!p.locked"
+                    v-else-if="!readonly && !p.locked"
                     class="text-btn"
                     @click="open('void', '作废打卡', v.person, v.date, v.time)"
                   >
@@ -463,7 +464,7 @@ function lock() {
                 <td>{{ hours(v.worked) }} h</td>
                 <td>{{ v.late }} / {{ v.early }}</td>
                 <td>
-                  <div class="buttons" v-if="!p.locked">
+                  <div class="buttons" v-if="!readonly && !p.locked">
                     <button class="text-btn" @click="open('punch', '手动补卡', v.person, v.date)">
                       补卡
                     </button>

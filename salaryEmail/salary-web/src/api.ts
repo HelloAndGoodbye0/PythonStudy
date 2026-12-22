@@ -32,6 +32,7 @@ export async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
 }
 
 export interface Batch {
+  payrollId?: string
   id: string
   revision: string
   month: string
@@ -49,7 +50,7 @@ export interface Meta {
 }
 
 export const api = {
-  authState: () => req<{ needPassword: boolean; loggedIn: boolean }>('/api/auth/state'),
+  authState: () => req<{ role?: "hr"|"admin"|"finance"; needPassword: boolean; loggedIn: boolean }>('/api/auth/state'),
   login: (password: string) =>
     req<{ ok: boolean; error?: string }>('/api/auth/login', {
       method: 'POST',
@@ -173,10 +174,10 @@ export const api = {
     }),
   payrollRuns: (month?: string) =>
     req<{ runs: PayrollRun[] }>('/api/payroll/runs' + (month ? '?month=' + encodeURIComponent(month) : '')),
-  generatePayroll: (month: string, newVersion = false) =>
+  generatePayroll: (month: string, newVersion = false, excluded: string[] = []) =>
     req<PayrollRun & { reused: boolean }>('/api/payroll/generate', {
       method: 'POST',
-      body: JSON.stringify({ month, newVersion }),
+      body: JSON.stringify({ month, newVersion, excluded }),
     }),
   payrollRun: (id: string) => req<PayrollRun>('/api/payroll/runs/' + encodeURIComponent(id)),
   adjustPayroll: (id: string, body: { employeeId: string; key: string; amount: string; reason: string }) =>

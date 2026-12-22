@@ -11,6 +11,7 @@ import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApprove
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
 import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
+import { batchIssue } from './payrollSource'
 import { registerPayroll } from './payroll'
 import { parseWorkbook, type ParseOptions } from './excel'
 import { payroll } from '../../shared/payroll'
@@ -18,7 +19,7 @@ import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
 import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
 import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
-import { verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
+import { passwordRole, verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
   Employee,
   EmployeeSummary,
@@ -209,12 +210,12 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
 // ------------------------------------------------------------------ 路由
 
 const attempts = new Map<string, { count: number; until: number }>()
-function checkPassword(req: Request, password: string) {
+function checkPassword(req: Request, password: string, signingIn=false) {
   const ip = req.ip || 'local'
   const old = attempts.get(ip)
   const entry = old && old.until > Date.now() ? old : { count: 0, until: Date.now() + 15 * 60000 }
   if (entry.count >= 5) throw Error('验证失败次数过多，请 15 分钟后再试')
-  if (verifyPassword(password)) {
+  if (signingIn ? passwordRole(password) : verifyPassword(password)) {
     attempts.delete(ip)
     return true
   }
@@ -236,7 +237,7 @@ app.use(
       if (active && !req.path.startsWith('/job/') && !req.path.startsWith('/auth/'))
         return res.status(409).json({ error: '发送中，暂不能修改或启动其他任务' })
       res.on('finish', () =>
-        store.audit(req.ip || 'local', req.method + ' ' + req.path + ' ' + res.statusCode),
+        store.audit(req.ip || 'local', (res.locals.role||'guest')+' '+req.method + ' ' + req.path + ' ' + res.statusCode),
       )
     }
     next()
@@ -249,12 +250,12 @@ const wrap =
     fn(req, res).catch(next)
 
 app.get('/api/auth/state', (req, res) =>
-  res.json({ needPassword: authEnabled(), loggedIn: authEnabled() ? isLoggedIn(req) : true }),
+  res.json({ role:res.locals.role, needPassword: authEnabled(), loggedIn: authEnabled() ? isLoggedIn(req) : true }),
 )
 
 app.post('/api/auth/login', (req, res) => {
   const pwd = String(req.body?.password ?? '')
-  const ok = checkPassword(req, pwd) && login(res, pwd)
+  const ok = checkPassword(req, pwd,true) && login(res, pwd)
   if (!ok) store.audit(req.ip || 'local', '登录失败')
   res.json(ok ? { ok: true } : { ok: false, error: '密码不正确' })
 })
@@ -500,6 +501,8 @@ app.post(
     if (!emp || !store.batch || store.batch.revision !== revision) throw Error('工资表已变化，请重新预览')
     if (!s.smtpPass || !EMAIL_RE.test(s.smtpUser) || to !== s.smtpUser || confirmed !== true)
       throw Error('测试工资条仅允许确认后发送给当前发件邮箱')
+    const issue=batchIssue()
+    if(issue) throw Error(issue)
     const balance = payroll(emp.items, emp.hasIncomeColumns)
     if (balance.error) throw Error(balance.error)
     const subject = subjectOf(emp, s)
@@ -539,6 +542,7 @@ app.post('/api/batch', (req, res) => {
       version < 1
     )
       throw Error('请核对月份、类型和版本')
+    if(b.payrollId) throw Error('工资月份、类型和版本由锁定工资条确定，请在薪资管理生成更正版本')
     store.revise({ month, type, version })
   }
   res.json({ ok: true, revision: store.batch!.revision })

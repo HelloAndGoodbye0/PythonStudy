@@ -85,7 +85,8 @@ onMounted(load)
               <td data-label="来源出勤">V{{ r.source.version }}</td>
               <td data-label="时间">{{ new Date(r.lockedAt || r.updatedAt).toLocaleString('zh-CN') }}</td>
               <td class="actions">
-                <button v-if="r.status === 'locked'" class="btn primary sm" :disabled="busy" @click="pick(r)">
+                <span v-if="r.blocked">{{r.blocked}}</span>
+                <button v-else-if="r.status === 'locked'" class="btn primary sm" :disabled="busy" @click="pick(r)">
                   {{ usingId === r.id ? '载入中…' : '选择并载入' }}
                 </button>
                 <button v-else class="text-btn" :disabled="busy" @click="emit('navigate')">去锁定</button>

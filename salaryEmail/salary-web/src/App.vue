@@ -99,6 +99,7 @@ const checkVersion = ref(0)
 const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 
+const role=ref('admin')
 const sections = [
   {id:'home',title:'工作台',icon:'home'},
   {id:'contacts',title:'员工管理',icon:'users'},
@@ -125,6 +126,7 @@ const metrics=computed(()=>{
   ]
 })
 function navigate(id:Tab){
+  if(role.value!=='admin' && ['settings','history'].includes(id)){notify('请联系管理员处理','err');return}
   tab.value=id
   if(id==='send')returnToSend.value=false
   if(id==='send'&&!sendIds.value.length&&!dirty.value)loadEmployees().catch(e=>notify(e.message,'err'))
@@ -181,6 +183,9 @@ async function boot() {
     const st = await api.authState()
     needPassword.value = st.needPassword
     loggedIn.value = st.loggedIn
+    role.value=st.role||'admin'
+    if(role.value==='hr'){tab.value='contacts';return}
+    tab.value='home'
     if (!st.needPassword || st.loggedIn) await Promise.all([loadEmployees(), loadLogs()])
   } catch (e: any) {
     notify(e.message || '初始化失败', 'err')
@@ -287,7 +292,7 @@ async function doLogout() {
 <template>
   <LoginView
     v-if="booted && needPassword && !loggedIn"
-    @success="loggedIn = true; boot()"
+    @success="boot"
   />
 
   <template v-else-if="booted">
@@ -296,7 +301,7 @@ async function doLogout() {
       <div class="shell">
         <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
         <nav aria-label="主导航">
-          <button v-for="entry in sections" :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+          <button v-for="entry in sections.filter(x=>role!=='hr'||['contacts','attendance'].includes(x.id))"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
           </button>
         </nav>
@@ -307,11 +312,11 @@ async function doLogout() {
     </header>
     <main class="shell">
       <div class="page-title">
-        <h1>{{sections.find(x=>x.id===currentSection)?.title}}</h1>
+        <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':'财务'}}</span><h1>{{sections.find(x=>x.id===currentSection)?.title}}</h1>
         <span><Icon name="calendar" :size="16"/>{{today}}</span>
       </div>
       <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资发送子导航">
-        <button v-for="page in payrollPages" :key="page.id" :disabled="stage>=4"
+        <button v-for="page in payrollPages.filter(x=>role==='admin'||['send','logs'].includes(x.id))"  :key="page.id" :disabled="stage>=4"
           :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
           <Icon :name="page.id" :size="16"/>{{page.title}}
         </button>
@@ -368,13 +373,14 @@ async function doLogout() {
       </div>
       <section class="card batch">
         <div class="toolbar">
-          <label>工资月份 <input ref="monthInput" type="month" v-model="batch.month" @input="dirty=true;problem=''" /></label>
+          <label>工资月份 <input ref="monthInput" :disabled="!!batch.payrollId" type="month" v-model="batch.month" @input="dirty=true;problem=''" /></label>
           <label>工资类型
-            <select v-model="batch.type" @change="dirty=true">
+            <select :disabled="!!batch.payrollId" v-model="batch.type" @change="dirty=true">
               <option v-for="t in ['月度工资','年终奖金','绩效奖金','补发工资']" :key="t">{{t}}</option>
             </select>
           </label>
-          <details>
+          <span v-if="batch.payrollId">已绑定工资条 V{{batch.version}}，更正请到薪资管理生成新版</span>
+          <details v-else>
             <summary>更正版本 · V{{batch.version}}</summary>
             <label>仅更正重发时增加版本 <input type="number" min="1" style="width:70px" v-model.number="batch.version" @input="dirty=true"/></label>
           </details>
@@ -452,9 +458,9 @@ async function doLogout() {
 
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
-    <AttendancePanel v-else-if="tab === 'attendance'" />
+    <AttendancePanel :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
     <PayrollPanel v-else-if="tab === 'payroll'" @loaded="step(2); loadEmployees(); notify('工资条已载入，请核对后发送')" />
-    <ContactsPanel v-else-if="tab === 'contacts'" @changed="loadEmployees" />
+    <ContactsPanel :readonly="role==='finance'" v-else-if="tab === 'contacts'" @changed="role!=='hr' && loadEmployees()"  />
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"

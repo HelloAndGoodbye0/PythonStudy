@@ -12,6 +12,8 @@ Object.assign(process.env, {
   HOST: '127.0.0.1',
   PORT: '0',
   WEB_PASSWORD: 'payroll-secret',
+  HR_PASSWORD: 'hr-test',
+  FINANCE_PASSWORD: 'finance-test',
   SMTP_USER: 'hr@example.org',
   SMTP_PASS: 'fake',
   APP_ENV: 'production',
@@ -191,50 +193,74 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(removed.row.gross, '9500.00')
   assert.equal(removed.row.net, '8420.00')
 
-  await call('payroll/profiles', {
-    employeeId: contact.id,
-    effectiveFrom: '2026-11',
-    method: 'fixed',
-    base: '6000',
-    incomes: [
-      { key: '交通补贴', amount: '100' },
-      { key: '交通补贴', amount: '200' },
-    ],
-  }, 400)
-  await call('payroll/profiles', {
-    employeeId: contact.id,
-    effectiveFrom: '2026-11',
-    method: 'fixed',
-    base: '6000',
-    incomes: [{ key: '基本工资', amount: '100' }],
-  }, 400)
-  await call('payroll/profiles', {
-    employeeId: contact.id,
-    effectiveFrom: '2026-11',
-    method: 'fixed',
-    base: '6000',
-    deductions: [{ key: '养老保险', mode: 'baseRate', rate: 0 }],
-  }, 400)
-  await call('payroll/profiles', {
-    employeeId: contact.id,
-    effectiveFrom: '2026-11',
-    method: 'fixed',
-    base: '6000',
-    deductions: [{ key: '养老保险', mode: 'baseRate', rate: 8.555 }],
-  }, 400)
+  await call(
+    'payroll/profiles',
+    {
+      employeeId: contact.id,
+      effectiveFrom: '2026-11',
+      method: 'fixed',
+      base: '6000',
+      incomes: [
+        { key: '交通补贴', amount: '100' },
+        { key: '交通补贴', amount: '200' },
+      ],
+    },
+    400,
+  )
+  await call(
+    'payroll/profiles',
+    {
+      employeeId: contact.id,
+      effectiveFrom: '2026-11',
+      method: 'fixed',
+      base: '6000',
+      incomes: [{ key: '基本工资', amount: '100' }],
+    },
+    400,
+  )
+  await call(
+    'payroll/profiles',
+    {
+      employeeId: contact.id,
+      effectiveFrom: '2026-11',
+      method: 'fixed',
+      base: '6000',
+      deductions: [{ key: '养老保险', mode: 'baseRate', rate: 0 }],
+    },
+    400,
+  )
+  await call(
+    'payroll/profiles',
+    {
+      employeeId: contact.id,
+      effectiveFrom: '2026-11',
+      method: 'fixed',
+      base: '6000',
+      deductions: [{ key: '养老保险', mode: 'baseRate', rate: 8.555 }],
+    },
+    400,
+  )
 
   await call('payroll/runs/' + generated.id + '/lock', {})
   assert.equal((await call('payroll/runs/' + generated.id)).status, 'locked')
-  await call('payroll/runs/' + generated.id + '/adjust', {
-    employeeId: contact.id,
-    key: '绩效奖金',
-    amount: '100',
-    reason: '锁定后应拒绝',
-  }, 400)
-  await call('payroll/runs/' + generated.id + '/adjust/remove', {
-    employeeId: contact.id,
-    key: '绩效奖金',
-  }, 400)
+  await call(
+    'payroll/runs/' + generated.id + '/adjust',
+    {
+      employeeId: contact.id,
+      key: '绩效奖金',
+      amount: '100',
+      reason: '锁定后应拒绝',
+    },
+    400,
+  )
+  await call(
+    'payroll/runs/' + generated.id + '/adjust/remove',
+    {
+      employeeId: contact.id,
+      key: '绩效奖金',
+    },
+    400,
+  )
 
   const used = await call('payroll/runs/' + generated.id + '/use', {})
   assert.equal(used.count, 1)
@@ -248,7 +274,11 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   const check = await call('check')
   assert.equal(check.ok, true, JSON.stringify(check.issues))
   const approved = await call('batch', { revision: meta.batch.revision, approve: true })
-  const job = await call('send', { ids: employees.map((e) => e.id), force: false, revision: approved.revision })
+  const job = await call('send', {
+    ids: employees.map((e) => e.id),
+    force: false,
+    revision: approved.revision,
+  })
   for (let i = 0; i < 100 && (await call('job/' + job.jobId)).state === 'running'; i++)
     await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(sent, 1)
@@ -266,4 +296,103 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.ok(stored.mail.text.length > 20)
   assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '8420.00'))
   assert.equal(stored.mail.version, 1)
+  const path = 'payroll/runs/' + generated.id
+  assert.equal(meta.batch.payrollId, generated.id)
+  const events = (await call(path)).adjustmentsLog
+  assert.deepEqual(
+    events.map((e) => [e.beforeCents, e.amountCents]),
+    [
+      [0, 50000],
+      [50000, 0],
+    ],
+  )
+  await call('batch', { revision: approved.revision, month: '2026-11', version: 2, type: '月度工资' }, 400)
+  await call('payroll/profiles', {
+    employeeId: contact.id,
+    effectiveFrom: '2026-12',
+    method: 'fixed',
+    base: '9000',
+  })
+  const newer = await call('payroll/generate', { month: '2026-11', newVersion: true })
+  assert.equal(newer.rows[0].profile.baseCents, 600000)
+  await call('payroll/runs/' + newer.id + '/lock', {})
+  await call(path + '/use', {}, 400)
+  await call('schedule/run', { revision: approved.revision }, 400)
+  await call('send', { revision: approved.revision, ids: [employees[0].id], force: true }, 400)
+  await call('attendance/2026-11', { version: 1, action: 'unlock', reason: '复核' })
+  await call('payroll/runs/' + newer.id + '/use', {}, 400)
+  assert.equal(sent, 1)
+})
+
+test('部分出勤、独立折算、零应出勤和单价计薪', async () => {
+  const { calculateRow } = await import('../shared/salary.ts')
+  const profile = {
+    baseCents: 10000,
+    positionCents: 0,
+    allowanceCents: 0,
+    fullAttendanceCents: 0,
+    deductions: [],
+    incomes: [{ key: '餐补', amountCents: 2000, method: 'fixed' }],
+  }
+  const calc = (method, expected = 2) =>
+    calculateRow({
+      profile: { ...profile, method },
+      attendance: { expected, present: 1, worked: 240, absent: 0, pending: 0 },
+      standardMinutes: 480,
+      adjustments: [],
+    }).grossCents
+  assert.throws(() => calc('fixed', 0), /应出勤/)
+  assert.equal(calc('days'), 7000)
+  assert.equal(calc('hours'), 4500)
+  assert.equal(calc('daily'), 12000)
+  assert.equal(calc('hourly'), 42000)
+  profile.incomes = [{ key: '奖金', rate: 10, amountCents: 0 }]
+  assert.equal(calc('hours'), 2750)
+})
+test('角色限制在服务端执行', async () => {
+  await call('auth/login', { password: 'hr-test' })
+  assert.equal((await call('auth/state')).role, 'hr')
+  await call('contacts')
+  await call('payroll/runs', undefined, 403)
+  await call('logs', undefined, 403)
+  await call('auth/login', { password: 'finance-test' })
+  await call('payroll/runs')
+  await call('contacts', {}, 403)
+  await call('attendance/2026-11', {}, 403)
+  await call('settings', undefined, 403)
+})
+
+test('未参与算薪名单需确认，锁定前再次核对', async () => {
+  await call('auth/login', { password: 'payroll-secret' })
+  const dir = await call('contacts')
+  const added = await call('contacts', {
+    revision: dir.revision,
+    name: '范围乙',
+    empNo: 'P002',
+    email: 'two@example.org',
+    department: '技术部',
+    active: true,
+  })
+  const p = store.attendance('2026-11')
+  const snapshot = store.payrollRuns('2026-11')[0].rows[0]
+  p.snapshot = { daily: [], pending: 0, summary: [{ ...p.people[0], ...snapshot.attendance }] }
+  p.locked = new Date().toISOString()
+  p.version++
+  store.saveAttendance(p.month, p)
+  const body = { month: p.month, newVersion: true }
+  await call('payroll/generate', body, 400)
+  const run = await call('payroll/generate', {
+    ...body,
+    excluded: [added.contacts.find((c) => c.empNo === 'P002').id],
+  })
+  assert.deepEqual(run.excluded, ['P002 范围乙'])
+  await call('contacts', {
+    revision: added.revision,
+    name: '范围丙',
+    empNo: 'P003',
+    email: 'three@example.org',
+    department: '技术部',
+    active: true,
+  })
+  await call('payroll/runs/' + run.id + '/lock', {}, 400)
 })

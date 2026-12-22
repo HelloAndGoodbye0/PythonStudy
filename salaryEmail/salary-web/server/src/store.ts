@@ -26,6 +26,7 @@ export interface LastStatus {
 }
 
 export interface Batch {
+  payrollId?: string
   id: string
   month: string
   type: string
@@ -128,15 +129,6 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   );
   CREATE INDEX IF NOT EXISTS salary_profile_history_employee ON salary_profile_history(employee_id);
   COMMIT;`)
-// 每位员工只保留最新一份薪资档案（兼容旧的多版本数据）
-sql.exec(`DELETE FROM salary_profiles WHERE rowid NOT IN (
-  SELECT rowid FROM (
-    SELECT rowid, ROW_NUMBER() OVER (
-      PARTITION BY employee_id
-      ORDER BY COALESCE(json_extract(data, '$.updatedAt'), '') DESC, effective_from DESC
-    ) AS rn FROM salary_profiles
-  ) WHERE rn = 1
-)`)
 // 当前档案补录到历史记录，保证每位员工在历史中至少有一条当前版本
 sql.exec(`INSERT OR IGNORE INTO salary_profile_history(id, employee_id, saved_at, data)
   SELECT employee_id || ':' || COALESCE(json_extract(data, '$.updatedAt'), ''),
@@ -422,10 +414,13 @@ export const store = {
     return { source: db.source, importedAt: db.importedAt }
   },
 
-  setEmployees(list: Employee[], source: string) {
+  setEmployees(list: Employee[], source: string, run?: PayrollRun) {
     const fresh = list !== db.employees
     db.employees = list
-    if (fresh) db.batch = draft(source)
+    if (fresh) {
+      db.batch = draft(source)
+      if(run) Object.assign(db.batch,{payrollId:run.id, month:run.month,version:run.version})
+    }
     invalidate()
     db.source = source
     if (fresh) db.importedAt = new Date().toISOString()
@@ -505,7 +500,7 @@ export const store = {
       .map((r) => JSON.parse(String(r.data)))
   },
   savePayrollProfile(profile: SalaryProfile) {
-    sql.prepare('DELETE FROM salary_profiles WHERE employee_id=?').run(profile.employeeId)
+    transaction(() => {
     const data = JSON.stringify(profile)
     sql
       .prepare('INSERT OR REPLACE INTO salary_profiles VALUES(?,?,?)')
@@ -513,6 +508,7 @@ export const store = {
     sql
       .prepare('INSERT OR REPLACE INTO salary_profile_history(id, employee_id, saved_at, data) VALUES(?,?,?,?)')
       .run(`${profile.employeeId}:${profile.updatedAt}`, profile.employeeId, profile.updatedAt, data)
+    })
   },
   payrollProfileHistory(employeeId: string): SalaryProfile[] {
     return sql

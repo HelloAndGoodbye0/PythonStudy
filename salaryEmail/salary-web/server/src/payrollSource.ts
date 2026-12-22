@@ -1,0 +1,56 @@
+import type { PayrollRun } from '../../shared/salary'
+import { store } from './store'
+
+// 历史快照仍可查阅。只允许发送当前考勤对应的最高锁定版本。
+export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)) {
+  const p = store.attendance(run.month)
+  if (
+    !p?.locked ||
+    !p.snapshot ||
+    p.locked !== run.source.locked ||
+    p.version !== run.source.version ||
+    run.source.month !== run.month
+  )
+    return '来源考勤已解锁或变更，请重新算薪'
+  if (runs.some((r) => r.month === run.month && r.status === 'locked' && r.version > run.version))
+    return '已有更高锁定版本，请使用新版'
+  if (run.rows.some((r) => r.attendance.expected <= 0 || r.profile.effectiveFrom > run.month))
+    return '存在零应出勤或未生效档案，请重新算薪'
+  return ''
+}
+
+export function batchIssue() {
+  const b = store.batch
+  if (!b?.payrollId)
+    return store.meta.source?.startsWith('薪资管理系统 · ') ? '旧批次未绑定工资条，请重新载入' : ''
+  const run = store.payrollRun(b.payrollId)
+  if (
+    !run ||
+    run.status !== 'locked' ||
+    run.month !== b.month ||
+    run.version !== b.version ||
+    b.type !== '月度工资'
+  )
+    return '工资条与批次不一致，请重新载入'
+  const issue = sourceIssue(run)
+  if (issue) return issue
+  const people = new Map(store.contacts.map((c) => [c.id, c]))
+  const rows = new Map(run.rows.map((r) => [r.empNo, r]))
+  if (
+    run.rows.length !== store.employees.length ||
+    store.employees.some((e) => {
+      const row = rows.get(e.empNo || '')
+      const c = row && people.get(row.employeeId)
+      return (
+        !row ||
+        !c ||
+        c.empNo !== row.empNo ||
+        c.name !== row.name ||
+        e.name !== row.name ||
+        JSON.stringify(row.items) !== JSON.stringify(e.items)
+      )
+    })
+  )
+    return '员工身份或工资明细与锁定版本不一致，请重新核对'
+  return ''
+}

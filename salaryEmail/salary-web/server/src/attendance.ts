@@ -172,6 +172,7 @@ function change(p: Period, b: any): string {
       '没有有效工作日，请核对当月名单及工作日历',
     )
     const a = currentAnalysis(scope)
+    ensure(a.summary.every(s=>s.expected>0),"存在应出勤为零的员工，请核对在岗区间和工作日历")
     ensure(!a.pending, '仍有考勤异常待核对')
     ensure(b.confirmed === true, '请先核对汇总')
     p.locked = new Date().toISOString()

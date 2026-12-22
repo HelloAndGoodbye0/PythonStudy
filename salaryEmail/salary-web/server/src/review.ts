@@ -1,3 +1,4 @@
+import { batchIssue } from './payrollSource'
 import { classify, payroll } from '../../shared/payroll'
 import crypto from 'node:crypto'
 import { store } from './store'
@@ -72,6 +73,8 @@ export function review(b = store.batch) {
     if (!warn) report.ok = false
   }
   if (!b || !/^\d{4}-(0[1-9]|1[0-2])$/.test(b.month)) issue('请选择工资月份')
+  const sourceError=batchIssue()
+  if(sourceError)issue(sourceError)
   const match = directory(),
     seen = new Set<string>()
   const owners = new Map<string, Set<string>>()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{readonly?:boolean}>()
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EmployeeEditor from './EmployeeEditor.vue'
 import Icon from './Icon.vue'
@@ -131,11 +132,11 @@ function changeDepartment(target?:string){
     <div class="panel-head">
       <div><h3>员工档案</h3><small>维护员工资料及工资条接收邮箱</small></div>
       <span class="spacer"/>
-      <button class="btn" :disabled="busy" @click="manage"><Icon name="users" :size="16"/>部门管理（{{data.departments.length}}）</button>
-      <button class="btn primary" :disabled="busy||!data.departments.length" @click="edit()">＋ 新增员工</button>
+      <button v-if="!readonly" class="btn" :disabled="busy" @click="manage"><Icon name="users" :size="16"/>部门管理（{{data.departments.length}}）</button>
+      <button v-if="!readonly" class="btn primary" :disabled="busy||!data.departments.length" @click="edit()">＋ 新增员工</button>
     </div>
     <div v-if="!data.departments.length && !busy" class="guide-line">
-      <b>请先创建部门，再为员工建档。</b><button class="btn primary" @click="manage">新增部门</button>
+      <b>请先创建部门，再为员工建档。</b><button v-if="!readonly" class="btn primary" @click="manage">新增部门</button>
     </div>
     <div class="tabs" role="group" aria-label="员工状态筛选">
       <button v-for="t in tabs" :key="t.id" :aria-pressed="status===t.id" @click="status=t.id">
@@ -164,8 +165,8 @@ function changeDepartment(target?:string){
           <td class="mail">{{c.email||'—'}}</td>
           <td class="state"><span class="badge" :class="c.active?'success':'warn'">{{c.active?'在职':'已停用'}}</span></td>
           <td class="actions">
-            <button class="text-btn" :disabled="busy" @click="edit(c)">编辑</button>
-            <button class="text-btn remove" :disabled="busy" @click="askDelete(c)">删除</button>
+            <button v-if="!readonly" class="text-btn" :disabled="busy" @click="edit(c)">编辑</button>
+            <button v-if="!readonly" class="text-btn remove" :disabled="busy" @click="askDelete(c)">删除</button>
           </td>
         </tr></tbody>
       </table>

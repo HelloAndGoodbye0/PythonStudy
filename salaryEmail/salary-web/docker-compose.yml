@@ -21,6 +21,8 @@ services:
       NODE_ENV: production
       APP_ENV: production
       # 下面这些留空就用镜像里/页面「系统设置」里的值；填了就优先用这里的
+      HR_PASSWORD: "${HR_PASSWORD:-}"
+      FINANCE_PASSWORD: "${FINANCE_PASSWORD:-}"
       WEB_PASSWORD: "${WEB_PASSWORD:?请在 .env 设置 WEB_PASSWORD}"
       SESSION_SECRET: "${SESSION_SECRET:-}"
       SMTP_HOST: "${SMTP_HOST:-}"

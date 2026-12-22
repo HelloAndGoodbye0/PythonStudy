@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, req } from '../api'
-import { METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
+import { profileFor, METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
@@ -52,12 +52,7 @@ const breakdowns = computed(
 )
 
 function profileOf(contact: { id: string }) {
-  return profiles.value
-    .filter((p) => p.employeeId === contact.id)
-    .sort(
-      (a, b) =>
-        (b.updatedAt || '').localeCompare(a.updatedAt || '') || b.effectiveFrom.localeCompare(a.effectiveFrom),
-    )[0]
+  return profileFor(profiles.value,contact.id)
 }
 function deductionTotal(p: SalaryProfile) {
   return (p.deductions ?? []).reduce((n, d) => n + deductionAmountCents(p.baseCents, d), 0)
@@ -106,7 +101,9 @@ const tabs = computed(() => [
 ])
 const departments = computed(() => [...new Set(contacts.value.map((c) => c.department).filter(Boolean))])
 const summary = computed(() => attendance.value?.analysis.summary ?? [])
-const missingProfiles = computed(() => summary.value.filter((a) => !profileOf({ id: a.id } as Contact)))
+const missingProfiles = computed(() => summary.value.filter((a) => !profileFor(profiles.value,a.id,month.value)))
+const excluded=computed(()=>contacts.value.filter(c=>c.active&&!summary.value.some(a=>a.id===c.id)))
+const zeroDays=computed(()=>summary.value.filter(a=>!a.expected).map(a=>a.name))
 const totals = computed(() => ({
   people: summary.value.length,
   expected: summary.value.reduce((n, a) => n + a.expected, 0),
@@ -116,7 +113,11 @@ const totals = computed(() => ({
 const readyToGenerate = computed(() => !!month.value && !!attendance.value?.period.locked && !missingProfiles.value.length)
 
 watch([query, department, status], () => (pageNo.value = 1))
-watch(month, () => void loadAttendance())
+watch(month, () => {
+ if(run.value?.month!==month.value)run.value=null
+ adjustForm.value={employeeId:'',key:'',amount:'',reason:''}
+ void loadAttendance()
+})
 watch(contacts, (list) => { if (!newFor.value && list.length) newFor.value = list[0].id })
 
 async function loadAttendance() {
@@ -125,7 +126,10 @@ async function loadAttendance() {
     return
   }
   try {
-    attendance.value = await req<AttendanceView>('/api/attendance/' + month.value)
+    attendance.value=null
+    const target=month.value
+    const value=await req<AttendanceView>('/api/attendance/'+target)
+    if(target===month.value)attendance.value=value
   } catch {
     attendance.value = null
   }
@@ -219,7 +223,8 @@ async function generate(newVersion = false) {
   busy.value = true
   error.value = message.value = ''
   try {
-    const next = await api.generatePayroll(month.value, newVersion)
+    if(excluded.value.length&&!confirm('确认跳过以下在职员工？\n'+excluded.value.map(c=>c.empNo+' '+c.name).join('、')))return
+    const next = await api.generatePayroll(month.value, newVersion,excluded.value.map(c=>c.id))
     run.value = next
     page.value = 'generate'
     message.value = next.reused ? '已载入本月草稿，可继续核对' : `已生成 ${next.month} 第 ${next.version} 版草稿`
@@ -365,17 +370,18 @@ onMounted(load)
                   <td class="money" data-label="岗位 / 津贴">{{ money(profileOf(c)!.positionCents) }} / {{ money(profileOf(c)!.allowanceCents) }}</td>
                   <td class="money" data-label="全勤奖">{{ money(profileOf(c)!.fullAttendanceCents) }}</td>
                   <td class="money income-cell" data-label="自定义薪资" :title="incomeDetail(profileOf(c)!) || undefined">
-                    <template v-if="incomeSummary(profileOf(c)!)">
+                    <span v-if="profileOf(c)!.incomes?.some(i=>i.rate)">含比例项，算薪时计算</span>
+                    <template v-else-if="incomeSummary(profileOf(c)!)">
                       <span class="income-line">{{ incomeSummary(profileOf(c)!)!.first }}</span>
                       <span v-if="incomeSummary(profileOf(c)!)!.more" class="income-more">{{ incomeSummary(profileOf(c)!)!.more }}</span>
                     </template>
                     <span v-else class="muted">—</span>
                   </td>
                   <td class="money" data-label="固定扣款" :title="deductionDetail(profileOf(c)!) || undefined">
-                    <template v-if="deductionTotal(profileOf(c)!)">{{ money(deductionTotal(profileOf(c)!)) }}</template>
+                    <template v-if="deductionTotal(profileOf(c)!)">{{ ['daily','hourly'].includes(profileOf(c)!.method) ? '按本期核算' : money(deductionTotal(profileOf(c)!)) }}</template>
                     <span v-else class="muted">—</span>
                   </td>
-                  <td class="state" data-label="状态"><span class="badge success">已设置</span></td>
+                  <td class="state" data-label="状态"><span class="badge success">{{profileOf(c)?.effectiveFrom}} 起</span></td>
                   <td class="actions">
                     <button class="text-btn" @click="startEditor(c, 'edit')">编辑</button>
                     <button class="text-btn" @click="toggleHistory(c)">{{ historyFor === c.id ? '收起历史' : '历史' }}</button>
@@ -385,7 +391,7 @@ onMounted(load)
                 <template v-else>
                   <td colspan="6" class="unit muted">尚未设置薪资档案，点击下方按钮开始建档</td>
                   <td class="state" data-label="状态"><span class="badge warn">待设置</span></td>
-                  <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button></td>
+                  <td class="actions"><button class="text-btn" @click="startEditor(c, 'create')">设置档案</button><button class="text-btn" @click="toggleHistory(c)">历史</button></td>
                 </template>
               </tr>
               <tr v-if="historyFor === c.id" class="history">
@@ -396,6 +402,7 @@ onMounted(load)
                   <div v-for="(p, i) in profileHistory" :key="i" class="history-row">
                     <span class="badge" :class="p.updatedAt === profileOf(c)?.updatedAt ? 'success' : ''">{{ p.updatedAt === profileOf(c)?.updatedAt ? '当前' : '历史' }}</span>
                     <span>{{ p.updatedAt ? new Date(p.updatedAt).toLocaleString('zh-CN') : '—' }}</span>
+                    <span>{{p.effectiveFrom}} 生效</span><button class="text-btn" @click="startEditor(c,'edit',p)">以此记录编辑</button>
                     <span>基本工资 {{ money(p.baseCents) }} 元</span>
                     <span>岗位 {{ money(p.positionCents) }} 元</span>
                     <span>津贴 {{ money(p.allowanceCents) }} 元</span>
@@ -447,6 +454,8 @@ onMounted(load)
           以下员工缺少 {{ month }} 前生效的薪资档案，请先到「维护薪资档案」建档：
           <ul><li v-for="a in missingProfiles" :key="a.id">{{ a.name }}（{{ a.empNo }}）</li></ul>
         </div>
+        <p v-if="zeroDays.length" class="alerts">应出勤为零，请核对考勤：{{zeroDays.join('、')}}</p>
+        <p v-if="excluded.length" class="alerts">未参与算薪的在职员工（{{excluded.length}}）：{{excluded.map(c=>c.empNo+' '+c.name).join('、')}}</p>
         <div class="payroll-actions">
           <span class="mini muted" v-if="attendance?.period.locked">
             出勤 V{{ attendance.period.version }} · 锁定于 {{ attendance.period.locked ? new Date(attendance.period.locked).toLocaleString('zh-CN') : '—' }}
@@ -467,7 +476,7 @@ onMounted(load)
               <small>来源出勤 V{{ run.source.version }} · 锁定于 {{ new Date(run.source.locked).toLocaleString('zh-CN') }}</small>
             </div>
             <div class="run-actions">
-              <button v-if="run.status === 'draft'" class="btn primary" :disabled="busy" @click="lock">锁定工资条</button>
+              <span v-if="run.blocked">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy" @click="lock">锁定工资条</button>
               <button v-else class="btn primary" :disabled="busy" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
             </div>
           </div>
@@ -520,7 +529,7 @@ onMounted(load)
                         调整项：
                         <span v-for="a in row.adjustments" :key="a.key" class="adjust-item">
                           {{ a.key }} {{ yuan(a.amountCents) }} 元（{{ a.reason }}）
-                          <button v-if="run.status === 'draft'" class="text-btn remove" :disabled="busy" @click="removeAdjustment(row, a.key)">撤销</button>
+                          <span v-if="run.blocked">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="text-btn remove" :disabled="busy" @click="removeAdjustment(row, a.key)">撤销</button>
                         </span>
                       </div>
                     </td>
@@ -529,7 +538,10 @@ onMounted(load)
               </tbody>
             </table>
           </div>
-          <div v-if="run.status === 'draft'" class="card adjust-card">
+          <p v-if="run.excluded?.length">生成时未纳入：{{run.excluded.join('、')}}</p>
+          <details v-if="run.adjustmentsLog?.length" class="card"><summary>工资调整历史</summary>
+          <p v-for="(e,i) in run.adjustmentsLog" :key="i">{{new Date(e.at).toLocaleString()}} · {{e.actor}} · {{e.name}} · {{e.key}} {{money(e.beforeCents)}} → {{money(e.amountCents)}} 元 · {{e.reason}}</p></details>
+          <div v-if="!run.blocked && run.status === 'draft'" class="card adjust-card">
             <h3>财务调整项</h3>
             <div class="grid-2">
               <label class="field"><span>员工</span><select v-model="adjustForm.employeeId">
@@ -563,7 +575,7 @@ onMounted(load)
               <td class="mini muted">{{ new Date(r.lockedAt || r.updatedAt).toLocaleString('zh-CN') }}</td>
               <td class="actions">
                 <button class="text-btn" @click="openRun(r.id)">查看</button>
-                <button v-if="r.status === 'locked'" class="text-btn" @click="run = r; use()">发送</button>
+                <span v-if="r.blocked">{{r.blocked}}</span><button v-else-if="r.status === 'locked'" class="text-btn" @click="run = r; use()">发送</button>
               </td>
             </tr>
           </tbody>

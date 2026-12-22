@@ -35,7 +35,7 @@ type DeductionMode = 'fixed' | 'baseRate'
 type DeductionRow = { key: string; mode: DeductionMode; amount: string; rate: string }
 
 const incomes = ref(
-  (props.profile?.incomes || []).map((d) => ({ key: d.key, amount: yuan(d.amountCents) })),
+  (props.profile?.incomes || []).map((d) => ({ key: d.key, amount: d.rate?String(d.rate):yuan(d.amountCents),method:d.rate?'rate':d.method||'' })),
 )
 const deductions = ref<DeductionRow[]>(
   (props.profile?.deductions || []).map((d) => ({
@@ -66,6 +66,7 @@ function deductionPreview(d: DeductionRow) {
   if (d.mode !== 'baseRate') return ''
   const rate = Number(d.rate)
   if (!String(d.rate).trim() || !Number.isFinite(rate) || rate <= 0 || rate > 100) return ''
+  if(["daily","hourly"].includes(draft.value.method))return "待算薪"
   return yuan(deductionAmountCents(safeBaseCents(), { key: d.key, mode: 'baseRate', amountCents: 0, rate }))
 }
 
@@ -84,6 +85,7 @@ const errors = computed(() => {
     if (!key) out['income-key-' + i] = '请填写薪资项目名称'
     else if (builtinIncomes.includes(key)) out['income-key-' + i] = `「${key}」是固定项目，无需重复添加`
     try {
+      if(d.method==='rate' && !(Number(d.amount)>0 && Number(d.amount)<=100)) out['income-'+i]='请填写 0 到 100 之间的正比例'
       if (toCents(d.amount) < 0) out['income-' + i] = '薪资金额不能为负数'
     } catch {
       out['income-' + i] = '金额格式无效'
@@ -105,7 +107,7 @@ const errors = computed(() => {
         out['deduction-rate-' + i] = '缴纳比例最多保留两位小数'
     } else {
       try {
-        if (toCents(d.amount) < 0) out['deduction-' + i] = '扣款金额不能为负数'
+      if (toCents(d.amount) < 0) out['deduction-' + i] = '扣款金额不能为负数'
       } catch {
         out['deduction-' + i] = '金额格式无效'
       }
@@ -118,7 +120,7 @@ const errors = computed(() => {
 const issue = (key: string) => (submitted.value ? errors.value[key] : undefined)
 
 function addIncome(key = '') {
-  incomes.value.push({ key, amount: '0' })
+  incomes.value.push({ key, amount: '0',method:'' })
 }
 function removeIncome(i: number) {
   incomes.value.splice(i, 1)
@@ -144,7 +146,7 @@ async function submit() {
     ...draft.value,
     incomes: incomes.value
       .filter((d) => toCents(d.amount) > 0)
-      .map((d) => ({ key: d.key.trim(), amount: d.amount })),
+      .map((d) => d.method==='rate'?{key:d.key.trim(),rate:Number(d.amount)}:{ key: d.key.trim(), amount: d.amount,method:d.method||undefined }),
     deductions: deductions.value
       .filter((d) =>
         d.mode === 'baseRate' ? Number(d.rate) > 0 : toCents(d.amount) > 0,
@@ -174,19 +176,21 @@ onBeforeUnmount(() => modal.value?.close())
       <fieldset :disabled="busy">
         <legend>计薪方式</legend>
         <div class="fields">
+          <label><span>生效月份</span><input type="month" v-model="draft.effectiveFrom"/><small>同月保存更新该月，变更月份新增版本</small></label>
           <label><span>计薪方式</span>
             <select v-model="draft.method">
               <option v-for="(label, key) in METHODS" :key="key" :value="key">{{ label }}</option>
             </select>
           </label>
         </div>
-        <p class="hint">按出勤天数/工时折算时，只折算下方薪资项目；固定月薪的缺勤会在扣款区单独列示。</p>
+        <p class="hint" v-if="['daily','hourly'].includes(draft.method)">请填写日薪或时薪单价。岗位、津贴及跟随档案的自定义项目按月固定，比例扣款按当月计得基本工资计算。</p>
+        <p v-else class="hint">按到岗天数时，部分出勤也计一天。按工时则按实际正常分钟折算。固定月薪的缺勤会在扣款区单独列示。</p>
       </fieldset>
 
       <fieldset :disabled="busy">
         <legend>固定薪资项目（元）</legend>
         <div class="fields">
-          <label><span>基本工资</span><input v-model="draft.base" inputmode="decimal" :aria-invalid="!!issue('base')" />
+          <label><span>{{draft.method==='daily'?'日薪单价':draft.method==='hourly'?'时薪单价':'基本工资'}}</span><input v-model="draft.base"  inputmode="decimal" :aria-invalid="!!issue('base')" />
             <small v-if="issue('base')">{{ issue('base') }}</small></label>
           <label><span>岗位工资</span><input v-model="draft.position" inputmode="decimal" :aria-invalid="!!issue('position')" />
             <small v-if="issue('position')">{{ issue('position') }}</small></label>
@@ -198,6 +202,7 @@ onBeforeUnmount(() => modal.value?.close())
         <div v-for="(d, i) in incomes" :key="i" class="line-item income-row extra-income">
           <input v-model="d.key" maxlength="30" placeholder="自定义薪资项目名称" :aria-invalid="!!issue('income-key-' + i)" />
           <input v-model="d.amount" inputmode="decimal" placeholder="0.00" :aria-invalid="!!issue('income-' + i)" />
+          <select v-model="d.method" aria-label="收入折算"><option value="">跟随档案</option><option value="fixed">固定金额</option><option value="days">按到岗天数</option><option value="hours">按正常工时</option><option value="rate">计得基本工资 × %</option></select>
           <button type="button" class="text-btn remove" @click="removeIncome(i)">删除</button>
           <small v-if="issue('income-key-' + i) || issue('income-' + i)">{{ issue('income-key-' + i) || issue('income-' + i) }}</small>
         </div>
@@ -301,7 +306,7 @@ em{float:right;font-style:normal}
 .editor small.note{color:#607487}
 .hint{color:#607487;font-size:12px;margin-top:10px}
 .line-item{display:grid;gap:8px;align-items:center;margin-bottom:8px}
-.income-row{grid-template-columns:1fr 120px auto}
+.income-row{grid-template-columns:1fr 105px 130px auto}
 .deduction-row{grid-template-columns:minmax(0,1fr) 132px 104px auto}
 .extra-income{margin-top:12px}
 .line-item small{grid-column:1/-1}
@@ -315,7 +320,7 @@ footer span{margin-right:auto}
 .remove{color:#b23529}
 @media(max-width:540px){
   .fields{grid-template-columns:1fr}
-  .income-row{grid-template-columns:1fr 90px auto}
+  .income-row{grid-template-columns:1fr 90px}
   .deduction-row{grid-template-columns:1fr 96px auto}
   .deduction-row>input:first-child{grid-column:1/-1}
   header,footer,form{padding:14px 16px}

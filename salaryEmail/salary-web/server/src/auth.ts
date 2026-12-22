@@ -5,44 +5,58 @@ import { getSessionSecret, getWebPassword } from './config'
 const COOKIE = 'salary_sid'
 const MAX_AGE = 8 * 3600
 
-function sign(payload: string) {
-  return crypto.createHmac('sha256', getSessionSecret()).update(getWebPassword()).update(payload).digest('hex')
+type Role = 'admin' | 'hr' | 'finance'
+const passwords = {
+  admin: getWebPassword(),
+  hr: process.env.HR_PASSWORD?.trim() || '',
+  finance: process.env.FINANCE_PASSWORD?.trim() || '',
 }
-
-function makeToken() {
-  const exp = String(Date.now() + MAX_AGE * 1000)
-  return `${exp}.${sign(exp)}`
+if (!passwords.admin && (passwords.hr || passwords.finance)) throw Error('启用角色前请设置 WEB_PASSWORD')
+const configured = Object.values(passwords).filter(Boolean)
+if (new Set(configured).size !== configured.length) throw Error('各角色密码不能相同')
+export function passwordRole(password: string) {
+  if (!authEnabled()) return 'admin'
+  return (Object.keys(passwords) as Role[]).find((role) => {
+    const a = Buffer.from(password),
+      b = Buffer.from(passwords[role])
+    return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b)
+  })
 }
-
-function valid(token?: string) {
-  if (typeof token !== 'string') return false
-  const [exp, mac] = token.split('.')
-  if (!exp || !/^[a-f0-9]{64}$/.test(mac || '')) return false
-  if (Number(exp) < Date.now()) return false
-  const expect = sign(exp)
-  return mac.length === expect.length && crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expect))
+function sign(role: Role, exp: string) {
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(JSON.stringify([role, passwords[role], exp]))
+    .digest('hex')
 }
-
+function session(req: Request) {
+  if (!authEnabled()) return 'admin'
+  const token = req.cookies?.[COOKIE]
+  if (typeof token !== 'string') return
+  const [key, exp, mac] = token.split('.'),
+    role = key as Role
+  if (
+    !Object.hasOwn(passwords, role) ||
+    !passwords[role] ||
+    !(Number(exp) > Date.now()) ||
+    !/^[a-f0-9]{64}$/.test(mac)
+  )
+    return
+  if (crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sign(role, exp)))) return role
+}
 export function authEnabled() {
-  return !!getWebPassword()
+  return !!passwords.admin
 }
-
 export function isLoggedIn(req: Request) {
-  return valid(req.cookies?.[COOKIE])
+  return !!session(req)
 }
-
 export function verifyPassword(password: string) {
-  const expected = getWebPassword()
-  if (!expected) return true
-  const a = Buffer.from(password)
-  const b = Buffer.from(expected)
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false
-  return true
+  return passwordRole(password) === 'admin'
 }
-
 export function login(res: Response, password: string) {
-  if (!verifyPassword(password)) return false
-  res.cookie(COOKIE, makeToken(), {
+  const role = passwordRole(password),
+    exp = String(Date.now() + MAX_AGE * 1000)
+  if (!role) return false
+  res.cookie(COOKIE, [role, exp, sign(role, exp)].join('.'), {
     httpOnly: true,
     sameSite: 'strict',
     maxAge: MAX_AGE * 1000,
@@ -56,8 +70,20 @@ export function logout(res: Response) {
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  if (!authEnabled()) return next()
-  if (req.path.startsWith('/auth')) return next()
-  if (isLoggedIn(req)) return next()
-  res.status(401).json({ error: '未登录或登录已过期' })
+  const role = session(req)
+  res.locals.role = role
+  if (['/auth/state', '/auth/login', '/auth/logout'].includes(req.path)) return next()
+  if (!role) return res.status(401).json({ error: '未登录或登录已过期' })
+  if (role === 'admin') return next()
+  const attendance = req.path.startsWith('/attendance/')
+  if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()
+  if (
+    role === 'finance' &&
+    ((req.method === 'GET' && (attendance || req.path === '/contacts')) ||
+      /^\/(?:payroll|employees|reports|template-fields|check|simulate|send|test-slip|batch|reconcile|schedule|job|logs)(?:\/|$)/.test(
+        req.path,
+      ))
+  )
+    return next()
+  res.status(403).json({ error: '当前角色没有操作权限' })
 }

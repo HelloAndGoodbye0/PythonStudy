@@ -1,6 +1,6 @@
 import type { SalaryItem } from './types'
 
-export type SalaryMethod = 'fixed' | 'days' | 'hours'
+export type SalaryMethod = 'fixed' | 'days' | 'hours' | 'daily' | 'hourly'
 
 export type DeductionMode = 'fixed' | 'baseRate'
 
@@ -27,9 +27,11 @@ export function deductionAmountCents(baseCents: number, item: SalaryDeduction) {
 export interface SalaryIncomeItem {
   key: string
   amountCents: number
+  rate?: number
+  method?: SalaryMethod
 }
 
-/** 员工薪资档案：每位员工维护一份当前档案，历次修改保存在历史记录中 */
+/** 员工薪资档案：按员工和生效月份维护档案，历次修改保存在历史记录中 */
 export interface SalaryProfile {
   employeeId: string
   empNo: string
@@ -80,7 +82,16 @@ export interface PayrollRow {
   net: string
 }
 
+export interface AdjustmentEvent extends PayrollAdjustment {
+  beforeCents: number
+  at: string
+  actor: string
+  name: string
+}
 export interface PayrollRun {
+  adjustmentsLog?: AdjustmentEvent[]
+  excluded?: string[]
+  blocked?: string
   id: string
   month: string
   version: number
@@ -93,9 +104,17 @@ export interface PayrollRun {
   lockedAt?: string
 }
 
+export function profileFor(profiles: SalaryProfile[], employeeId: string, month = '9999-12') {
+  return profiles
+    .filter((p) => p.employeeId === employeeId && p.effectiveFrom <= month)
+    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]
+}
+
 export const METHODS: Record<SalaryMethod, string> = {
   fixed: '固定月薪（缺勤单独扣款）',
-  days: '按出勤天数折算',
+  days: '按到岗天数折算',
+  daily: '日薪 × 到岗天数',
+  hourly: '时薪 × 正常工时',
   hours: '按出勤工时折算',
 }
 
@@ -107,7 +126,10 @@ export function toCents(value: unknown): number {
     if (!Number.isSafeInteger(n)) throw Error('金额超出范围')
     return n
   }
-  const raw = String(value ?? '').trim().replace(/,/g, '').replace(/^[¥￥]/, '')
+  const raw = String(value ?? '')
+    .trim()
+    .replace(/,/g, '')
+    .replace(/^[¥￥]/, '')
   if (!/^-?\d+(\.\d{1,2})?$/.test(raw)) throw Error('金额格式无效，请填写最多两位小数')
   const negative = raw.startsWith('-')
   const [whole, decimal = ''] = raw.replace('-', '').split('.')
@@ -139,32 +161,62 @@ export function calculateRow(input: {
   if (!Number.isFinite(standardMinutes) || standardMinutes <= 0)
     throw Error('出勤班次的日标准工时无效，请先核对考勤设置')
 
-  const factor = (cents: number) => {
-    if (profile.method === 'fixed') return cents
-    if (profile.method === 'days') {
-      if (!attendance.expected) return 0
+  if (!Number.isInteger(attendance.expected) || attendance.expected <= 0)
+    throw Error('应出勤为零或无效，请核对在岗区间和工作日历')
+  if (
+    attendance.pending ||
+    attendance.present < 0 ||
+    attendance.present > attendance.expected ||
+    attendance.worked < 0 ||
+    attendance.absent < 0 ||
+    attendance.worked + attendance.absent > attendance.expected * standardMinutes
+  )
+    throw Error('考勤存在待核对或超出班次的数据')
+  const factor = (cents: number, method = profile.method) => {
+    if (method === 'fixed' || method === 'daily' || method === 'hourly') return cents
+    if (method === 'days') {
       return Math.round((cents * attendance.present) / attendance.expected)
     }
     const total = attendance.expected * standardMinutes
-    if (!total) return 0
     return Math.round((cents * attendance.worked) / total)
   }
 
+  const earnedBase =
+    profile.method === 'daily'
+      ? profile.baseCents * attendance.present
+      : profile.method === 'hourly'
+        ? Math.round((profile.baseCents * attendance.worked) / 60)
+        : factor(profile.baseCents)
   const income: { key: string; cents: number }[] = [
-    { key: '基本工资', cents: factor(profile.baseCents) },
+    { key: '基本工资', cents: earnedBase },
     { key: '岗位工资', cents: factor(profile.positionCents) },
     { key: '津贴', cents: factor(profile.allowanceCents) },
   ]
   const attended =
-    attendance.absent === 0 && attendance.lateCount === 0 && attendance.earlyCount === 0 && attendance.pending === 0
-  if (profile.fullAttendanceCents > 0) income.push({ key: '全勤奖', cents: attended ? profile.fullAttendanceCents : 0 })
+    attendance.present === attendance.expected &&
+    attendance.absent === 0 &&
+    attendance.lateCount === 0 &&
+    attendance.earlyCount === 0 &&
+    attendance.pending === 0
+  if (profile.fullAttendanceCents > 0)
+    income.push({ key: '全勤奖', cents: attended ? profile.fullAttendanceCents : 0 })
   for (const item of profile.incomes ?? []) {
+    if (item.rate) {
+      income.push({ key: item.key, cents: Math.round((earnedBase * Math.round(item.rate * 100)) / 10000) })
+      continue
+    }
     if (!item.key || !item.amountCents) continue
-    income.push({ key: item.key, cents: factor(item.amountCents) })
+    income.push({ key: item.key, cents: factor(item.amountCents, item.method) })
   }
 
   const deduction: { key: string; cents: number }[] = (profile.deductions ?? [])
-    .map((d) => ({ key: d.key, cents: deductionAmountCents(profile.baseCents, d) }))
+    .map((d) => ({
+      key: d.key,
+      cents: deductionAmountCents(
+        ['daily', 'hourly'].includes(profile.method) ? earnedBase : profile.baseCents,
+        d,
+      ),
+    }))
     .filter((d) => d.key && d.cents > 0)
 
   if (profile.method === 'fixed' && attendance.expected && attendance.absent > 0) {
