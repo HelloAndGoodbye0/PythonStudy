@@ -392,7 +392,7 @@ async function doLogout() {
       </template>
 
       <template v-if="stage===2&&batch">
-      <div class="guide-line" aria-live="polite">
+      <div v-if="!batch.month || dirty || missing.length || checkErrors.length || needsReview || allSent" class="guide-line" aria-live="polite">
         <div>
           <b v-if="!batch.month">请先选择工资所属月份</b>
           <b v-else-if="dirty">请保存刚才的修改，系统会重新检查工资表</b>
@@ -400,13 +400,11 @@ async function doLogout() {
           <b v-else-if="checkErrors.length">有 {{checkErrors.length}} 项问题需要修正</b>
           <b v-else-if="needsReview">请先核对上次结果未知的邮件</b>
           <b v-else-if="allSent">本期 {{employees.length}} 人的邮件均已被发件服务器接受，无需重复发送</b>
-          <b v-else>请核对 {{batch.month}} 的工资月份、人数和实发合计</b>
           <p v-if="!batch.month||dirty">所属月份以工资表为准。正常发放保留默认版本即可。</p>
           <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请到员工管理修正员工资料。</p>
           <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资管理调整档案后重新生成工资条。即使只发给部分员工，也需要整张表通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
           <p v-else-if="allSent">可前往「批次与审计」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
-          <p v-else>展开「工资对比」查看人员和金额变化。确认无误后，在下方核对收件人，默认仅勾选待发送员工。</p>
         </div>
         <button class="btn primary" v-if="!batch.month" @click="monthInput?.focus()">选择月份</button>
         <button class="btn primary" v-else-if="dirty" :disabled="preparing" @click="prepare()">保存并检查</button>

@@ -82,12 +82,6 @@ const selectedCount = computed(() => props.selected.length)
 <template>
 
   <div class="card roster" id="roster">
-    <div class="guide-line">
-      <div><b>核对收件人</b>
-      <p>首次载入默认勾选待发送员工。只发给少数人时，请先清空选择。更改筛选会清空选择，全选包含当前列表中失败的员工。</p>
-      <p>想先看工资条？点击员工右侧的「预览 / 测试」。</p></div>
-      <button v-if="pending.length && !pending.every(e=>selectedSet.has(e.id))" class="btn" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送（{{pending.length}} 人）</button>
-    </div>
     <div class="panel-head">
       <h3>选择员工 <span class="count">{{filtered.length}}</span></h3>
       <span class="mini muted" aria-live="polite">{{nextHint}}</span>
@@ -110,6 +104,7 @@ const selectedCount = computed(() => props.selected.length)
         <option value="failed">发送失败</option>
         <option value="invalid">邮箱待处理</option>
       </select>
+      <button v-if="pending.length && !pending.every(e=>selectedSet.has(e.id))" class="btn sm" :class="{primary:!selectedCount}" @click="pickBy(e=>e.valid&&!e.lastStatus)">选中待发送（{{pending.length}} 人）</button>
       <button v-if="filtered.some(e=>e.lastStatus==='failed')" class="btn sm" @click="pickBy((e) => e.lastStatus === 'failed')">选中失败</button>
 
       <button v-if="selectedCount" class="btn sm" @click="setSelected([])">清空选择</button>
