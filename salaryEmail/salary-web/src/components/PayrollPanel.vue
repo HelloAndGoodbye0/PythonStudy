@@ -22,8 +22,9 @@ const profiles = ref<SalaryProfile[]>([])
 const contacts = ref<Contact[]>([])
 const months = ref<string[]>([])
 const runs = ref<PayrollRun[]>([])
-const props=defineProps<{initialMonth?:string;target?:string}>()
-const page=ref<Page>(props.target?'profiles':'generate')
+const props=defineProps<{initialMonth?:string;target?:string;onlyProfiles?:boolean}>()
+const page=ref<Page>(props.onlyProfiles||props.target?'profiles':'generate')
+watch(()=>props.onlyProfiles,(value)=>{if(value)page.value='profiles'})
 const month = ref('')
 const run = ref<PayrollRun | null>(null)
 const attendance = ref<AttendanceView | null>(null)
@@ -369,8 +370,8 @@ onMounted(async()=>{
   <section class="card directory payroll">
     <div class="panel-head">
       <div>
-        <h3>薪资管理</h3>
-        <small>{{month}} · 锁定考勤后核算工资，核对并锁定工资条后即可发送</small>
+        <h3>{{onlyProfiles?'薪资档案':'薪资管理'}}</h3>
+        <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:`${month} · 锁定考勤后核算工资，核对并锁定工资条后即可发送`}}</small>
       </div>
       <span class="spacer" />
       <button class="btn sm" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
@@ -384,8 +385,8 @@ onMounted(async()=>{
       </template>
     </div>
 
-    <div class="tabs main-tabs" role="tablist" aria-label="薪资管理子导航">
-      <button v-for="(label, id) in { generate:'月度工资核算', profiles:'薪资档案', insurance:'公司扣款设置', history:'工资记录' } as const"
+    <div v-if="!onlyProfiles" class="tabs main-tabs" role="tablist" aria-label="薪资管理子导航">
+      <button v-for="(label, id) in { generate:'月度工资核算', insurance:'公司扣款设置', history:'工资记录' } as const"
         :key="id" role="tab" :aria-selected="page===id" :aria-pressed="page === id" @click="page = id">{{ label }}</button>
     </div>
 

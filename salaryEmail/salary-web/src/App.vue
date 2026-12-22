@@ -34,8 +34,10 @@ function assist(id:'contacts'|'settings'){
 const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
 const guided=ref(false)
 const profileTarget=ref('')
+const contactsPage=ref<'employees'|'salary'>('employees')
 function openProfile(id:string){
-  navigate('payroll')
+  navigate('contacts')
+  contactsPage.value='salary'
   profileTarget.value=id
 }
 const targetRun=ref('')
@@ -143,6 +145,7 @@ function navigate(id:Tab){
   guided.value=false
   targetRun.value=''
   profileTarget.value=''
+  contactsPage.value='employees'
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   if(role.value!=='admin' && ['settings','history'].includes(id)){notify('请联系管理员处理','err');return}
   tab.value=id
@@ -360,6 +363,10 @@ async function doLogout() {
           <Icon :name="page.id" :size="16"/>{{page.title}}
         </button>
       </nav>
+      <nav v-if="currentSection==='contacts' && role!=='hr'" class="payroll-nav" aria-label="员工管理子导航">
+        <button :aria-current="contactsPage==='employees'?'page':undefined" @click="contactsPage='employees'"><Icon name="users" :size="16"/>员工档案</button>
+        <button :aria-current="contactsPage==='salary'?'page':undefined" @click="contactsPage='salary'"><Icon name="wallet" :size="16"/>薪资档案</button>
+      </nav>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
       <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资发送'}}</b>
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
@@ -475,8 +482,11 @@ async function doLogout() {
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <LogPanel v-else-if="tab === 'logs'" :batch-id="batch?.id" @retry="retry" :logs="logs" @refresh="loadLogs" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
-    <PayrollPanel :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
-    <ContactsPanel :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" v-else-if="tab === 'contacts'" @changed="role!=='hr' && loadEmployees()"  />
+    <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
+    <template v-else-if="tab === 'contacts'">
+      <ContactsPanel v-if="contactsPage==='employees'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
+      <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />
+    </template>
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"
