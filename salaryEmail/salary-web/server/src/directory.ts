@@ -1,7 +1,7 @@
 import type { Express } from 'express'
 import type { ContactInput, Directory } from '../../shared/types'
 import { store } from './store'
-import { authEnabled, employeeVerifier } from './auth'
+import { authEnabled, employeeVerifier, isManagementUsername } from './auth'
 import { loadSettings } from './config'
 import { resolveEmails, EMAIL_RE } from './review'
 
@@ -39,9 +39,11 @@ export function registerDirectory(app: Express) {
     if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护员工登录账号' })
     const employee = store.contacts.find(c => c.id === req.params.id)
     if (!employee) return res.status(404).json({ error: '员工不存在' })
+    const username = store.leaveLoginName(employee.id) || employee.empNo
     res.json({
       enabled: !!store.leaveAccount(employee.id),
-      username: store.leaveLoginName(employee.id) || employee.empNo,
+      username,
+      signInAlias: isManagementUsername(username) ? 'employee:' + username : undefined,
       available: authEnabled() && employee.active,
     })
   })
@@ -57,6 +59,9 @@ export function registerDirectory(app: Express) {
     const username = field(req.body?.username, '登录账号', 40)
     const useEmpNo = username.toLowerCase() === employee.empNo.toLowerCase()
     if (!useEmpNo && !/^[a-zA-Z0-9_.@-]+$/.test(username)) throw Error('自定义账号只支持英文字母、数字及 . _ @ -')
+    const previousName = store.leaveLoginName(employee.id) || employee.empNo
+    if (isManagementUsername(username) && (!store.leaveAccount(employee.id) || username.toLowerCase() !== previousName.toLowerCase()))
+      throw Error('admin、hr、finance 是管理账号，请为员工设置其他登录账号')
     const owner = store.leaveLoginOwner(username)
     if (owner && owner !== employee.id || store.contacts.some(c => c.id !== employee.id && c.empNo.toLowerCase() === username.toLowerCase()))
       throw Error('登录账号已被使用')

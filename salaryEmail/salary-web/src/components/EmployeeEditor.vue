@@ -7,7 +7,7 @@ import Icon from './Icon.vue'
 const person = defineModel<Contact>({required:true})
 const props = defineProps<{ canPay?:boolean; canManageLogin?:boolean; directory:Directory; busy:boolean; error:string }>()
 const emit = defineEmits<{save:[continuePay:boolean]; cancel:[]; 'clear-error':[]}>()
-type LoginSettings = { enabled: boolean; username: string; available: boolean }
+type LoginSettings = { enabled: boolean; username: string; available: boolean; signInAlias?: string }
 const login = ref<LoginSettings>()
 const loginPassword = ref('')
 const loginBusy = ref(false)
@@ -166,6 +166,7 @@ onBeforeUnmount(()=>modal.value?.close())
           <button v-if="login.enabled" type="button" class="text-btn" :disabled="loginBusy" @click="saveAccount(true)">停用账号</button>
         </div>
       </fieldset>
+      <small v-if="login?.enabled && login.signInAlias" class="muted">当前账号与管理账号同名，请用 {{login.signInAlias}} 登录，或修改登录账号。</small>
       <small v-if="login && !login.available" class="muted">启用系统登录后，可为在职员工设置个人账号。</small>
       <p v-if="loginError" class="alerts" role="alert">{{loginError}}</p>
       <p v-if="loginNotice" class="notice" role="status">{{loginNotice}}</p>

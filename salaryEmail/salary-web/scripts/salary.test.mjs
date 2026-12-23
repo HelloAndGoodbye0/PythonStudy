@@ -89,7 +89,7 @@ async function approve() {
 const pay = '姓名,工号,邮箱,实发工资\n甲,001,a@example.org,1000'
 test('production login and migration', async () => {
   await call('employees', undefined, 401)
-  await call('auth/login', { password: 'test-secret' })
+  await call('auth/login', { username:'admin', password: 'test-secret' })
   assert.equal(store.schedule.enabled, false)
   assert.equal(store.logs[0].period, '2026-01/月度工资/1')
   assert.ok(existsSync(join(dir, 'db.json')))
@@ -932,7 +932,7 @@ test('精确请假时间按工作时段计算，保留其余工时，并兼容�
 })
 
 test('login throttling and invalid certificate setting protection',async()=>{
-  for(let i=0;i<5;i++) assert.equal((await call('auth/login',{password:'wrong'})).ok,false)
-  await call('auth/login',{password:'wrong'},400)
+  for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
+  await call('auth/login',{username:'admin',password:'wrong'},400)
   await call('settings',{allowInsecureTLS:true,password:'wrong'},400,'PUT')
 })

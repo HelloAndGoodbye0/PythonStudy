@@ -20,7 +20,7 @@ import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
 import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
 import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
-import { employeeLogin, passwordRole, verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
+import { verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
   Employee,
   EmployeeSummary,
@@ -211,12 +211,12 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
 // ------------------------------------------------------------------ 路由
 
 const attempts = new Map<string, { count: number; until: number }>()
-function checkPassword(req: Request, password: string, signingIn=false, authenticate?: () => boolean) {
+function checkPassword(req: Request, authenticate: () => boolean) {
   const ip = req.ip || 'local'
   const old = attempts.get(ip)
   const entry = old && old.until > Date.now() ? old : { count: 0, until: Date.now() + 15 * 60000 }
   if (entry.count >= 5) throw Error('验证失败次数过多，请 15 分钟后再试')
-  if (authenticate ? authenticate() : signingIn ? passwordRole(password) : verifyPassword(password)) {
+  if (authenticate()) {
     attempts.delete(ip)
     return true
   }
@@ -256,12 +256,10 @@ app.get('/api/auth/state', (req, res) =>
 
 app.post('/api/auth/login', (req, res) => {
   const pwd = String(req.body?.password ?? '')
-  const empNo = String(req.body?.username ?? req.body?.empNo ?? '').trim()
-  const ok = empNo
-    ? checkPassword(req, pwd, true, () => employeeLogin(res, empNo, pwd))
-    : checkPassword(req, pwd, true) && login(res, pwd)
+  const username = String(req.body?.username ?? req.body?.empNo ?? '').trim()
+  const ok = checkPassword(req, () => login(res, username, pwd))
   if (!ok) store.audit(req.ip || 'local', '登录失败')
-  res.json(ok ? { ok: true } : { ok: false, error: '工号或密码不正确' })
+  res.json(ok ? { ok: true } : { ok: false, error: '账号或密码不正确' })
 })
 
 app.post('/api/auth/logout', (_req, res) => {
@@ -321,7 +319,7 @@ app.put('/api/settings', (req, res) => {
       next.smtpPort !== cur.smtpPort ||
       next.secure !== cur.secure ||
       next.allowInsecureTLS !== cur.allowInsecureTLS) &&
-    !checkPassword(req, String(body.password || ''))
+    !checkPassword(req, () => verifyPassword(String(body.password || '')))
   )
     throw Error('修改密送或服务器需验证登录密码')
   if (!Number.isInteger(next.retry) || !Number.isFinite(next.delayMs)) throw Error('发送参数无效')

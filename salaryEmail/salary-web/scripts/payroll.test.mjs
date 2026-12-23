@@ -50,7 +50,9 @@ async function call(path, body, status = 200, method = body ? 'POST' : 'GET') {
 }
 
 test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async () => {
-  await call('auth/login', { password: 'payroll-secret' })
+  assert.equal((await call('auth/login', { password: 'payroll-secret' })).ok, false)
+  assert.equal((await call('auth/login', { username:'hr', password: 'payroll-secret' })).ok, false)
+  await call('auth/login', { username:'admin', password: 'payroll-secret' })
 
   const directory = await call('contacts')
   const withDepartment = await call('departments', { revision: directory.revision, name: '技术部' })
@@ -506,7 +508,7 @@ test('制度示例：迟到 64 分钟按分段费率加次数条款共扣 430 �
 })
 
 test('考勤扣款规则随锁定快照进入工资条', async () => {
-  await call('auth/login', { password: 'payroll-secret' })
+  await call('auth/login', { username:'admin', password: 'payroll-secret' })
   const { normalizePenaltyRules } = await import('../shared/attendancePenalty.ts')
   const contacts = (await call('contacts')).contacts
   const person = contacts.find((c) => c.empNo === 'P001')
@@ -562,7 +564,7 @@ test('考勤扣款规则随锁定快照进入工资条', async () => {
 })
 
 test('考勤扣款规则为公司统一配置，新月份自动沿用', async () => {
-  await call('auth/login', { password: 'payroll-secret' })
+  await call('auth/login', { username:'admin', password: 'payroll-secret' })
   const first = await call('attendance/2027-02')
   const second = await call('attendance/2027-03')
   assert.equal(second.period.penaltyRules.revision, first.period.penaltyRules.revision)
@@ -584,7 +586,7 @@ test('考勤扣款规则为公司统一配置，新月份自动沿用', async ()
 })
 
 test('角色限制在服务端执行', async () => {
-  await call('auth/login', { password: 'hr-test' })
+  await call('auth/login', { username:'hr', password: 'hr-test' })
   assert.equal((await call('auth/state')).role, 'hr')
   await call('contacts')
   await call('payroll/runs', undefined, 403)
@@ -594,7 +596,7 @@ test('角色限制在服务端执行', async () => {
   await call('history', undefined, 403)
   await call('history/unknown', undefined, 403)
   await call('settings', undefined, 403)
-  await call('auth/login', { password: 'finance-test' })
+  await call('auth/login', { username:'finance', password: 'finance-test' })
   await call('payroll/runs')
   await call('contacts', {}, 403)
   await call('attendance/2026-11', {}, 403)
@@ -606,7 +608,7 @@ test('角色限制在服务端执行', async () => {
 })
 
 test('未参与算薪名单需确认，锁定前再次核对', async () => {
-  await call('auth/login', { password: 'payroll-secret' })
+  await call('auth/login', { username:'admin', password: 'payroll-secret' })
   const dir = await call('contacts')
   const added = await call('contacts', {
     revision: dir.revision,
@@ -665,7 +667,7 @@ test('公司社保按月继承，个人按险种例外，旧扣款不重复，�
   await call('payroll/runs/'+next.id+'/lock',{})
   await call(endpoint,{month,rules:[]})
   assert.deepEqual(fees(await call('payroll/runs/'+next.id)),fees(next))
-  await call('auth/login',{password:'hr-test'})
+  await call('auth/login',{username:'hr',password:'hr-test'})
   await call(endpoint,undefined,403)
 })
 

@@ -16,13 +16,17 @@ const passwords = {
 if (!passwords.admin && (passwords.hr || passwords.finance)) throw Error('启用角色前请设置 WEB_PASSWORD')
 const configured = Object.values(passwords).filter(Boolean)
 if (new Set(configured).size !== configured.length) throw Error('各角色密码不能相同')
-export function passwordRole(password: string) {
-  if (!authEnabled()) return 'admin'
-  return (Object.keys(passwords) as Role[]).find((role) => {
-    const a = Buffer.from(password),
-      b = Buffer.from(passwords[role])
-    return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b)
-  })
+function managementRole(username: string): Role | undefined {
+  const name = username.toLowerCase()
+  return Object.hasOwn(passwords, name) ? name as Role : undefined
+}
+export function isManagementUsername(username: string) {
+  return managementRole(username) !== undefined
+}
+function matchesPassword(role: Role, password: string) {
+  const expected = Buffer.from(passwords[role])
+  const provided = Buffer.from(password)
+  return expected.length > 0 && provided.length === expected.length && crypto.timingSafeEqual(provided, expected)
 }
 function sign(role: Role, exp: string) {
   return crypto
@@ -40,7 +44,7 @@ export function employeeVerifier(password: string) {
   const salt = crypto.randomBytes(16).toString('hex')
   return salt + ':' + crypto.scryptSync(password, salt, 32).toString('hex')
 }
-export function employeeLogin(res: Response, empNo: string, password: string) {
+function employeeLogin(res: Response, empNo: string, password: string) {
   if (!authEnabled() || password.length > 128) return false
   const accountId = store.leaveLoginOwner(empNo)
   const person = store.contacts.find(c => c.active && (accountId
@@ -85,12 +89,18 @@ export function isLoggedIn(req: Request) {
   return !!session(req)
 }
 export function verifyPassword(password: string) {
-  return passwordRole(password) === 'admin'
+  return !authEnabled() || matchesPassword('admin', password)
 }
-export function login(res: Response, password: string) {
-  const role = passwordRole(password),
-    exp = String(Date.now() + MAX_AGE * 1000)
-  if (!role) return false
+export function login(res: Response, username: string, password: string) {
+  if (!username || !password || username.length > 49) return false
+  const role = managementRole(username)
+  if (!role) {
+    // Keep employee accounts that predate the reserved management names reachable.
+    const fallback = /^employee:(admin|hr|finance)$/i.exec(username)
+    return employeeLogin(res, fallback?.[1] ?? username, password)
+  }
+  if (!matchesPassword(role, password)) return false
+  const exp = String(Date.now() + MAX_AGE * 1000)
   setCookie(res, [role, exp, sign(role, exp)].join('.'))
   return true
 }
