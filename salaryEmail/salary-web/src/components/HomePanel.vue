@@ -3,7 +3,7 @@ import { computed, watch, ref } from 'vue'
 import { api, req } from '../api'
 import type { View } from '../../shared/attendance'
 import { profileFor, type PayrollRun, type SalaryProfile } from '../../shared/salary'
-import type { LeaveList, LeaveRequest } from '../../shared/leave'
+import type { AnnualQuotaSummary, LeaveList, LeaveRequest } from '../../shared/leave'
 import type { Directory } from '../../shared/types'
 import Icon from './Icon.vue'
 
@@ -21,6 +21,7 @@ type TodayInfo = {
 const employeeMonths = ref<string[]>([])
 const todayInfo = ref<TodayInfo>()
 const myRequests = ref<LeaveRequest[]>([])
+const annualQuota = ref<AnnualQuotaSummary | null>(null)
 const now = new Date(Date.now() + 8 * 3600000)
 const today = now.toISOString().slice(0, 10)
 const greeting = computed(() => {
@@ -56,13 +57,15 @@ async function loadEmployee() {
   loading.value = true
   error.value = ''
   try {
-    const [m, r] = await Promise.all([
+    const [m, r, q] = await Promise.all([
       req<{ months: string[]; today: TodayInfo }>('/api/leave/my-attendance'),
       req<{ requests: LeaveRequest[] }>('/api/leave/requests'),
+      req<{ year: string; mine: AnnualQuotaSummary | null }>('/api/leave/quota'),
     ])
     employeeMonths.value = m.months
     todayInfo.value = m.today
     myRequests.value = r.requests.filter(item => item.employeeId === props.employeeId)
+    annualQuota.value = q.mine
   } catch (e: any) {
     error.value = e.message || '读取个人数据失败，请刷新重试'
   } finally {
@@ -275,6 +278,14 @@ function openTask(task: ManagerTask) {
         <button class="btn primary" @click="emit('navigate', 'leave')">
           {{ pendingCount || cancelPendingCount ? '查看请假进度' : '提交请假申请' }} →
         </button>
+      </div>
+      <div v-if="annualQuota" class="quota-card">
+        <div>
+          <small>{{ annualQuota.year }} 年度年假额度</small>
+          <h3>剩余 {{ annualQuota.remainingDays }} 天 <span>/ 额度 {{ annualQuota.days }} 天</span></h3>
+          <p>已用 {{ annualQuota.usedDays }} 天 · {{ annualQuota.hoursPerDay }} 小时/天 · 自然年 1–12 月计算，次年 1 月重置</p>
+        </div>
+        <button class="btn" @click="emit('navigate', 'leave')">查看 / 提交年假 →</button>
       </div>
       <h3 class="emp-title">待办与进度</h3>
       <div class="todo-list">
@@ -506,6 +517,32 @@ p {
   font-size: 13px;
   color: #536979;
   margin: 0;
+}
+.quota-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: white;
+  border: 1px solid var(--border);
+  border-left: 3px solid #0f8b76;
+  border-radius: 14px;
+  padding: 16px 20px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.quota-card small {
+  color: #057364;
+  font-weight: 600;
+}
+.quota-card h3 {
+  font-size: 20px;
+  margin: 4px 0;
+}
+.quota-card h3 span {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 400;
 }
 .emp-title {
   margin: 22px 0 10px;

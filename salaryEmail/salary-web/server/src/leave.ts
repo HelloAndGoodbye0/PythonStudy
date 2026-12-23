@@ -276,7 +276,6 @@ export function registerLeave(app: Express) {
       request.status = 'withdrawn'
       label = '撤回申请'
     } else if (owner && action === 'requestCancel' && request.status === 'approved') {
-      ensure(note, '请填写撤销事由')
       request.status = 'cancel_pending'
       label = '申请撤销'
     } else if (reviewer && (action === 'approve' || action === 'reject') &&

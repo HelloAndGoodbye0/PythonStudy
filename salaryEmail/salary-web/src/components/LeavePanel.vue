@@ -104,6 +104,9 @@ function updateRequest() {
       <button v-for="tab in tabs" :key="tab.id" :aria-current="page===tab.id?'page':undefined"
         :disabled="busy" @click="page=tab.id;decision=undefined;error=notice=''">{{ tab.name }}</button>
     </nav>
+    <p v-if="data.annualQuota && (employeeId || page==='apply' || page==='mine')" class="setup-note">
+      {{ data.annualQuota.year }} 年度年假额度 {{ data.annualQuota.days }} 天，已用 {{ data.annualQuota.usedDays }} 天，剩余 {{ data.annualQuota.remainingDays }} 天（{{ data.annualQuota.hoursPerDay }} 小时/天；次年 1 月重置）。
+    </p>
     <p v-if="data.isBackupApprover && (page==='review'||page==='all')" class="setup-note">
       备用审批人：仅在部门负责人本人请假，或负责人未设置 / 停用 / 未开通账号时参与审批。
     </p>
@@ -119,9 +122,6 @@ function updateRequest() {
               <select v-model="form.type"><option v-for="type in leaveTypes" :key="type">{{ type }}</option></select>
             </label>
           </div>
-          <p v-if="data.annualQuota && form.type==='年假'" class="setup-note">
-            {{ data.annualQuota.year }} 年度年假额度 {{ data.annualQuota.days }} 天，已用 {{ data.annualQuota.usedDays }} 天，剩余 {{ data.annualQuota.remainingDays }} 天（{{ data.annualQuota.hoursPerDay }} 小时/天；次年 1 月重置）。
-          </p>
           <div class="time-range">
             <fieldset class="time-group">
               <legend>开始</legend>
@@ -194,7 +194,7 @@ function updateRequest() {
             <button v-if="r.employeeId===employeeId && r.status==='approved'" class="btn" :disabled="busy" @click="decision={id:r.id,action:'requestCancel',label:'申请撤销',note:''}">申请撤销</button>
           </div>
           <form v-else @submit.prevent="updateRequest">
-            <label v-if="decision.action!=='withdraw'" class="field">处理意见<textarea v-model.trim="decision.note" rows="2" maxlength="400" :required="['reject','requestCancel'].includes(decision.action)"/></label>
+            <label v-if="decision.action!=='withdraw'" class="field">{{ decision.action==='requestCancel' ? '撤销事由（选填）' : '处理意见' }}<textarea v-model.trim="decision.note" rows="2" maxlength="400" :required="decision.action==='reject'"/></label>
             <div class="toolbar"><button class="btn primary" :disabled="busy">确认{{ decision.label }}</button>
               <button type="button" class="btn" :disabled="busy" @click="decision=undefined">取消</button></div>
           </form>
