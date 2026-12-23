@@ -552,12 +552,15 @@ nav button:disabled{cursor:default;opacity:.65}
 .payroll-nav [aria-current=page]{background:#e1f5f0;color:#076e60;font-weight:650}
 @media(max-width:560px){
   .layout{flex-direction:column}
-  .sidebar{width:100%;height:auto;position:static;flex-direction:row;align-items:center;gap:12px;padding:10px 14px;border-right:0;border-bottom:1px solid var(--border)}
-  .sidebar .brand{padding:0}
-  .sidebar nav{margin:0;flex-direction:row;gap:6px;overflow-x:auto}
-  .sidebar nav button{width:auto;height:40px;padding:0 12px;flex:1 0 auto;justify-content:center}
+  .sidebar{width:100%;height:auto;position:static;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"brand account" "nav nav";align-items:center;gap:10px 12px;padding:10px 12px;border-right:0;border-bottom:1px solid var(--border)}
+  .sidebar .brand{grid-area:brand;padding:0;font-size:19px}
+  .sidebar .brand img{width:30px;height:30px}
+  .sidebar nav{grid-area:nav;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;overflow:visible}
+  .sidebar nav button{width:auto;height:40px;padding:0 6px;flex:none;justify-content:center;gap:6px;font-size:13px}
   .sidebar nav .active:after{inset:auto 0 0;width:auto;height:3px}
-  .sidebar .account{margin-left:auto;padding:0;border-top:0;flex-direction:row;align-items:center;gap:10px}
+  .sidebar .account{grid-area:account;margin:0;padding:0;border-top:0;flex-direction:row;align-items:center;justify-content:flex-end;min-width:0;gap:8px}
+  .sidebar .account .text-btn{font-size:12px}
+  .sidebar .account-name{max-width:5em}
   main.shell{padding:18px 14px 50px}
 }
 @media(max-width:760px){
