@@ -134,7 +134,7 @@ export interface PayrollRun {
   month: string
   version: number
   status: 'draft' | 'locked'
-  source: { month: string; version: number; locked: string }
+  source: { month: string; version: number; locked: string; contentHash?: string }
   standardMinutes: number
   rows: PayrollRow[]
   createdAt: string

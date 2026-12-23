@@ -728,9 +728,9 @@ test('补签次数限制和请假记录可通过考勤接口维护', async () =>
 test('锁定月份仍可保存扣款规则，其他考勤规则仍被拦截',async()=>{
   const path='attendance/2024-06'
   const bytes=new Blob(['工号,日期,上班时间,下班时间\n001,2024-06-03,09:00,18:00'])
-  async function file(version,token){
+  async function file(version,token,content=bytes){
     const fd=new FormData()
-    fd.append('file',bytes,'attendance.csv')
+    fd.append('file',content,'attendance.csv')
     fd.append('version',String(version))
     if(token)fd.append('token',token)
     return call(path+'/import',fd)
@@ -742,6 +742,39 @@ test('锁定月份仍可保存扣款规则，其他考勤规则仍被拦截',asy
   v=await call(path,{version:v.period.version,action:'range',person,from:'2024-06-03',to:'2024-06-03'})
   v=await call(path,{version:v.period.version,action:'lock',confirmed:true})
   assert.ok(v.period.locked)
+  const first=v.period
+  const {sameAttendance}=await import('../server/src/payrollSource.ts')
+  const run={month:first.month,source:{month:first.month,version:first.version,locked:first.locked,contentHash:first.contentHash}}
+  assert.match(first.contentHash,/^[0-9a-f]{64}$/)
+  const act=async(action,body={})=>{
+    v=await call(path,{action,version:v.period.version,revision:v.period.revision,...body})
+  }
+  await act('unlock',{reason:'原表复核'})
+  assert.equal(sameAttendance(run,v.period),false)
+  const again=await file(v.period.version)
+  v=await file(v.period.version,again.token)
+  await act('lock',{confirmed:true})
+  assert.equal(v.period.version,first.version)
+  assert.equal(v.period.contentHash,first.contentHash)
+  assert.notEqual(v.period.revision,first.revision)
+  assert.equal(sameAttendance(run,{...v.period,snapshot:v.analysis}),true)
+  await call(path,{action:'unlock',reason:'过期页面',version:first.version,revision:first.revision},400)
+  await act('unlock',{reason:'调整班次'})
+  await act('settings',{rules:{...first.rules,grace:first.rules.grace+1},calendar:{}})
+  await act('lock',{confirmed:true})
+  assert.equal(v.period.version,first.version+1)
+  assert.equal(sameAttendance(run,{...v.period,snapshot:v.analysis}),false)
+  await act('unlock',{reason:'还原班次'})
+  await act('settings',{rules:first.rules,calendar:{}})
+  await act('lock',{confirmed:true})
+  assert.equal(v.period.version,first.version)
+  await act('unlock',{reason:'更正打卡'})
+  const changed=new Blob(['工号,日期,上班时间,下班时间\n001,2024-06-03,08:50,18:00'])
+  const replacement=await file(v.period.version,undefined,changed)
+  v=await file(v.period.version,replacement.token,changed)
+  await act('lock',{confirmed:true})
+  assert.equal(v.period.version,first.version+2)
+  assert.notEqual(v.period.contentHash,first.contentHash)
   const rules={items:[{key:'迟到扣款',enabled:true,basis:'lateCount',free:1,step:1,amountCents:2000,capCents:3000}]}
   const saved=await call(path,{version:v.period.version,action:'penaltyRules',rules})
   assert.equal(saved.period.version,v.period.version)

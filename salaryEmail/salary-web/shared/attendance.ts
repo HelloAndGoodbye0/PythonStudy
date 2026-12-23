@@ -73,6 +73,9 @@ export type Period = {
   resolutions: Resolution[]
   events: { time: string; action: string }[]
   version: number
+  revision?: string
+  contentHash?: string
+  versions?: Record<string, { version: number; firstLocked: string }>
   locked?: string
   snapshot?: Analysis
 }

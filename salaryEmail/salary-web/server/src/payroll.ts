@@ -1,5 +1,5 @@
 import { payrollWorkbook } from './payrollWorkbook'
-import { sourceIssue } from './payrollSource'
+import { sameAttendance, sourceIssue } from './payrollSource'
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
@@ -247,7 +247,7 @@ export function registerPayroll(app: Express) {
       draft.penaltyRules = penaltyRules
       draft.excluded = excludedNames
       draft.rows = rows
-      draft.source = { month, version: period.version, locked: period.locked! }
+      draft.source = { month, version: period.version, locked: period.locked!, contentHash: period.contentHash }
       draft.standardMinutes = standard
       draft.updatedAt = now()
       store.savePayrollRun(draft)
@@ -261,7 +261,7 @@ export function registerPayroll(app: Express) {
       insurancePolicy,
       penaltyRules,
       status: 'draft',
-      source: { month, version: period.version, locked: period.locked! },
+      source: { month, version: period.version, locked: period.locked!, contentHash: period.contentHash },
       standardMinutes: standard,
       rows,
       createdAt: now(),
@@ -361,7 +361,7 @@ export function registerPayroll(app: Express) {
     ensure(run.status === 'draft', '工资条已锁定')
     const period = store.attendance(run.month)
     ensure(
-      period?.locked && period.version === run.source.version && period.locked === run.source.locked,
+      sameAttendance(run, period),
       '出勤数据已变化，请重新生成工资条',
     )
     ensure(run.rows.length > 0, '工资条没有员工')

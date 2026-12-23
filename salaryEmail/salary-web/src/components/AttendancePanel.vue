@@ -140,7 +140,7 @@ async function save(body: Record<string, unknown>,advance=false) {
   try {
     const value = await req<View>(url.value, {
       method: 'POST',
-      body: JSON.stringify({ ...body, version: p.value.version }),
+      body: JSON.stringify({ ...body, version: p.value.version, revision: p.value.revision ?? null }),
     })
     apply(value)
     dialog.value?.close()
@@ -686,7 +686,7 @@ const guidance = computed(() => {
           <h3>{{ heading }} · {{ month }}</h3>
           <div v-if="action === 'lock'">
             <p>{{ p.people.length }} 名员工 · {{ validPunches }} 条有效打卡 · {{ a.pending }} 项待核对</p>
-            <p>请确认已核实当月名单、工作日历和考勤汇总。锁定后可生成工资条，修改考勤需先解锁。</p>
+            <p>请确认已核实当月名单、工作日历和考勤汇总。锁定后可生成工资条，重新锁定时，考勤内容相同会沿用原版本。</p>
           </div>
           <div v-else class="inputs">
             <label class="wide" v-if="action === 'punch' || action === 'leave'"
@@ -746,7 +746,7 @@ const guidance = computed(() => {
               </div>
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
-              解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。修正后请重新锁定考勤并重新算薪。已发送邮件不会撤回。
+              解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。重新锁定后，考勤内容相同可沿用原工资条，内容变化需重新核算。已发送邮件不会撤回。
             </p>
             <p v-if="action === 'leaveRemove'" class="alerts wide">
               删除该请假记录后，本月全勤奖判断会立即重算。

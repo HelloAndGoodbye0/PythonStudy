@@ -358,7 +358,7 @@ async function doLogout() {
         </button>
       </nav>
       <nav v-if="currentSection==='contacts' && role!=='hr'" class="payroll-nav" aria-label="员工管理子导航">
-        <button :aria-current="contactsPage==='employees'?'page':undefined" @click="contactsPage='employees'"><Icon name="users" :size="16"/>员工档案</button>
+        <button :aria-current="contactsPage==='employees'?'page':undefined" @click="contactsPage='employees';profileTarget=''"><Icon name="users" :size="16"/>员工档案</button>
         <button :aria-current="contactsPage==='salary'?'page':undefined" @click="contactsPage='salary'"><Icon name="wallet" :size="16"/>薪资档案</button>
       </nav>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
@@ -470,7 +470,7 @@ async function doLogout() {
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
-      <ContactsPanel v-if="contactsPage==='employees'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
+      <ContactsPanel v-if="contactsPage==='employees'||role==='hr'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
       <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />
     </template>
     <SettingsPanel

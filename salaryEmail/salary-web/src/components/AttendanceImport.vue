@@ -74,6 +74,7 @@ async function read(commit = false) {
     fd.append('file', file.value)
     for (const [k, v] of Object.entries({
       version: props.period.version,
+      revision: props.period.revision ?? '',
       line: line.value,
       sheet: sheet.value,
       format: format.value,

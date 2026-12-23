@@ -148,6 +148,7 @@ watch([query, department, status], () => (pageNo.value = 1))
 watch(month, () => {
  pageNo.value=1
  if(month.value)emit('month',month.value)
+ if(props.onlyProfiles)return
  if(run.value?.month!==month.value)run.value=latestRun()
  adjustForm.value={employeeId:'',key:'',amount:'',reason:''}
  void loadAttendance()
@@ -189,8 +190,8 @@ async function load() {
   try {
     const [p, c, m, r, insurance] = await Promise.all([
       api.payrollProfiles(),
-      api.payrollMonths(),
-      api.payrollRuns(),
+      props.onlyProfiles ? {months:[]} : api.payrollMonths(),
+      props.onlyProfiles ? {runs:[]} : api.payrollRuns(),
       api.contacts(),req<Policy[]>("/api/payroll/insurance"),
     ])
     policies.value=insurance
@@ -202,7 +203,7 @@ async function load() {
     if(!month.value)month.value=props.initialMonth||months.value[0]||''
     run.value=latestRun()
     if (!newFor.value && r.contacts.length) newFor.value = r.contacts[0].id
-    if(refreshAttendance)await loadAttendance()
+    if(refreshAttendance&&!props.onlyProfiles)await loadAttendance()
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -399,7 +400,7 @@ onMounted(async()=>{
         <button disabled><i><Icon name="users" :size="22" /></i><span>员工总数<strong>{{ contacts.length }}<small>人</small></strong></span></button>
         <button disabled class="success"><i><Icon name="wallet" :size="22" /></i><span>已建档案<strong>{{ tabs[1].count }}<small>人</small></strong></span></button>
         <button disabled class="pending"><i><Icon name="alert" :size="22" /></i><span>待建档案<strong>{{ tabs[2].count }}<small>人</small></strong></span></button>
-        <button disabled><i><Icon name="calendar" :size="22" /></i><span>已锁定出勤<strong>{{ months.length }}<small>个月</small></strong></span></button>
+        <button disabled><i><Icon name="calendar" :size="22" /></i><span>档案月份<strong>{{ month }}</strong></span></button>
       </div>
       <div class="tabs" role="group" aria-label="档案状态筛选">
         <button v-for="t in tabs" :key="t.id" :aria-pressed="status === t.id" @click="status = t.id">{{ t.label }} <span>{{ t.count }}</span></button>
@@ -476,7 +477,7 @@ onMounted(async()=>{
         <button class="btn sm" :disabled="pageNo === 1" @click="pageNo--">上一页</button>
         <button class="btn sm" :disabled="pageNo * size >= filtered.length" @click="pageNo++">下一页</button>
       </div>
-      <p class="mini muted tip">每位员工维护一份薪资档案；修改后到「月度工资核算」重新生成工资条，即按最新档案计算。「历史」可查看历次修改记录，已生成的历史工资条保留各自快照。</p>
+      <p class="mini muted tip">修改后请到「薪资管理 → 月度工资核算」重新核算草稿。「历史」可查看历次修改记录，已生成的历史工资条保留各自快照。</p>
     </template>
 
     <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>

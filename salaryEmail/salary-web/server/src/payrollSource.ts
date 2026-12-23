@@ -1,16 +1,20 @@
+import type { Period } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
 import { store } from './store'
+
+export function sameAttendance(run: PayrollRun, p: Period | undefined) {
+  const source = run.source
+  if (!p?.locked || !p.snapshot || p.version !== source.version || source.month !== run.month) return false
+  if (source.contentHash) return source.contentHash === p.contentHash
+  // Older payroll records only contain the original lock time.
+  return source.locked === p.locked ||
+    (!!p.contentHash && source.locked === p.versions?.[p.contentHash]?.firstLocked)
+}
 
 // 历史快照仍可查阅。只允许发送当前考勤对应的最高锁定版本。
 export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)) {
   const p = store.attendance(run.month)
-  if (
-    !p?.locked ||
-    !p.snapshot ||
-    p.locked !== run.source.locked ||
-    p.version !== run.source.version ||
-    run.source.month !== run.month
-  )
+  if (!sameAttendance(run, p))
     return '来源考勤已解锁或变更，请重新算薪'
   const currentRules = store.attendancePenaltyRules() ?? p?.penaltyRules
   if (run.penaltyRules && currentRules?.revision !== run.penaltyRules.revision)

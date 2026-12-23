@@ -119,6 +119,7 @@ function view(raw: Period) {
     period: {
       ...p,
       snapshot: undefined,
+      versions: undefined,
       requests: undefined,
       rules: attendanceRules(p.rules),
       penaltyRules: globalPenaltyRules(),
@@ -130,10 +131,40 @@ function view(raw: Period) {
     mapping: store.attendanceMapping(),
   }
 }
-function save(key: string, p: Period, action: string, mapping?: Record<string, string>, bump = false) {
-  ensure((store.attendance(key)?.version ?? 0) === p.version, '考勤数据已更新，请刷新后重试')
+// Compare effective inputs and the frozen result, excluding upload metadata and operation times.
+function fingerprint(p: Period) {
+  const scope = attendanceScope(p)
+  const snapshot = results(scope)
+  const rules = attendanceRules(p.rules)
+  const sorted = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).sort()
+  const payload = {
+    month: p.month,
+    rules: { ...rules, weekdays: [...rules.weekdays].sort() },
+    calendar: dates(p.month).map(day => workday(p, day)),
+    daily: sorted(snapshot.daily),
+    summary: sorted(snapshot.summary),
+    leaves: sorted(scope.leaves.map(l => [l.person, l.date, l.hours, l.type])),
+    resolutions: sorted(scope.resolutions.map(r => [r.person, r.date, r.kind])),
+    makeup: sorted(scope.punches.filter(v => !v.voidReason && v.makeupType)
+      .map(v => [v.person, v.date, v.time, v.makeupType])),
+  }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+}
+
+function save(key: string, p: Period, action: string, mapping?: Record<string, string>, locking = false) {
+  const previous = store.attendance(key)
+  ensure(previous?.revision === p.revision && (previous?.version ?? 0) === p.version, '考勤数据已更新，请刷新后重试')
+  if (locking) {
+    const hash = fingerprint(p)
+    const versions = p.versions ??= {}
+    const known = versions[hash]
+    p.contentHash = hash
+    p.version = known?.version ?? (Math.max(p.version, ...Object.values(versions).map(v => v.version)) + 1)
+    versions[hash] ??= { version: p.version, firstLocked: p.locked! }
+    action += (known ? ' · 内容一致，复用 V' : ' · V') + p.version
+  }
+  p.revision = randomUUID()
   p.events.unshift({ time: new Date().toISOString(), action })
-  if (bump) p.version++
   store.saveAttendance(key, p, mapping)
 }
 function rules(r: Shift) {
@@ -218,6 +249,12 @@ function change(p: Period, b: any): string {
   if (b.action === 'unlock') {
     ensure(p.locked, '本月未锁定')
     const why = reason(b.reason)
+    // Preserve the last locked snapshot from installations predating content versions.
+    if (!p.contentHash && p.snapshot) {
+      const versions = p.versions ??= {}
+      versions[fingerprint(p)] = { version: p.version, firstLocked: p.locked }
+    }
+    delete p.contentHash
     delete p.locked
     delete p.snapshot
     return '解锁月份 · ' + why
@@ -321,6 +358,7 @@ export function registerAttendance(
     res.json({
       month: p.month,
       version: p.version,
+      contentHash: p.contentHash,
       locked: p.locked,
       unit: 'minutes',
       rules: attendanceRules(p.rules),
@@ -348,6 +386,7 @@ export function registerAttendance(
       const key = String(req.params.key),
         p = load(key)
       ensure(!p.locked && Number(req.body.version) === p.version, '月份已锁定或数据已变化，请刷新')
+      ensure(req.body.revision === undefined || req.body.revision === (p.revision ?? ''), '考勤数据已更新，请刷新后重试')
       ensure(req.file, '请选择考勤表')
       const { preview, added, remember, importedIds } = await readAttendance(
         p,
@@ -358,7 +397,7 @@ export function registerAttendance(
       const filename = decodeUploadName(req.file.originalname).split(/[\\/]/).pop()!
       const token = createHash('sha256')
         .update(
-          JSON.stringify(['replace-month', filename, key, p.version, p.people, preview, added, importedIds]),
+          JSON.stringify(['replace-month', filename, key, p.version, p.revision, p.people, preview, added, importedIds]),
         )
         .digest('hex')
       if (!req.body.token) {
@@ -385,7 +424,7 @@ export function registerAttendance(
   })
   app.post(url, (req, res) => {
     const p = load(req.params.key)
-    ensure(req.body.version === p.version, '数据已更新，请刷新后重试')
+    ensure(req.body.version === p.version && (req.body.revision === undefined || req.body.revision === (p.revision ?? null)), '数据已更新，请刷新后重试')
     ensure(!p.locked || ['unlock', 'penaltyRules'].includes(req.body.action), '月份已锁定，请先解锁')
     const action = change(p, req.body)
     save(req.params.key, p, action, undefined, req.body.action === 'lock')
