@@ -154,6 +154,7 @@ function navigate(id:Tab){
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   const blocked =
     (role.value === 'employee' && !['home', 'myattendance', 'leave'].includes(id)) ||
+    (role.value === 'admin' && id === 'myattendance') ||
     (role.value === 'hr' && ['payroll', 'send', 'history', 'settings'].includes(id)) ||
     (role.value === 'finance' && id === 'settings')
   if(blocked){notify('请联系管理员处理','err');return}
@@ -354,7 +355,7 @@ async function doLogout() {
       <div class="shell">
         <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
         <nav aria-label="主导航">
-          <button v-for="entry in sections.filter(x=>role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+          <button v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','myattendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
           </button>
         </nav>
