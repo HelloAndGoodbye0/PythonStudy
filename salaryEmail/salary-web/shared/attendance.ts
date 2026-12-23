@@ -23,8 +23,8 @@ export type Shift = {
 }
 export const defaults: Shift = {
   start: '09:00',
-  lunch: '11:50',
-  resume: '13:20',
+  lunch: '12:00',
+  resume: '13:00',
   end: '18:00',
   grace: 0,
   early: 0,

@@ -821,7 +821,7 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   const month='2025-09'
   const person=(await call('contacts')).contacts.find(c=>c.empNo==='P001')
   const date=month+'-01'
-  const leave={id:'full-leave',person:person.id,date,type:'事假',reason:'',hours:7.5,halves:{am:true,pm:true}}
+  const leave={id:'full-leave',person:person.id,date,type:'事假',reason:'',hours:8,halves:{am:true,pm:true}}
   const p={month,people:[{...person,from:date,to:date}],rules:defaults,calendar:{},punches:[],
     leaves:[],approvedLeaves:[leave],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
   p.snapshot=analyze(p,'2025-10-01')

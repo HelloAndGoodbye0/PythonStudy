@@ -540,8 +540,8 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   await act('punch',{person,date:'2024-04-01',time:'17:00'},400)
   await act('sync',{version:0},400)
   const pay=await call(path+'/payroll')
-  assert.equal(pay.employees[0].worked,450)
-  assert.equal(pay.employees[0].absent,450)
+  assert.equal(pay.employees[0].worked,480)
+  assert.equal(pay.employees[0].absent,480)
   assert.equal(pay.employees[0].leave,undefined)
   assert.equal(pay.employees[0].ot,undefined)
   assert.equal((await getBook('')).getWorksheet('审批记录'),undefined)
@@ -551,7 +551,7 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   await act('undo',{person,date:'2024-04-02'})
   assert.equal(v.analysis.pending,1)
   await act('resolve',{date:'2024-04-02',person,kind:'确认缺勤'})
-  assert.equal(v.analysis.summary[0].absent,450)
+  assert.equal(v.analysis.summary[0].absent,480)
   await act('punch',{person,date:'2024-04-02',time:'09:00'})
   assert.equal(v.analysis.daily[1].status,'缺卡')
   await act('void',{person,date:'2024-04-02',time:'09:00'})
@@ -627,7 +627,7 @@ test('grace and four-punch checks retain actual minutes',async()=>{
   p.rules.punches=4
   p.punches=['09:05:00','12:00:00','13:00:00','17:50:00'].map(time=>({date:'2024-04-01',time,person:p.people[0].id}))
   const row=analyze(p,'2024-05-01').daily[0]
-  assert.equal(row.worked,435)
+  assert.equal(row.worked,465)
   assert.equal(row.late,0)
   assert.equal(row.early,10)
   p.punches.pop()
@@ -659,7 +659,7 @@ test('制度判定：9:30 后签到按旷工，补签和请假进入汇总', asy
   assert.match(halfRow.status, /旷工半天/)
   assert.equal(halfRow.absent, 240)
   assert.equal(halfRow.policyAbsent, 240)
-  assert.equal(halfRow.worked, 210)
+  assert.equal(halfRow.worked, 240)
 
   const full = analyze(make({ punches: [punch('2026-11-02', '09:31:00')] }), '2026-11-30')
   const fullRow = full.daily.find((d) => d.date === '2026-11-02')
@@ -847,7 +847,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   store.saveAttendance(month, {
     month, people: [{ ...employee, from: '2025-01-02', to: '2025-01-03' }],
     rules: defaults, calendar: {}, leaves: [], resolutions: [], events: [], version: 0,
-    punches: ['13:20:00','18:00:00'].map(time => ({ person: employee.id, source: '文件导入', date: '2025-01-03', time })),
+    punches: ['13:00:00','18:00:00'].map(time => ({ person: employee.id, source: '文件导入', date: '2025-01-03', time })),
   })
   const signIn = async person => {
     assert.equal((await call('auth/login', { username: person.id === employee.id ? 'self.002' : person.empNo, password: 'employee-example-password' })).ok, true)
@@ -859,7 +859,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   await call('contacts', undefined, 403)
   await call('payroll/runs', undefined, 403)
   await call('contacts/' + employee.id + '/login', undefined, 403)
-  const application = { from:'2025-01-02', to:'2025-01-03', startTime:'09:00', endTime:'11:50', type:'事假' }
+  const application = { from:'2025-01-02', to:'2025-01-03', startTime:'09:00', endTime:'12:00', type:'事假' }
   await call('leave/requests',{ ...application, to:application.from, endTime:'08:59' },400)
   await call('leave/requests', application, 201)
   await call('leave/requests', application, 400)
@@ -883,11 +883,11 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   let view = await call(attendance)
   assert.equal(view.analysis.daily[1].status, '已请假')
   assert.equal(view.analysis.summary[0].pending, 0)
-  assert.deepEqual(view.analysis.daily[2].approvedLeave,['事假 09:00–11:50'])
-  assert.equal(view.analysis.daily[2].worked,280)
+  assert.deepEqual(view.analysis.daily[2].approvedLeave,['事假 09:00–12:00'])
+  assert.equal(view.analysis.daily[2].worked,300)
   const reimport = token => {
     const fd = new FormData()
-    fd.append('file', new Blob(['工号,日期,上班时间,下班时间\n002,2025-01-03,13:20,18:00']), 'attendance.csv')
+    fd.append('file', new Blob(['工号,日期,上班时间,下班时间\n002,2025-01-03,13:00,18:00']), 'attendance.csv')
     fd.append('version', String(view.period.version))
     if (token) fd.append('token', token)
     return call(attendance + '/import', fd)
@@ -895,7 +895,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   const reimportPreview = await reimport()
   view = await reimport(reimportPreview.token)
   assert.equal(view.analysis.daily[1].status, '已请假')
-  assert.equal(view.analysis.daily[2].worked,280)
+  assert.equal(view.analysis.daily[2].worked,300)
   view = await call(attendance, { action:'lock', version:view.period.version, confirmed:true })
   assert.ok(view.period.locked)
   await signIn(employee)
@@ -956,7 +956,7 @@ test('精确请假时间按工作时段计算，保留其余工时，并兼容�
   }
   const request = { id:'test', employeeId:'test', type:'事假', from:date, to:date, status:'approved' }
   const precise = approvedLeaveRows(period,[{ ...request, startTime:'10:30', endTime:'14:00' }])
-  assert.equal(Math.round(precise[0].hours * 60),120)
+  assert.equal(Math.round(precise[0].hours * 60),150)
   period.approvedLeaves = precise
   period.punches = ['09:00:00','18:00:00'].map(time => ({person:'test',date,time,source:'文件导入'}))
   const row = analyze(period,'2025-02-01').daily[2]
@@ -965,7 +965,7 @@ test('精确请假时间按工作时段计算，保留其余工时，并兼容�
   assert.equal(row.status,'已请假')
   const legacy = approvedLeaveRows(period,[{ ...request, startHalf:'am', endHalf:'am' }])
   assert.deepEqual(legacy[0].halves,{am:true,pm:false})
-  assert.equal(Math.round(legacy[0].hours * 60),170)
+  assert.equal(Math.round(legacy[0].hours * 60),180)
 })
 
 test('部分时段请假按迟到累计，早退不重复计入已批准请假', async () => {
@@ -985,31 +985,31 @@ test('部分时段请假按迟到累计，早退不重复计入已批准请假',
     return analyze(period, '2025-02-01').daily.find(row => row.date === date)
   }
   // 下午请假后离岗未返回：早退只算未覆盖的 17:00–18:00，不重复计入已批病假
-  const early = check('15:00','17:00',['09:00','11:50','13:20','15:00'],'病假')
-  assert.equal(early.worked,270)
+  const early = check('15:00','17:00',['09:00','12:00','13:00','15:00'],'病假')
+  assert.equal(early.worked,300)
   assert.equal(early.early,60)
   assert.equal(early.late,0)
   assert.equal(early.pending,true)
-  const returned = check('15:00','17:00',['09:00','11:50','13:20','15:00','17:00','18:00'],'病假')
-  assert.equal(returned.worked,330)
+  const returned = check('15:00','17:00',['09:00','12:00','13:00','15:00','17:00','18:00'],'病假')
+  assert.equal(returned.worked,360)
   assert.equal(returned.early,0)
   assert.equal(returned.pending,false)
   // 部分请假后到岗晚于旷工阈值：按迟到累计，不升级为旷工半天
-  const late = check('09:00','10:00',['10:40','11:50','13:20','18:00'])
+  const late = check('09:00','10:00',['10:40','12:00','13:00','18:00'])
   assert.equal(late.late,40)
-  assert.equal(late.worked,350)
+  assert.equal(late.worked,380)
   assert.equal(late.absent,0)
   assert.equal(late.policyAbsent,0)
   assert.equal(late.status,'迟到')
   assert.equal(late.pending,true)
   // 无请假时 9:30 后签到仍按公司制度判旷工半天
-  const noLeave = { ...base, punches: ['09:40','11:50','13:20','18:00'].map(time => ({ person:'test', date, time, source:'文件导入' })) }
+  const noLeave = { ...base, punches: ['09:40','12:00','13:00','18:00'].map(time => ({ person:'test', date, time, source:'文件导入' })) }
   const absent = analyze(noLeave, '2025-02-01').daily.find(row => row.date === date)
   assert.equal(absent.policyAbsent,240)
   assert.match(absent.status,/旷工半天/)
   // 上午请 2 小时正常出勤不受影响
   const morning = check('09:00','11:00',['11:00','18:00'])
-  assert.equal(morning.worked,330)
+  assert.equal(morning.worked,360)
   assert.equal(morning.late,0)
   assert.equal(morning.early,0)
   assert.equal(morning.pending,false)
@@ -1098,7 +1098,7 @@ test('员工本人可查看已锁定月份的出勤月历，且无法看到他�
     const mine = await call('leave/my-attendance/' + month)
     assert.equal(mine.daily.length, dates(month).length)
     assert.equal(mine.daily.find(d => d.date === day).late, 0)
-    assert.equal(mine.summary.worked, 450)
+    assert.equal(mine.summary.worked, 480)
     assert.ok(!JSON.stringify(mine).includes(b.empNo))
     await call('leave/my-attendance/2025-05', undefined, 400)
     await signIn(b)
@@ -1195,7 +1195,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     const [approved] = (await call('leave/requests')).requests.filter(r => r.employeeId === person.id)
     assert.equal(approved.status, 'pending')
     assert.equal((await call('leave/quota/overview?year=' + year))
-      .employees.find(e => e.id === person.id).usedDays, 0.94)
+      .employees.find(e => e.id === person.id).usedDays, 1)
     await call('departments', { revision: (await call('contacts')).revision, name: '年假财务测试部' })
     const dir2 = await call('contacts')
     await call('contacts', {
