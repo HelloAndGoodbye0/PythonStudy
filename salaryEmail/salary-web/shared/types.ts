@@ -63,6 +63,8 @@ export interface Contact {
   extra?: Record<string, string>
 }
 
+export type DepartmentRole = 'employee' | 'hr' | 'finance'
+
 export interface Directory {
   contacts: Contact[]
   departments: string[]

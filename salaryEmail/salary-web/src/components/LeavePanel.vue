@@ -34,7 +34,7 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const data = ref<LeaveList>({ hasApprovalAccess: false, requests: [], historical: [] })
-const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.role === 'employee' ? 'apply' : 'review')
+const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.employeeId ? 'apply' : 'review')
 const decision = ref<{ id: string; action: string; label: string; note: string }>()
 const statuses: Record<LeaveRequest['status'], string> = {
   pending: '待审批', approved: '已批准', rejected: '已驳回', withdrawn: '已撤回',
@@ -44,22 +44,22 @@ const waiting = computed(() => data.value.requests.filter(r => r.canReview && ['
 const rows = computed(() => {
   if (page.value === 'mine') return data.value.requests.filter(r => r.employeeId === props.employeeId)
   if (page.value === 'review') return waiting.value
-  return props.role === 'employee' ? data.value.requests.filter(r => r.canReview) : data.value.requests
+  return props.role === 'admin' || props.role === 'hr' ? data.value.requests : data.value.requests.filter(r => r.canReview)
 })
 const tabs = computed<{ id: typeof page.value; name: string }[]>(() => [
-  ...(props.role === 'employee' ? [
+  ...(props.employeeId ? [
     { id: 'apply' as const, name: '提交请假' },
     { id: 'mine' as const, name: '我的申请' },
   ] : []),
   ...(data.value.hasApprovalAccess ? [
     { id: 'review' as const, name: '待我审批' + (waiting.value.length ? '（' + waiting.value.length + '）' : '') },
-    { id: 'all' as const, name: props.role === 'employee' ? '审批记录' : '全部记录' },
+    { id: 'all' as const, name: props.role === 'admin' || props.role === 'hr' ? '全部记录' : '审批记录' },
   ] : []),
 ] as const)
 
 async function load() {
   data.value = await req<LeaveList>('/api/leave/requests')
-  if (props.role === 'employee' && !data.value.hasApprovalAccess && (page.value === 'review' || page.value === 'all')) page.value = 'mine'
+  if (props.employeeId && !data.value.hasApprovalAccess && (page.value === 'review' || page.value === 'all')) page.value = 'mine'
 }
 onMounted(async () => {
   try { await load() }

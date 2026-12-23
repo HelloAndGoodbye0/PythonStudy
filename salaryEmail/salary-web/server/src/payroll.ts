@@ -315,7 +315,7 @@ export function registerPayroll(app: Express) {
     ;(run.adjustmentsLog ??= []).push({
       ...adjustment,
       name: row.name,
-      actor: res.locals.role,
+      actor: res.locals.employeeId ? '财务 · ' + res.locals.employeeId : res.locals.role,
       at: now(),
       beforeCents: row.adjustments[old]?.amountCents ?? 0,
     })
@@ -340,7 +340,7 @@ export function registerPayroll(app: Express) {
     ;(run.adjustmentsLog ??= []).push({
       ...removed,
       name: row.name,
-      actor: res.locals.role,
+      actor: res.locals.employeeId ? '财务 · ' + res.locals.employeeId : res.locals.role,
       at: now(),
       beforeCents: removed.amountCents,
       amountCents: 0,

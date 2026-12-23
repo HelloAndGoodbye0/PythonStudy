@@ -1,4 +1,4 @@
-import type { Express } from 'express'
+import type { Express, Response } from 'express'
 import type { ContactInput, Directory } from '../../shared/types'
 import { store } from './store'
 import { authEnabled, employeeVerifier, isManagementUsername } from './auth'
@@ -15,6 +15,10 @@ function field(value: unknown, label: string, max = 60, optional = false) {
 }
 function checkRevision(revision: unknown) {
   if (revision !== store.directoryRevision) throw Error('员工或部门已变动，请刷新列表后再操作')
+}
+
+function canManagePrivilegedDepartment(res: Response, ...departments: string[]) {
+  return res.locals.role === 'admin' || departments.every(department => store.departmentRole(department) === 'employee')
 }
 
 function deletionImpact(id: string) {
@@ -61,7 +65,7 @@ export function registerDirectory(app: Express) {
     if (!useEmpNo && !/^[a-zA-Z0-9_.@-]+$/.test(username)) throw Error('自定义账号只支持英文字母、数字及 . _ @ -')
     const previousName = store.leaveLoginName(employee.id) || employee.empNo
     if (isManagementUsername(username) && (!store.leaveAccount(employee.id) || username.toLowerCase() !== previousName.toLowerCase()))
-      throw Error('admin、hr、finance 是管理账号，请为员工设置其他登录账号')
+      throw Error('admin 是管理员账号，请为员工设置其他登录账号')
     const owner = store.leaveLoginOwner(username)
     if (owner && owner !== employee.id || store.contacts.some(c => c.id !== employee.id && c.empNo.toLowerCase() === username.toLowerCase()))
       throw Error('登录账号已被使用')
@@ -75,7 +79,7 @@ export function registerDirectory(app: Express) {
   app.get('/api/departments/reviewers', (_req, res) => {
     if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护部门审批人' })
     const eligible = store.contacts.filter(c => c.active && store.leaveAccount(c.id)).map(c => c.id)
-    res.json({ reviewers: store.leaveReviewers(), eligible })
+    res.json({ reviewers: store.leaveReviewers(), eligible, roles: store.departmentRoles() })
   })
   app.post('/api/departments/reviewers', (req, res) => {
     if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护部门审批人' })
@@ -90,6 +94,14 @@ export function registerDirectory(app: Express) {
     store.saveLeaveReviewer(department, { primary, backup })
     res.json({ ok: true })
   })
+  app.post('/api/departments/access', (req, res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可设置部门权限' })
+    const { department, role } = req.body ?? {}
+    if (!store.departments.includes(department)) throw Error('请选择有效部门')
+    if (role !== 'employee' && role !== 'hr' && role !== 'finance') throw Error('请选择有效的部门权限')
+    store.saveDepartmentRole(department, role)
+    res.json({ ok: true })
+  })
   app.get('/api/contacts/:id/deletion', (req, res) => {
     checkRevision(req.query.revision)
     res.json(deletionImpact(req.params.id).info)
@@ -98,6 +110,9 @@ export function registerDirectory(app: Express) {
     const { id, revision, confirmed, batchRevision } = req.body
     checkRevision(revision)
     if (confirmed !== true) throw Error('请确认删除员工档案')
+    const contact = store.contacts.find(c => c.id === id)
+    if (contact && !canManagePrivilegedDepartment(res, contact.department))
+      return res.status(403).json({ error: '仅管理员可删除有人事或财务权限的员工' })
     const { rows, info } = deletionImpact(id)
     if (batchRevision !== info.batchRevision) throw Error('工资表已变化，请关闭后重新核对删除影响')
     store.changeContacts(() => {
@@ -116,6 +131,8 @@ export function registerDirectory(app: Express) {
     checkRevision(revision)
     const names = store.departments
     if (previous !== undefined && !names.includes(previous)) throw Error('部门不存在')
+    if (previous && !canManagePrivilegedDepartment(res, previous))
+      return res.status(403).json({ error: '仅管理员可修改有人事或财务权限的部门' })
     const name = remove ? '' : field(req.body.name, '部门名称', 40)
     if (remove && !previous) throw Error('请选择部门')
     if (!remove && names.some(n => n !== previous && n.toLowerCase() === name.toLowerCase()))
@@ -125,7 +142,7 @@ export function registerDirectory(app: Express) {
     store.changeContacts(() => {
       store.setDepartments(previous ? names.flatMap(n => n !== previous ? [n] : remove ? [] : [name]) : [...names, name])
       for (const member of members) member.department = name
-    }, false, previous ? () => store.renameLeaveDepartment(previous, remove ? undefined : name) : undefined)
+    }, false, previous ? () => store.renameDepartmentSettings(previous, remove ? undefined : name) : undefined)
     res.json(snapshot())
   })
 
@@ -143,6 +160,9 @@ export function registerDirectory(app: Express) {
     }
     if (typeof input.active !== 'boolean') throw Error('请选择员工状态')
     if (!store.departments.includes(input.department)) throw Error('请从已建部门中选择')
+    if ((!old || old.department !== input.department || old.active !== input.active) &&
+      !canManagePrivilegedDepartment(res, input.department, old?.department ?? ''))
+      return res.status(403).json({ error: '涉及人事或财务权限的入职、调岗和启停由管理员操作' })
     if (input.email && !EMAIL_RE.test(input.email)) throw Error('邮箱格式不正确')
     if (input.active && /\.invalid$/i.test(input.email)) throw Error('启用前请将模拟邮箱改为真实邮箱')
     if (input.phone && !/^\+?\d[\d -]{5,26}\d$/.test(input.phone)) throw Error('请检查手机号格式')

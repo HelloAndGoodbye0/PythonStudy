@@ -1,37 +1,27 @@
 import crypto from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
 import { store } from './store'
+import type { DepartmentRole } from '../../shared/types'
 import { getSessionSecret, getWebPassword } from './config'
 
 const COOKIE = 'salary_sid'
 const MAX_AGE = 8 * 3600
 
-type Role = 'admin' | 'hr' | 'finance'
-type Session = { role: Role | 'employee'; employeeId?: string }
-const passwords = {
-  admin: getWebPassword(),
-  hr: process.env.HR_PASSWORD?.trim() || '',
-  finance: process.env.FINANCE_PASSWORD?.trim() || '',
-}
-if (!passwords.admin && (passwords.hr || passwords.finance)) throw Error('启用角色前请设置 WEB_PASSWORD')
-const configured = Object.values(passwords).filter(Boolean)
-if (new Set(configured).size !== configured.length) throw Error('各角色密码不能相同')
-function managementRole(username: string): Role | undefined {
-  const name = username.toLowerCase()
-  return Object.hasOwn(passwords, name) ? name as Role : undefined
-}
+type Session = { role: 'admin' | DepartmentRole; employeeId?: string }
+const adminPassword = getWebPassword()
+
 export function isManagementUsername(username: string) {
-  return managementRole(username) !== undefined
+  return username.toLowerCase() === 'admin'
 }
-function matchesPassword(role: Role, password: string) {
-  const expected = Buffer.from(passwords[role])
+function matchesAdminPassword(password: string) {
+  const expected = Buffer.from(adminPassword)
   const provided = Buffer.from(password)
   return expected.length > 0 && provided.length === expected.length && crypto.timingSafeEqual(provided, expected)
 }
-function sign(role: Role, exp: string) {
+function signAdmin(exp: string) {
   return crypto
     .createHmac('sha256', getSessionSecret())
-    .update(JSON.stringify([role, passwords[role], exp]))
+    .update(JSON.stringify(['admin', adminPassword, exp]))
     .digest('hex')
 }
 function employeeSignature(id: string, exp: string, verifier: string) {
@@ -56,6 +46,8 @@ function employeeLogin(res: Response, empNo: string, password: string) {
   if (!person || !verifier || !equalHash(hash, digest)) return false
   const exp = String(Date.now() + MAX_AGE * 1000)
   setCookie(res, ['employee', encodeURIComponent(person.id), exp, employeeSignature(person.id, exp, verifier)].join('.'))
+  res.locals.employeeId = person.id
+  res.locals.role = store.departmentRole(person.department)
   return true
 }
 function session(req: Request): Session | undefined {
@@ -68,40 +60,32 @@ function session(req: Request): Session | undefined {
     const person = store.contacts.find(c => c.active && encodeURIComponent(c.id) === encoded)
     const verifier = person && store.leaveAccount(person.id)
     if (person && verifier && equalHash(mac, employeeSignature(person.id, exp, verifier)))
-      return { role: 'employee', employeeId: person.id }
+      return { role: store.departmentRole(person.department), employeeId: person.id }
     return
   }
-  const [key, exp, mac] = token.split('.'),
-    role = key as Role
-  if (
-    !Object.hasOwn(passwords, role) ||
-    !passwords[role] ||
-    !(Number(exp) > Date.now()) ||
-    !/^[a-f0-9]{64}$/.test(mac)
-  )
-    return
-  if (crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sign(role, exp)))) return { role }
+  const [key, exp, mac] = token.split('.')
+  if (key === 'admin' && Number(exp) > Date.now() && mac && equalHash(mac, signAdmin(exp))) return { role: 'admin' }
 }
 export function authEnabled() {
-  return !!passwords.admin
+  return !!adminPassword
 }
 export function isLoggedIn(req: Request) {
   return !!session(req)
 }
 export function verifyPassword(password: string) {
-  return !authEnabled() || matchesPassword('admin', password)
+  return !authEnabled() || matchesAdminPassword(password)
 }
 export function login(res: Response, username: string, password: string) {
   if (!username || !password || username.length > 49) return false
-  const role = managementRole(username)
-  if (!role) {
+  if (!isManagementUsername(username)) {
     // Keep employee accounts that predate the reserved management names reachable.
     const fallback = /^employee:(admin|hr|finance)$/i.exec(username)
     return employeeLogin(res, fallback?.[1] ?? username, password)
   }
-  if (!matchesPassword(role, password)) return false
+  if (!matchesAdminPassword(password)) return false
   const exp = String(Date.now() + MAX_AGE * 1000)
-  setCookie(res, [role, exp, sign(role, exp)].join('.'))
+  setCookie(res, ['admin', exp, signAdmin(exp)].join('.'))
+  res.locals.role = 'admin'
   return true
 }
 function setCookie(res: Response, value: string) {
@@ -125,7 +109,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (['/auth/state', '/auth/login', '/auth/logout'].includes(req.path)) return next()
   if (!role) return res.status(401).json({ error: '未登录或登录已过期' })
   if (role === 'admin') return next()
-  if (req.path.startsWith('/leave/') && (role === 'employee' || role === 'hr')) return next()
+  if (req.path.startsWith('/leave/') && user?.employeeId) return next()
   const attendance = req.path.startsWith('/attendance/')
   const historyRead = req.method === 'GET' && /^\/history(?:\/[^/]+)?$/.test(req.path)
   if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()

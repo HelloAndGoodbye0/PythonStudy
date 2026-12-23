@@ -238,7 +238,7 @@ app.use(
       if (active && !req.path.startsWith('/job/') && !req.path.startsWith('/auth/'))
         return res.status(409).json({ error: '发送中，暂不能修改或启动其他任务' })
       res.on('finish', () =>
-        store.audit(req.ip || 'local', (res.locals.role||'guest')+' '+req.method + ' ' + req.path + ' ' + res.statusCode),
+        store.audit(res.locals.employeeId ? '员工 ' + res.locals.employeeId : req.ip || 'local', (res.locals.role||'guest')+' '+req.method + ' ' + req.path + ' ' + res.statusCode),
       )
     }
     next()

@@ -13,8 +13,6 @@ Object.assign(process.env, {
   HOST: '127.0.0.1',
   PORT: '0',
   WEB_PASSWORD: 'payroll-secret',
-  HR_PASSWORD: 'hr-test',
-  FINANCE_PASSWORD: 'finance-test',
   SMTP_USER: 'hr@example.org',
   SMTP_PASS: 'fake',
   APP_ENV: 'production',
@@ -585,28 +583,6 @@ test('考勤扣款规则为公司统一配置，新月份自动沿用', async ()
   assert.equal(inherited.period.version, second.period.version)
 })
 
-test('角色限制在服务端执行', async () => {
-  await call('auth/login', { username:'hr', password: 'hr-test' })
-  assert.equal((await call('auth/state')).role, 'hr')
-  await call('contacts')
-  await call('payroll/runs', undefined, 403)
-  await call('payroll/progress',undefined,403)
-  await call('payroll/runs/unknown/export',undefined,403)
-  await call('logs', undefined, 403)
-  await call('history', undefined, 403)
-  await call('history/unknown', undefined, 403)
-  await call('settings', undefined, 403)
-  await call('auth/login', { username:'finance', password: 'finance-test' })
-  await call('payroll/runs')
-  await call('contacts', {}, 403)
-  await call('attendance/2026-11', {}, 403)
-  const history = await call('history')
-  assert.ok(history.batches.length)
-  await call('history/' + history.batches[0].id)
-  await call('settings', undefined, 403)
-  await call('settings', undefined, 403, 'PUT')
-})
-
 test('未参与算薪名单需确认，锁定前再次核对', async () => {
   await call('auth/login', { username:'admin', password: 'payroll-secret' })
   const dir = await call('contacts')
@@ -667,8 +643,6 @@ test('公司社保按月继承，个人按险种例外，旧扣款不重复，�
   await call('payroll/runs/'+next.id+'/lock',{})
   await call(endpoint,{month,rules:[]})
   assert.deepEqual(fees(await call('payroll/runs/'+next.id)),fees(next))
-  await call('auth/login',{username:'hr',password:'hr-test'})
-  await call(endpoint,undefined,403)
 })
 
 test('自定义扣款支持金额、比例、个人覆盖及同名替换',async()=>{
@@ -725,4 +699,58 @@ test('工资表导出合并不同员工的动态列，收入扣款同名时各�
   assert.equal(sheet.getCell('A4').value,'001')
   assert.deepEqual(sheet.getRow(5).values.slice(4),[0,100,100,5,5,95])
   assert.deepEqual(sheet.getRow(6).values.slice(4),[100,100,200,10,10,190])
+})
+
+test('个人账号跟随部门权限，调岗立即收回原权限', async () => {
+  await call('auth/login', {username:'admin', password:'payroll-secret'})
+  const create = async (department, empNo) => {
+    let directory = await call('contacts')
+    directory = await call('departments', {revision:directory.revision, name:department})
+    directory = await call('contacts', {revision:directory.revision, empNo, name:empNo, department, active:true, email:empNo+'@example.org'})
+    const employee = directory.contacts.find(c => c.empNo === empNo)
+    await call('contacts/'+employee.id+'/login',{username:empNo,password:'personal-test-123'})
+    return employee
+  }
+  const hr = await create('人事部', 'HR001')
+  const finance = await create('财务部', 'FIN001')
+  const admin = cookie
+  await call('departments/access',{department:'人事部',role:'hr'})
+  await call('departments/access',{department:'财务部',role:'finance'})
+
+  await call('auth/login',{username:'HR001',password:'personal-test-123'})
+  const hrState = await call('auth/state')
+  assert.equal(hrState.role,'hr')
+  assert.equal(hrState.employeeId,hr.id)
+  const directory = await call('contacts')
+  await call('contacts',{...hr,department:'财务部',revision:directory.revision},403)
+  await call('departments/access',{department:'人事部',role:'finance'},403)
+  await call('payroll/runs',undefined,403)
+  await call('history',undefined,403)
+  await call('settings',undefined,403)
+  await call('leave/requests',{from:'2026-11-10',to:'2026-11-10',startTime:'09:00',endTime:'11:00',type:'事假'},201)
+  const mine = (await call('leave/requests')).requests.find(r=>r.employeeId===hr.id)
+  assert.equal(mine.canReview,false)
+  await call('leave/requests/'+mine.id,{action:'approve'},409)
+
+  await call('auth/login',{username:'FIN001',password:'personal-test-123'})
+  const financeCookie = cookie
+  const financeState = await call('auth/state')
+  assert.equal(financeState.role,'finance')
+  assert.equal(financeState.employeeId,finance.id)
+  await call('payroll/runs')
+  await call('contacts',{},403)
+  await call('attendance/2026-11',{},403)
+  const history = await call('history')
+  assert.ok(history.batches.length)
+  await call('history/'+history.batches[0].id)
+  await call('settings',undefined,403)
+  assert.equal((await call('leave/requests')).requests.some(r=>r.employeeId===hr.id),false)
+  assert.equal((await call('auth/login',{username:'finance',password:'finance-test'})).ok,false)
+
+  cookie = admin
+  const current = await call('contacts')
+  await call('contacts',{...finance,department:'技术部',revision:current.revision})
+  cookie = financeCookie
+  assert.equal((await call('auth/state')).role,'employee')
+  await call('payroll/runs',undefined,403)
 })

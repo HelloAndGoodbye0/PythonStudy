@@ -21,9 +21,10 @@ function hasApprovalAccess(res: Response) {
 }
 
 function canReview(res: Response, request: LeaveRequest) {
-  if (manager(res)) return true
   const id = res.locals.employeeId
-  if (!id || id === request.employeeId) return false
+  if (id === request.employeeId) return false
+  if (manager(res)) return true
+  if (!id) return false
   const reviewer = store.leaveReviewers()[request.department]
   const primary = store.contacts.find(c => c.id === reviewer?.primary && c.active && c.department === request.department)
   if (primary && primary.id !== request.employeeId && store.leaveAccount(primary.id)) return id === primary.id

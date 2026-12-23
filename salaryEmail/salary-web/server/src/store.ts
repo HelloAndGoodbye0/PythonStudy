@@ -6,6 +6,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { DATA_DIR } from './config'
 import type {
+  DepartmentRole,
   Contact,
   ContactInput,
   Employee,
@@ -110,6 +111,7 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   PRAGMA synchronous=FULL;
   BEGIN EXCLUSIVE;
   CREATE TABLE IF NOT EXISTS leave_accounts(employee_id TEXT PRIMARY KEY, verifier TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS department_access(department TEXT PRIMARY KEY, role TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS leave_reviewers(department TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS leave_requests(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS attendance(period TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -285,6 +287,17 @@ export const store = {
         .run(id, verifier, loginName ?? null)
     } else sql.prepare('DELETE FROM leave_accounts WHERE employee_id=?').run(id)
   },
+  departmentRole(department: string): DepartmentRole {
+    const role = sql.prepare('SELECT role FROM department_access WHERE department=?').get(department)?.role
+    return role === 'hr' || role === 'finance' ? role : 'employee'
+  },
+  departmentRoles(): Record<string, DepartmentRole> {
+    return Object.fromEntries(this.departments.map(department => [department, this.departmentRole(department)]))
+  },
+  saveDepartmentRole(department: string, role: DepartmentRole) {
+    if (role === 'employee') sql.prepare('DELETE FROM department_access WHERE department=?').run(department)
+    else sql.prepare('INSERT OR REPLACE INTO department_access VALUES (?,?)').run(department, role)
+  },
   leaveReviewers(): Record<string, LeaveReviewer> {
     return Object.fromEntries(sql.prepare('SELECT * FROM leave_reviewers').all()
       .map(row => [row.department, JSON.parse(String(row.data))]))
@@ -292,11 +305,14 @@ export const store = {
   saveLeaveReviewer(department: string, reviewer: LeaveReviewer) {
     sql.prepare('INSERT OR REPLACE INTO leave_reviewers VALUES (?,?)').run(department, JSON.stringify(reviewer))
   },
-  renameLeaveDepartment(from: string, to?: string) {
+  renameDepartmentSettings(from: string, to?: string) {
     if (from === to) return
     const reviewer = this.leaveReviewers()[from]
+    const role = this.departmentRole(from)
+    this.saveDepartmentRole(from, 'employee')
     sql.prepare('DELETE FROM leave_reviewers WHERE department=?').run(from)
     if (!to) return
+    this.saveDepartmentRole(to, role)
     if (reviewer) this.saveLeaveReviewer(to, reviewer)
     for (const request of this.leaveRequests()) {
       if (request.department === from) this.saveLeaveRequest({ ...request, department: to })
