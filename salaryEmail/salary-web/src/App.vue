@@ -153,7 +153,7 @@ function navigate(id:Tab){
   contactsPage.value='employees'
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   const blocked =
-    (role.value === 'employee' && !['myattendance', 'leave'].includes(id)) ||
+    (role.value === 'employee' && !['home', 'myattendance', 'leave'].includes(id)) ||
     (role.value === 'hr' && ['payroll', 'send', 'history', 'settings'].includes(id)) ||
     (role.value === 'finance' && id === 'settings')
   if(blocked){notify('请联系管理员处理','err');return}
@@ -214,7 +214,7 @@ async function boot() {
     role.value=st.role||'admin'
     employeeId.value=st.employeeId||''
     employeeName.value=st.employeeName||''
-    if(role.value==='employee'){tab.value='leave';return}
+    if(role.value==='employee'){tab.value='home';return}
     if(role.value==='hr'){
       workMonth.value=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
       tab.value='contacts'
@@ -354,7 +354,7 @@ async function doLogout() {
       <div class="shell">
         <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
         <nav aria-label="主导航">
-          <button v-for="entry in sections.filter(x=>role==='employee'?['myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+          <button v-for="entry in sections.filter(x=>role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
           </button>
         </nav>
@@ -386,7 +386,7 @@ async function doLogout() {
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
       <button class="btn" @click="navigate('send')">← 返回工资条发送</button>
     </div>
-    <HomePanel v-model:month="workMonth" v-if="tab === 'home'" @navigate="followTask" />
+    <HomePanel v-model:month="workMonth" v-if="tab === 'home'" :role="role" :employee-id="employeeId" :employee-name="employeeName" @navigate="followTask" />
     <template v-else-if="tab === 'send'">
       <div class="walk" aria-label="工资条发送步骤">
         <span v-for="(label,i) in ['选择工资条','核对并发送','发送结果']" :key="label" :aria-current="visibleStage===i+1?'step':undefined" :class="{current:visibleStage===i+1,finished:visibleStage>i+1}"><i>{{visibleStage>i+1?'✓':i+1}}</i>{{label}}</span>

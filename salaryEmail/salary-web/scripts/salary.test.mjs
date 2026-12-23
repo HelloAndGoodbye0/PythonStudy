@@ -1087,7 +1087,11 @@ test('员工本人可查看已锁定月份的出勤月历，且无法看到他�
   }
   try {
     await signIn(a)
-    assert.ok((await call('leave/my-attendance')).months.includes(month))
+    const personal = await call('leave/my-attendance')
+    assert.ok(personal.months.includes(month))
+    assert.equal(personal.today.date, new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10))
+    assert.equal(typeof personal.today.workday, 'boolean')
+    assert.ok(personal.today.rules.start && Array.isArray(personal.today.leave))
     const mine = await call('leave/my-attendance/' + month)
     assert.equal(mine.daily.length, dates(month).length)
     assert.equal(mine.daily.find(d => d.date === day).late, 0)

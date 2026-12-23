@@ -3,12 +3,39 @@ import { computed, watch, ref } from 'vue'
 import { api, req } from '../api'
 import type { View } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
+import type { LeaveRequest } from '../../shared/leave'
 import Icon from './Icon.vue'
 
+const props = defineProps<{ role: string; employeeId?: string; employeeName?: string }>()
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string): void
+  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string): void
 }>()
 const month = defineModel<string>('month', { required: true })
+type TodayInfo = {
+  date: string
+  workday: boolean
+  leave: { type: string; hours: number }[]
+  rules: { start: string; lunch: string; resume: string; end: string }
+}
+const employeeMonths = ref<string[]>([])
+const todayInfo = ref<TodayInfo>()
+const myRequests = ref<LeaveRequest[]>([])
+const now = new Date(Date.now() + 8 * 3600000)
+const today = now.toISOString().slice(0, 10)
+const greeting = computed(() => {
+  const h = now.getUTCHours()
+  return h < 12 ? '早上好' : h < 18 ? '下午好' : '晚上好'
+})
+const pendingCount = computed(() => myRequests.value.filter(r => r.status === 'pending').length)
+const cancelPendingCount = computed(() => myRequests.value.filter(r => r.status === 'cancel_pending').length)
+const recentRequests = computed(() =>
+  myRequests.value.slice().sort((a, b) =>
+    (b.history.at(-1)?.at || b.from).localeCompare(a.history.at(-1)?.at || a.from)).slice(0, 2),
+)
+const leaveStatus: Record<LeaveRequest['status'], string> = {
+  pending: '待审批', approved: '已批准', rejected: '已驳回', withdrawn: '已撤回',
+  cancel_pending: '撤销待审批', cancelled: '已撤销',
+}
 const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
 const loading = ref(true)
 const error = ref('')
@@ -21,7 +48,25 @@ function changeMonth(e: Event) {
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) return
   month.value = m
 }
+async function loadEmployee() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [m, r] = await Promise.all([
+      req<{ months: string[]; today: TodayInfo }>('/api/leave/my-attendance'),
+      req<{ requests: LeaveRequest[] }>('/api/leave/requests'),
+    ])
+    employeeMonths.value = m.months
+    todayInfo.value = m.today
+    myRequests.value = r.requests.filter(item => item.employeeId === props.employeeId)
+  } catch (e: any) {
+    error.value = e.message || '读取个人数据失败，请刷新重试'
+  } finally {
+    loading.value = false
+  }
+}
 async function load(target = month.value) {
+  if (props.role === 'employee') return loadEmployee()
   loading.value = true
   error.value = ''
   const [a, p, l] = await Promise.allSettled([
@@ -38,6 +83,7 @@ async function load(target = month.value) {
   loading.value = false
 }
 watch(month,m=>load(m),{immediate:true})
+watch(() => props.role, () => load())
 
 const latest=computed(()=>runs.value[0])
 const lockedRun=computed(()=>latest.value?.status==='locked'?latest.value:undefined)
@@ -151,7 +197,81 @@ const next = computed(() => steps.value.findIndex((s) => s.tone !== 'ok'))
 const done = computed(() => steps.value.filter((s) => s.tone === 'ok').length)
 </script>
 <template>
-  <section class="desk">
+  <section v-if="role === 'employee'" class="desk employee">
+    <header class="emp-head">
+      <h2>{{ greeting }}，{{ employeeName || '同事' }}</h2>
+      <span class="muted">{{ today }} · 今日提醒</span>
+    </header>
+    <p v-if="loading" class="empty">正在读取今日提醒…</p>
+    <p v-else-if="error" class="alerts">{{ error }}</p>
+    <template v-else>
+      <div class="today-card">
+        <div>
+          <small>{{ todayInfo?.workday ? '今日工作日' : '今日休息' }}</small>
+          <h3>
+            {{
+              todayInfo?.workday
+                ? '班次 ' + todayInfo.rules.start + '–' + todayInfo.rules.lunch + ' / ' + todayInfo.rules.resume + '–' + todayInfo.rules.end
+                : '今天无需打卡'
+            }}
+          </h3>
+          <p v-if="todayInfo?.leave.length">
+            已批准请假：{{ todayInfo.leave.map((l) => l.type + ' ' + l.hours + ' 小时').join('、') }}
+          </p>
+          <p v-else-if="todayInfo?.workday">今天暂无已批准的请假</p>
+        </div>
+        <button class="btn primary" @click="emit('navigate', 'leave')">
+          {{ pendingCount || cancelPendingCount ? '查看请假进度' : '提交请假申请' }} →
+        </button>
+      </div>
+      <h3 class="emp-title">待办与进度</h3>
+      <div class="todo-list">
+        <button class="todo" @click="emit('navigate', 'leave')">
+          <span class="dot" :class="pendingCount || cancelPendingCount ? 'warn' : 'ok'" />
+          <span class="copy">
+            <strong>请假审批进度</strong>
+            <small>
+              {{
+                pendingCount || cancelPendingCount
+                  ? '待审批 ' + pendingCount + ' 条' + (cancelPendingCount ? ' · 撤销待审批 ' + cancelPendingCount + ' 条' : '')
+                  : '当前没有待审批的请假申请'
+              }}
+            </small>
+          </span>
+          <span class="badge" :class="pendingCount || cancelPendingCount ? 'warn' : 'success'">{{
+            pendingCount + cancelPendingCount ? '待处理 ' + (pendingCount + cancelPendingCount) : '已清空'
+          }}</span>
+          <span class="arrow">→</span>
+        </button>
+        <button class="todo" @click="emit('navigate', 'myattendance')">
+          <span class="dot" :class="employeeMonths.length ? 'ok' : 'idle'" />
+          <span class="copy">
+            <strong>我的考勤月历</strong>
+            <small>{{
+              employeeMonths.length
+                ? '已锁定 ' + employeeMonths.length + ' 个月，最近 ' + employeeMonths[0]
+                : '暂无已锁定月份，锁定后可查看'
+            }}</small>
+          </span>
+          <span class="badge" :class="employeeMonths.length ? 'success' : 'pending'">{{
+            employeeMonths.length ? '可查看' : '待锁定'
+          }}</span>
+          <span class="arrow">→</span>
+        </button>
+      </div>
+      <section v-if="recentRequests.length" class="emp-recent">
+        <h3>最近请假动态</h3>
+        <ul>
+          <li v-for="r in recentRequests" :key="r.id">
+            <span>{{ r.type }} · {{ r.from }} {{ r.startTime || (r.startHalf === 'pm' ? '下午' : '上午') }} 至
+              {{ r.to === r.from ? '' : r.to + ' ' }}{{ r.endTime || (r.endHalf === 'am' ? '上午' : '下午') }}</span>
+            <span class="badge" :class="r.status === 'approved' ? 'success' : ['rejected', 'cancelled'].includes(r.status) ? '' : 'warn'">{{ leaveStatus[r.status] }}</span>
+          </li>
+        </ul>
+      </section>
+    </template>
+  </section>
+  <section v-else class="desk">
     <header>
       <h2>工资发放流程</h2>
       <input
@@ -340,6 +460,127 @@ li.done:before {
   min-width: 110px;
   text-align: right;
   font-size: 13px;
+}
+.emp-head {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.emp-head h2 {
+  font-size: 22px;
+}
+.today-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: linear-gradient(110deg, #e1f5ef, #f6fbfa);
+  border: 1px solid #bde4db;
+  border-radius: 16px;
+  padding: 20px 24px;
+  flex-wrap: wrap;
+}
+.today-card small {
+  color: #057364;
+  font-weight: 600;
+}
+.today-card h3 {
+  margin: 8px 0 6px;
+  font-size: 20px;
+  color: #084f49;
+}
+.today-card p {
+  font-size: 13px;
+  color: #536979;
+  margin: 0;
+}
+.emp-title {
+  margin: 22px 0 10px;
+  font-size: 15px;
+}
+.todo-list {
+  display: grid;
+  gap: 10px;
+}
+.todo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.todo:hover {
+  border-color: #11927e;
+  background: #f8fffd;
+}
+.todo .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.todo .dot.warn {
+  background: #d97706;
+}
+.todo .dot.ok {
+  background: #0f8b76;
+}
+.todo .dot.idle {
+  background: #b6c3cc;
+}
+.todo .copy {
+  flex: 1;
+  min-width: 0;
+}
+.todo .copy strong {
+  display: block;
+  font-size: 14px;
+}
+.todo .copy small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.todo .arrow {
+  color: #057364;
+  font-weight: 600;
+}
+.emp-recent {
+  margin-top: 24px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 20px;
+}
+.emp-recent h3 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+.emp-recent ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.emp-recent li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.emp-recent li:first-child {
+  border-top: 0;
+}
+.emp-recent li:not(:last-child):before {
+  content: none;
 }
 @media (max-width: 760px) {
   .guide {

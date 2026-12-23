@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Express, Response } from 'express'
 import { approvedLeaveRows, leaveBoundary, leaveTypes, type LeaveRequest } from '../../shared/leave'
-import { dates, defaults, minutes } from '../../shared/attendance'
+import { dates, defaults, minutes, workday, type Period } from '../../shared/attendance'
 import { store } from './store'
 
 function ensure(condition: unknown, message: string): asserts condition {
@@ -59,7 +59,26 @@ export function registerLeave(app: Express) {
   app.get('/api/leave/my-attendance', (_req, res) => {
     const id = res.locals.employeeId
     ensure(id, '仅员工个人账号可查看本人考勤')
-    res.json({ months: lockedEmployeePeriods(id).map(p => p.month) })
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    const month = today.slice(0, 7)
+    const current = store.attendance(month)
+    const rules = current?.rules ?? defaults
+    const context: Period = {
+      month, rules, calendar: current?.calendar ?? {},
+      people: store.contacts.filter(c => c.id === id),
+      punches: [], leaves: [], resolutions: [], events: [], version: 0,
+    }
+    const leave = approvedLeaveRows(context, store.leaveRequests().filter(r =>
+      r.employeeId === id && r.from <= today && r.to >= today)).filter(row => row.date === today)
+    res.json({
+      months: lockedEmployeePeriods(id).map(p => p.month),
+      today: {
+        date: today,
+        workday: workday(context, today),
+        leave: leave.map(row => ({ type: row.type, hours: row.hours })),
+        rules: { start: rules.start, lunch: rules.lunch, resume: rules.resume, end: rules.end },
+      },
+    })
   })
   app.get('/api/leave/my-attendance/:month', (req, res) => {
     const id = res.locals.employeeId
