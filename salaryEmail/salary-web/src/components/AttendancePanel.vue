@@ -463,7 +463,7 @@ const guidance = computed(() => {
           @loading="busy = $event"
         />
         <p class="muted" v-if="page === 0 && editable">
-          请上传完整的月度打卡表。导入会替换原始打卡并清空异常核对，同月有效补卡会保留。
+          请上传完整的月度打卡表。重新导入会清除旧打卡、补卡、作废记录和异常核对结果。
         </p>
         <p class="muted" v-if="page === 2 || page === 3">
           仅统计班次内的工时，扣除午休。宽限仅影响迟到、早退判定。

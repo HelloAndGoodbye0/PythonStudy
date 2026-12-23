@@ -425,23 +425,13 @@ export function registerAttendance(
       const previous = p.punches.length
       const reviewed = p.resolutions.length
       p.importFile = { name: filename, sheet: preview.sheet }
-      const punches = new Map(added.map(record => [punchKey(record), record]))
-      const importedPeople = new Set(importedIds)
-      let retained = 0
-      for (const record of p.punches) {
-        if (record.voidReason || !record.makeupType) continue
-        const key = punchKey(record)
-        const imported = punches.get(key)
-        punches.set(key, imported ? { ...imported, source: record.source, makeupType: record.makeupType } : record)
-        if (importedPeople.has(record.person)) retained++
-      }
-      p.punches = [...punches.values()]
+      p.punches = added
       p.importedIds = importedIds
       p.resolutions = []
       save(
         key,
         p,
-        `整月导入 ${added.length} 条打卡，原有记录 ${previous} 条，沿用补卡 ${retained} 条，重置核对 ${reviewed} 条`,
+        `整月导入 ${added.length} 条打卡，替换旧打卡 ${previous} 条（含补卡和作废记录），重置核对 ${reviewed} 条`,
         req.body.remember === 'true' ? remember : undefined,
       )
       res.json(view(p))
