@@ -1,3 +1,4 @@
+import type { LeavePay, LeavePayPolicy } from './leavePay'
 import type { SalaryItem } from './types'
 import type { PenaltyRules } from './attendancePenalty'
 import { calculateAttendancePenalties } from './attendancePenalty'
@@ -93,6 +94,7 @@ export interface AttendanceSlice {
   makeupCount: number
   lateEvents: number[]
   leaveCount: number
+  leavePay?: LeavePay
   pending: number
   policyAbsent?: number
 }
@@ -127,6 +129,7 @@ export interface AdjustmentEvent extends PayrollAdjustment {
 export interface PayrollRun {
  insurancePolicy?:import('./insurance').Policy
   penaltyRules?: PenaltyRules
+  leavePayPolicy?: LeavePayPolicy
   adjustmentsLog?: AdjustmentEvent[]
   excluded?: string[]
   blocked?: string
@@ -212,43 +215,57 @@ export function calculateRow(input: {
     attendance.worked + attendance.absent > attendance.expected * Math.max(standardMinutes, 480)
   )
     throw Error('考勤存在待核对或超出班次的数据')
-  const factor = (cents: number, method = profile.method) => {
+  const leavePay = attendance.leavePay
+  const monthMinutes = attendance.expected * standardMinutes
+  const unpaidMinutes = leavePay?.unpaidMinutes ?? 0
+  const grossPresent = Math.min(attendance.expected, attendance.present + (leavePay?.addedPayDays ?? 0))
+  const grossWorked = leavePay ? Math.min(monthMinutes, attendance.worked + leavePay.minutes) : attendance.worked
+  const paidPresent = Math.max(0, grossPresent - unpaidMinutes / standardMinutes)
+  const paidWorked = Math.max(0, grossWorked - unpaidMinutes)
+  const factor = (cents: number, method = profile.method, paid = false) => {
     if (method === 'fixed' || method === 'daily' || method === 'hourly') return cents
-    if (method === 'days') {
-      return Math.round((cents * attendance.present) / attendance.expected)
-    }
-    const total = attendance.expected * standardMinutes
-    return Math.round((cents * attendance.worked) / total)
+    if (method === 'days') return Math.round(cents * (paid ? paidPresent : grossPresent) / attendance.expected)
+    return Math.round(cents * (paid ? paidWorked : grossWorked) / monthMinutes)
   }
-
-  const earnedBase =
-    profile.method === 'daily'
-      ? profile.baseCents * attendance.present
-      : profile.method === 'hourly'
-        ? Math.round((profile.baseCents * attendance.worked) / 60)
-        : factor(profile.baseCents)
+  const base = (paid = false) => {
+    if (profile.method === 'daily') return Math.round(profile.baseCents * (paid ? paidPresent : grossPresent))
+    if (profile.method === 'hourly') return Math.round(profile.baseCents * (paid ? paidWorked : grossWorked) / 60)
+    if (profile.method === 'fixed' && paid)
+      return profile.baseCents - Math.round(profile.baseCents * unpaidMinutes / monthMinutes)
+    return factor(profile.baseCents, profile.method, paid)
+  }
+  const earnedBase = base()
+  const paidBase = base(true)
+  let leaveDeduction = earnedBase - paidBase
   const income: { key: string; cents: number }[] = [
     { key: '基本工资', cents: earnedBase },
   ]
   const attended =
-    (attendance.present ?? 0) === attendance.expected &&
+    (attendance.present ?? 0) + (leavePay?.addedFullAttendanceDays ?? 0) === attendance.expected &&
     (attendance.absent ?? 0) === 0 &&
     (attendance.late ?? 0) === 0 &&
     (attendance.lateCount ?? 0) === 0 &&
     (attendance.earlyCount ?? 0) === 0 &&
     (attendance.missedCount ?? 0) === 0 &&
     (attendance.makeupCount ?? 0) === 0 &&
-    (attendance.leaveCount ?? 0) === 0 &&
+    !(leavePay?.fullAttendanceBlocked ?? ((attendance.leaveCount ?? 0) > 0)) &&
     (attendance.pending ?? 0) === 0
   if (profile.fullAttendanceCents > 0)
     income.push({ key: '全勤奖', cents: attended ? profile.fullAttendanceCents : 0 })
   for (const item of profile.incomes ?? []) {
     if (item.rate) {
-      income.push({ key: item.key, cents: Math.round((earnedBase * Math.round(item.rate * 100)) / 10000) })
+      const rate = Math.round(item.rate * 100) / 10000
+      const gross = Math.round(earnedBase * rate)
+      income.push({ key: item.key, cents: gross })
+      leaveDeduction += gross - Math.round(paidBase * rate)
       continue
     }
     if (!item.key || !item.amountCents) continue
-    income.push({ key: item.key, cents: factor(item.amountCents, item.method) })
+    const gross = factor(item.amountCents, item.method)
+    income.push({ key: item.key, cents: gross })
+    if (profile.method === 'fixed' && item.absenceBase && !item.method)
+      leaveDeduction += Math.round(item.amountCents * unpaidMinutes / monthMinutes)
+    else leaveDeduction += gross - factor(item.amountCents, item.method, true)
   }
 
   const deduction: { key: string; cents: number; note?: string }[] = (profile.deductions ?? [])
@@ -257,6 +274,15 @@ export function calculateRow(input: {
       cents: deductionAmountCents(d),
     }))
     .filter((d) => d.key && d.cents > 0)
+
+  if (leavePay && leaveDeduction > 0) {
+    deduction.push({
+      key: '请假扣款',
+      cents: leaveDeduction,
+      note: leavePay.records.filter(record => record.percent < 100)
+        .map(record => record.type + ' ' + record.minutes + ' 分钟，按 ' + record.percent + '% 计薪').join('；'),
+    })
+  }
 
   const policyAbsent = Math.max(0, attendance.policyAbsent ?? 0)
   const confirmedAbsent = Math.max(0, attendance.absent - policyAbsent)

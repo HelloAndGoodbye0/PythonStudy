@@ -1,5 +1,6 @@
 import type { Period } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
+import { leavePayPolicyFor } from '../../shared/leavePay'
 import { store } from './store'
 
 export function sameAttendance(run: PayrollRun, p: Period | undefined) {
@@ -11,11 +12,17 @@ export function sameAttendance(run: PayrollRun, p: Period | undefined) {
     (!!p.contentHash && source.locked === p.versions?.[p.contentHash]?.firstLocked)
 }
 
+export function leavePayPolicyChanged(run: PayrollRun, period: Period | undefined) {
+  if (!period?.approvedLeaves?.length) return false
+  return leavePayPolicyFor(store.leavePayPolicies(), run.month)?.revision !== run.leavePayPolicy?.revision
+}
+
 // 历史快照仍可查阅。只允许发送当前考勤对应的最高锁定版本。
 export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)) {
   const p = store.attendance(run.month)
   if (!sameAttendance(run, p))
     return '来源考勤已解锁或变更，请重新算薪'
+  if (leavePayPolicyChanged(run, p)) return '请假计薪规则已变更，请重新算薪'
   const currentRules = store.attendancePenaltyRules() ?? p?.penaltyRules
   if (run.penaltyRules && currentRules?.revision !== run.penaltyRules.revision)
     return '考勤扣款规则已变更，请重新算薪'

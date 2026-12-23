@@ -5,6 +5,7 @@ import { splitItems, profileFor, METHODS, deductionAmountCents, type PayrollRow,
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
+import LeavePaySettings from './LeavePaySettings.vue'
 import InsuranceSettings from './InsuranceSettings.vue'
 import {applyPolicy,policyFor,type Policy} from '../../shared/insurance'
 const policies=ref<Policy[]>([])
@@ -14,7 +15,7 @@ function previewDeductions(p:SalaryProfile){
 }
 import Icon from './Icon.vue'
 
-type Page = 'profiles' | 'generate' | 'history' | 'insurance'
+type Page = 'profiles' | 'generate' | 'history' | 'insurance' | 'leavePay'
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
@@ -387,7 +388,7 @@ onMounted(async()=>{
     </div>
 
     <div v-if="!onlyProfiles" class="tabs main-tabs" role="tablist" aria-label="薪资管理子导航">
-      <button v-for="(label, id) in { generate:'月度工资核算', insurance:'公司扣款设置', history:'工资记录' } as const"
+      <button v-for="(label, id) in { generate:'月度工资核算', insurance:'公司扣款设置', leavePay:'请假计薪规则', history:'工资记录' } as const"
         :key="id" role="tab" :aria-selected="page===id" :aria-pressed="page === id" @click="page = id">{{ label }}</button>
     </div>
 
@@ -481,6 +482,7 @@ onMounted(async()=>{
     </template>
 
     <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>
+    <LeavePaySettings v-else-if="page==='leavePay'" :initial-month="month" />
     <template v-else-if="page === 'generate'">
       <div class="guide-line">
         <div>

@@ -773,3 +773,78 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   assert.equal((await call('auth/state')).role,'employee')
   await call('payroll/runs',undefined,403)
 })
+
+test('请假计薪按计薪方式只扣一次，带薪假可保留全勤奖', async () => {
+  const { calculateRow } = await import('../shared/salary.ts')
+  const { summarizeLeavePay } = await import('../shared/leavePay.ts')
+  const date = '2025-09-01'
+  const cases = [
+    {method:'fixed', base:660000, full:6600, net:6450},
+    {method:'days', base:660000, full:6600, net:6450},
+    {method:'daily', base:30000, full:6600, net:6450},
+    {method:'hours', base:660000, full:6600, net:6450},
+    {method:'hourly', base:4000, full:6600, net:6450},
+  ]
+  for (const entry of cases) {
+    const profile = {method:entry.method,baseCents:entry.base,fullAttendanceCents:20000,deductions:[],incomes:[]}
+    const leave = {type:'病假', date, hours:7.5}
+    const day = {date,work:true,worked:0}
+    const attendance = {expected:22,present:21,worked:9450,absent:0,pending:0,leaveCount:1}
+    const result = (percent, affectsFullAttendance) => calculateRow({
+      profile,
+      attendance: {...attendance,leavePay:summarizeLeavePay([leave],[day],1,{
+        rules:[{type:'病假',percent,affectsFullAttendance}],
+      },450)},
+      adjustments:[],standardMinutes:450,
+    })
+    const paid = result(100,false)
+    assert.equal(paid.netCents,(entry.full+200)*100,entry.method)
+    const half = result(50,true)
+    assert.equal(half.netCents,entry.net*100,entry.method)
+    assert.equal(half.items.find(i=>i.key==='请假扣款')?.value,'150.00')
+    assert.equal(result(0,true).netCents,630000,entry.method)
+  }
+  const partial = summarizeLeavePay([{type:'事假',date,hours:1}],[{date,work:true,worked:390}],1,{
+    rules:[{type:'事假',percent:0,affectsFullAttendance:false}],
+  },450)
+  const partialDaily = calculateRow({
+    profile:{method:'daily',baseCents:30000,fullAttendanceCents:0,incomes:[],deductions:[]},
+    attendance:{expected:1,present:1,worked:390,absent:0,pending:0,leaveCount:1,leavePay:partial},
+    adjustments:[],standardMinutes:450,
+  })
+  assert.equal(partialDaily.netCents,26000)
+  assert.equal(partialDaily.items.find(i=>i.key==='请假扣款')?.value,'40.00')
+})
+
+test('工资条根据生效月应用请假规则，规则变化后须重新核算', async () => {
+  await call('auth/login',{username:'admin',password:'payroll-secret'})
+  const {defaults, analyze} = await import('../shared/attendance.ts')
+  const {leaveTypes} = await import('../shared/leave.ts')
+  const month='2025-09'
+  const person=(await call('contacts')).contacts.find(c=>c.empNo==='P001')
+  const date=month+'-01'
+  const leave={id:'full-leave',person:person.id,date,type:'事假',reason:'',hours:7.5,halves:{am:true,pm:true}}
+  const p={month,people:[{...person,from:date,to:date}],rules:defaults,calendar:{},punches:[],
+    leaves:[],approvedLeaves:[leave],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
+  p.snapshot=analyze(p,'2025-10-01')
+  store.saveAttendance(month,p)
+  await call('payroll/profiles',{employeeId:person.id,effectiveFrom:month,base:'6600',method:'fixed',fullAttendance:'200'})
+  const endpoint='payroll/leave-pay'
+  const rules=leaveTypes.map(type=>({type,mode:type==='事假'?'ratio':'paid',percent:50,affectsFullAttendance:type==='事假'}))
+  await call(endpoint,{month,rules:rules.slice(1)},400)
+  const policy=await call(endpoint,{month,rules})
+  const excluded=(await call('contacts')).contacts.filter(c=>c.active&&c.id!==person.id).map(c=>c.id).sort()
+  const run=await call('payroll/generate',{month,excluded})
+  assert.equal(run.leavePayPolicy.revision,policy.revision)
+  assert.equal(run.rows[0].items.find(i=>i.key==='请假扣款')?.value,'3300.00')
+  const lock='payroll/runs/'+run.id+'/lock'
+  await call(lock,{})
+  const changed=rules.map(rule=>rule.type==='事假'?{...rule,mode:'paid',affectsFullAttendance:false}:rule)
+  await call(endpoint,{month,rules:changed,revision:policy.revision})
+  const result=await call('payroll/runs/'+run.id)
+  assert.match(result.blocked,/请假计薪规则已变更/)
+  await call('payroll/runs/'+run.id+'/use',{},400)
+  const fresh=await call('payroll/generate',{month,excluded,newVersion:true})
+  assert.equal(fresh.rows[0].items.find(i=>i.key==='全勤奖')?.value,'200.00')
+  assert.equal(fresh.rows[0].items.some(i=>i.key==='请假扣款'),false)
+})

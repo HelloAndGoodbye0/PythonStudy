@@ -1,8 +1,9 @@
 import { payrollWorkbook } from './payrollWorkbook'
-import { sameAttendance, sourceIssue } from './payrollSource'
+import { leavePayPolicyChanged, sameAttendance, sourceIssue } from './payrollSource'
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
+import { leavePayPolicyFor, summarizeLeavePay, validateLeavePayRules, type LeavePay } from '../../shared/leavePay'
 import { minutes } from '../../shared/attendance'
 import { globalPenaltyRules } from './attendance'
 import {
@@ -128,6 +129,7 @@ function buildRow(
   standard: number,
   adjustments: PayrollAdjustment[] = [],
   penaltyRules?: PenaltyRules,
+  leavePay?: LeavePay,
 ): PayrollRow {
   const row: PayrollRow = {
     employeeId: a.id,
@@ -150,6 +152,7 @@ function buildRow(
       policyAbsent: a.policyAbsent ?? 0,
       lateEvents: a.lateEvents ?? [],
       leaveCount: a.leaveCount ?? 0,
+      ...(leavePay ? {leavePay} : {}),
       pending: a.pending,
     },
     adjustments: structuredClone(adjustments),
@@ -163,6 +166,19 @@ function buildRow(
 }
 
 export function registerPayroll(app: Express) {
+  app.get('/api/payroll/leave-pay', (_req, res) => res.json(store.leavePayPolicies()))
+  app.post('/api/payroll/leave-pay', (req, res) => {
+    const { month, rules, revision } = req.body ?? {}
+    ensure(typeof month === 'string' && monthPattern.test(month), '请选择生效月份')
+    const current = store.leavePayPolicies().find(policy => policy.month === month)
+    ensure(current?.revision === revision, '设置已更新，请刷新后重试')
+    const validated = validateLeavePayRules(rules)
+    if (current && JSON.stringify(current.rules) === JSON.stringify(validated)) return res.json(current)
+    const policy = { month, rules: validated, revision: crypto.randomUUID() }
+    store.saveLeavePayPolicy(policy)
+    res.json(policy)
+  })
+
   app.get('/api/payroll/insurance', (_req, res) => res.json(store.insurancePolicies()))
   app.post('/api/payroll/insurance', (req, res) => {
     const { month, rules, revision } = req.body
@@ -222,6 +238,7 @@ export function registerPayroll(app: Express) {
     const excludedNames = excluded.map((c) => c.empNo + ' ' + c.name)
     const profiles = store.payrollProfiles()
     const insurancePolicy = policyFor(store.insurancePolicies(), month)
+    const leavePayPolicy = leavePayPolicyFor(store.leavePayPolicies(), month)
     const standard = standardMinutes(period)
     const rows: PayrollRow[] = period.snapshot!.summary.map((a) => {
       ensure(a.expected > 0, a.name + ' 应出勤为零，请核对在岗区间和日历')
@@ -240,10 +257,18 @@ export function registerPayroll(app: Express) {
         standard,
         previous?.adjustments ?? [],
         penaltyRules,
+        leavePayPolicy && summarizeLeavePay(
+          (period.approvedLeaves ?? []).filter(leave => leave.person === a.id),
+          period.snapshot!.daily.filter(day => day.person === a.id),
+          a.leaveCount ?? 0,
+          leavePayPolicy,
+          standard,
+        ),
       )
     })
     if (draft && !newVersion) {
       draft.insurancePolicy = insurancePolicy
+      draft.leavePayPolicy = leavePayPolicy
       draft.penaltyRules = penaltyRules
       draft.excluded = excludedNames
       draft.rows = rows
@@ -259,6 +284,7 @@ export function registerPayroll(app: Express) {
       version: Math.max(0, ...existing.map((r) => r.version)) + 1,
       excluded: excludedNames,
       insurancePolicy,
+      leavePayPolicy,
       penaltyRules,
       status: 'draft',
       source: { month, version: period.version, locked: period.locked!, contentHash: period.contentHash },
@@ -364,6 +390,7 @@ export function registerPayroll(app: Express) {
       sameAttendance(run, period),
       '出勤数据已变化，请重新生成工资条',
     )
+    ensure(!leavePayPolicyChanged(run, period), '请假计薪规则已变更，请重新生成工资条')
     ensure(run.rows.length > 0, '工资条没有员工')
     const profiles = store.payrollProfiles()
     ensure(
