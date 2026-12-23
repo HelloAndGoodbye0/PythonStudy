@@ -294,10 +294,11 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
           const late = first - part[0][0]
           const lateLimit = p.rules.lateToAbsentAfter ?? 30
           const morningPart = part[0][0] < shift[0][1]
-          if (morningPart && late > lateLimit) {
+          // 有批准请假时，迟到按累计迟到处理，不再升级为旷工半天/全天，避免与请假重复扣款
+          if (morningPart && late > lateLimit && !approved.length) {
             onDutyLate = true
             const afternoonPunch = clocks.some((t) => t >= shift[1][0])
-            const absentMinutes = approved.length ? Math.min(length(part), afternoonPunch ? 240 : 480) : afternoonPunch ? 240 : 480
+            const absentMinutes = afternoonPunch ? 240 : 480
             row.absent += absentMinutes
             row.policyAbsent += absentMinutes
             row.worked = Math.max(0, need - absentMinutes)
@@ -309,7 +310,8 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
             row.missedCount++
             continue
           }
-          const early = part[part.length - 1][1] - last
+          // 只统计最后一次打卡之后、未被批准请假覆盖的应出勤分钟
+          const early = length(cut(part, 0, last))
           row.worked += length(part) - length(cut(part, first, last))
           if (late > p.rules.grace) {
             row.late += late

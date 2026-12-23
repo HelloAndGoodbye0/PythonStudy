@@ -970,6 +970,53 @@ test('精确请假时间按工作时段计算，保留其余工时，并兼容�
   assert.equal(Math.round(legacy[0].hours * 60),170)
 })
 
+test('部分时段请假按迟到累计，早退不重复计入已批准请假', async () => {
+  const { approvedLeaveRows } = await import('../shared/leave.ts')
+  const { analyze, defaults } = await import('../shared/attendance.ts')
+  const month = '2025-01', date = month + '-03'
+  const base = {
+    month, people: [{ id:'test', empNo:'T1', name:'测试', department:'测试', from:date, to:date }],
+    rules: defaults, calendar: {}, punches: [], leaves: [], resolutions: [], events: [], version: 0,
+  }
+  const check = (startTime, endTime, times, type='事假') => {
+    const period = { ...base }
+    period.approvedLeaves = approvedLeaveRows(period, [
+      { id:'r', employeeId:'test', type, from:date, to:date, startTime, endTime, status:'approved' },
+    ])
+    period.punches = times.map(time => ({ person:'test', date, time, source:'文件导入' }))
+    return analyze(period, '2025-02-01').daily.find(row => row.date === date)
+  }
+  // 下午请假后离岗未返回：早退只算未覆盖的 17:00–18:00，不重复计入已批病假
+  const early = check('15:00','17:00',['09:00','11:50','13:20','15:00'],'病假')
+  assert.equal(early.worked,270)
+  assert.equal(early.early,60)
+  assert.equal(early.late,0)
+  assert.equal(early.pending,true)
+  const returned = check('15:00','17:00',['09:00','11:50','13:20','15:00','17:00','18:00'],'病假')
+  assert.equal(returned.worked,330)
+  assert.equal(returned.early,0)
+  assert.equal(returned.pending,false)
+  // 部分请假后到岗晚于旷工阈值：按迟到累计，不升级为旷工半天
+  const late = check('09:00','10:00',['10:40','11:50','13:20','18:00'])
+  assert.equal(late.late,40)
+  assert.equal(late.worked,350)
+  assert.equal(late.absent,0)
+  assert.equal(late.policyAbsent,0)
+  assert.equal(late.status,'迟到')
+  assert.equal(late.pending,true)
+  // 无请假时 9:30 后签到仍按公司制度判旷工半天
+  const noLeave = { ...base, punches: ['09:40','11:50','13:20','18:00'].map(time => ({ person:'test', date, time, source:'文件导入' })) }
+  const absent = analyze(noLeave, '2025-02-01').daily.find(row => row.date === date)
+  assert.equal(absent.policyAbsent,240)
+  assert.match(absent.status,/旷工半天/)
+  // 上午请 2 小时正常出勤不受影响
+  const morning = check('09:00','11:00',['11:00','18:00'])
+  assert.equal(morning.worked,330)
+  assert.equal(morning.late,0)
+  assert.equal(morning.early,0)
+  assert.equal(morning.pending,false)
+})
+
 test('login throttling and invalid certificate setting protection',async()=>{
   for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
   await call('auth/login',{username:'admin',password:'wrong'},400)
