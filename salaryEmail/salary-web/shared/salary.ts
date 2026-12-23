@@ -83,7 +83,6 @@ export function normalizeProfile(profile: SalaryProfile): SalaryProfile {
 export interface AttendanceSlice {
   expected: number
   present: number
-  days: number
   worked: number
   absent: number
   late: number

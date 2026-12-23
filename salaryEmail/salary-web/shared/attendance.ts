@@ -164,7 +164,6 @@ export type Daily = {
 export type Summary = Person & {
   expected: number
   present: number
-  days: number
   worked: number
   late: number
   lateCount: number
@@ -205,14 +204,12 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
   }
   const resolved = new Map(p.resolutions.map((r) => [r.person + '|' + r.date, r]))
   const month = dates(p.month),
-    shift = windows(p.rules),
-    standard = length(shift)
+    shift = windows(p.rules)
   for (const person of p.people) {
     const s: Summary = {
       ...person,
       expected: 0,
       present: 0,
-      days: 0,
       worked: 0,
       late: 0,
       lateCount: 0,
@@ -375,7 +372,6 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       s.missedCount += row.missedCount
       s.makeupCount += row.makeupCount
     }
-    s.days = Number((s.worked / standard).toFixed(4))
     summary.push(s)
   }
   return {

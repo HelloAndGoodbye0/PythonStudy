@@ -475,7 +475,7 @@ const guidance = computed(() => {
           仅统计班次内的工时，扣除午休。宽限仅影响迟到、早退判定。
         </p>
         <template v-if="page === 4">
-          <p class="muted">到岗天数按有正常工时的日期计数，折算天数按正常工时除以标准日工时计算。</p>
+          <p class="muted">到岗天数按有正常工时的日期计数。</p>
         </template>
         <template v-if="page === 2 && p.people.length">
           <div class="bar">
@@ -634,7 +634,6 @@ const guidance = computed(() => {
                 <th>员工 / 工号</th>
                 <th>应出勤</th>
                 <th>到岗</th>
-                <th>折算天数</th>
                 <th>工时</th>
                 <th>迟到 / 早退</th>
                 <th>补签 / 请假</th>
@@ -651,7 +650,6 @@ const guidance = computed(() => {
                 </td>
                 <td>{{ s.expected }}</td>
                 <td>{{ s.present }}</td>
-                <td>{{ s.days }}</td>
                 <td>{{ hours(s.worked) }} h</td>
                 <td>
                   {{ s.lateCount }} 次 / {{ s.earlyCount }} 次<small

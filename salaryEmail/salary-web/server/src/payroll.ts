@@ -140,7 +140,6 @@ function buildRow(
     attendance: {
       expected: a.expected,
       present: a.present,
-      days: a.days,
       worked: a.worked,
       absent: a.absent,
       late: a.late,

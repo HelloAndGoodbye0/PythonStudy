@@ -77,7 +77,7 @@ export function registerLeave(app: Express) {
       locked: p.locked,
       rules: { start: p.rules.start, lunch: p.rules.lunch, resume: p.rules.resume, end: p.rules.end },
       summary: s && {
-        expected: s.expected, present: s.present, days: s.days, worked: s.worked,
+        expected: s.expected, present: s.present, worked: s.worked,
         late: s.late, lateCount: s.lateCount, early: s.early, earlyCount: s.earlyCount,
         absent: s.absent, makeupCount: s.makeupCount, leaveCount: s.leaveCount,
       },

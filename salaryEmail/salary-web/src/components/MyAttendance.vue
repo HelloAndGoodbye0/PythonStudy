@@ -24,7 +24,6 @@ type MyAttendance = {
   summary?: {
     expected: number
     present: number
-    days: number
     worked: number
     late: number
     lateCount: number
@@ -129,7 +128,6 @@ onMounted(load)
       <div v-if="data.summary" class="stats">
         <div><span>应出勤</span><strong>{{ data.summary.expected }} 天</strong></div>
         <div><span>到岗</span><strong>{{ data.summary.present }} 天</strong></div>
-        <div><span>折算天数</span><strong>{{ data.summary.days }} 天</strong></div>
         <div><span>正常工时</span><strong>{{ hours(data.summary.worked) }} h</strong></div>
         <div><span>迟到</span><strong>{{ data.summary.lateCount }} 次 / {{ data.summary.late }} 分</strong></div>
         <div><span>早退</span><strong>{{ data.summary.earlyCount }} 次 / {{ data.summary.early }} 分</strong></div>

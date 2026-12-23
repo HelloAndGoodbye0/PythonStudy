@@ -533,7 +533,6 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   await act('decision',{id:'old',status:'已通过'},400)
   assert.equal(v.period.requests,undefined)
   assert.equal(v.analysis.daily[1].status,'无打卡')
-  assert.equal(v.analysis.summary[0].days,1)
   assert.equal(v.analysis.pending,1)
   await act('request',{...leave,kind:'加班'},400)
   await act('resolve',{date:'2024-04-02',person,kind:'确认缺勤'})
