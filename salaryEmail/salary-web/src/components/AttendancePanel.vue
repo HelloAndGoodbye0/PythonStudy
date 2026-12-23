@@ -460,11 +460,6 @@ const guidance = computed(() => {
         <div class="panel-head">
           <h3>{{ page === 0 && !editable ? '打卡记录' : pages[page] }}</h3>
           <span class="spacer" />
-          <template v-if="page === 0 && !readonly && !p.locked">
-            <button class="btn" :disabled="busy || !p.people.length" @click="open('punch', '手动添加打卡')">
-              手动补卡
-            </button>
-          </template>
         </div>
         <AttendanceImport
           v-if="page === 0 && !readonly && !p.locked"
@@ -609,7 +604,11 @@ const guidance = computed(() => {
                 <td>{{ v.late }} / {{ v.early }}</td>
                 <td v-if="editable">
                   <div class="buttons">
-                    <button class="text-btn" @click="open('punch', '手动补卡', v.person, v.date)">
+                    <button
+                      v-if="page !== 0"
+                      class="text-btn"
+                      @click="open('punch', '手动补卡', v.person, v.date)"
+                    >
                       补卡
                     </button>
                     <button
