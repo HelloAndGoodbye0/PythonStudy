@@ -22,6 +22,7 @@ export type LeaveRequest = {
 export type LeaveReviewer = { primary: string; backup: string }
 export type LeaveList = {
   hasApprovalAccess: boolean
+  isBackupApprover: boolean
   requests: (LeaveRequest & { canReview: boolean; lockedMonths: string[] })[]
   historical: (LeaveRecord & { name: string })[]
 }

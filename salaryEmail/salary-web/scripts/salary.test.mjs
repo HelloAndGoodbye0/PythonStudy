@@ -855,6 +855,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   }
   await signIn(employee)
   assert.equal((await call('leave/requests')).hasApprovalAccess,true)
+  assert.equal((await call('leave/requests')).isBackupApprover,true)
   await call('contacts', undefined, 403)
   await call('payroll/runs', undefined, 403)
   await call('contacts/' + employee.id + '/login', undefined, 403)
@@ -874,6 +875,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   await signIn(reviewer)
   const reviewerList = await call('leave/requests')
   assert.equal(reviewerList.hasApprovalAccess, true)
+  assert.equal(reviewerList.isBackupApprover, false)
   assert.equal(reviewerList.requests[0].canReview, true)
   await call(change, { action:'approve' })
   cookie = adminCookie

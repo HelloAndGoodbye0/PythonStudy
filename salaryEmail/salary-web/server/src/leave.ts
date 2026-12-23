@@ -20,6 +20,13 @@ function hasApprovalAccess(res: Response) {
   return reviewer?.primary === employee.id || reviewer?.backup === employee.id
 }
 
+function isBackupApprover(res: Response) {
+  const employee = store.contacts.find(c => c.id === res.locals.employeeId && c.active)
+  if (!employee || !store.leaveAccount(employee.id)) return false
+  const reviewer = store.leaveReviewers()[employee.department]
+  return reviewer?.backup === employee.id && reviewer.primary !== employee.id
+}
+
 function canReview(res: Response, request: LeaveRequest) {
   const id = res.locals.employeeId
   if (id === request.employeeId) return false
@@ -114,6 +121,7 @@ export function registerLeave(app: Express) {
       r.employeeId === res.locals.employeeId || canReview(res, r))
     res.json({
       hasApprovalAccess: hasApprovalAccess(res),
+      isBackupApprover: isBackupApprover(res),
       requests: requests.map(r => ({
         ...r,
         canReview: canReview(res, r),

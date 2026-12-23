@@ -33,7 +33,7 @@ const busy = ref(false)
 const loading = ref(true)
 const error = ref('')
 const notice = ref('')
-const data = ref<LeaveList>({ hasApprovalAccess: false, requests: [], historical: [] })
+const data = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, requests: [], historical: [] })
 const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.employeeId ? 'apply' : 'review')
 const decision = ref<{ id: string; action: string; label: string; note: string }>()
 const statuses: Record<LeaveRequest['status'], string> = {
@@ -102,6 +102,9 @@ function updateRequest() {
       <button v-for="tab in tabs" :key="tab.id" :aria-current="page===tab.id?'page':undefined"
         :disabled="busy" @click="page=tab.id;decision=undefined;error=notice=''">{{ tab.name }}</button>
     </nav>
+    <p v-if="data.isBackupApprover && (page==='review'||page==='all')" class="setup-note">
+      备用审批人：仅在部门负责人本人请假，或负责人未设置 / 停用 / 未开通账号时参与审批。
+    </p>
     <p v-if="loading" class="empty">正在读取请假记录…</p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="alerts" role="alert">{{ error }}</p>
