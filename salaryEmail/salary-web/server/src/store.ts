@@ -616,11 +616,26 @@ export const store = {
       .all()
       .map((r) => String(r.period))
   },
-  leavePayPolicies():import('../../shared/leavePay').LeavePayPolicy[] {
-    return sql.prepare('SELECT data FROM leave_pay_policies ORDER BY month DESC').all().map(row=>JSON.parse(String(row.data)))
+  leavePayPolicy():import('../../shared/leavePay').LeavePayPolicy|undefined {
+    const row=sql.prepare("SELECT data FROM attendance_config WHERE key='leavePayPolicy'").get()
+    return row ? JSON.parse(String(row.data)) : undefined
   },
   saveLeavePayPolicy(policy:import('../../shared/leavePay').LeavePayPolicy) {
-    sql.prepare('INSERT OR REPLACE INTO leave_pay_policies VALUES(?,?)').run(policy.month,JSON.stringify(policy))
+    sql.prepare("INSERT OR REPLACE INTO attendance_config(key,data) VALUES('leavePayPolicy',?)").run(JSON.stringify(policy))
+  },
+  /** 旧版按月配置，仅供首次迁移为全局配置 */
+  legacyLeavePayPolicies():import('../../shared/leavePay').LeavePayPolicy[] {
+    return sql.prepare('SELECT data FROM leave_pay_policies ORDER BY month DESC').all().map(row=>JSON.parse(String(row.data)))
+  },
+  /** 请假计薪规则为公司统一配置；首次使用时从最近一份旧版按月配置迁移，之后所有月份共用同一版本。 */
+  globalLeavePayPolicy():import('../../shared/leavePay').LeavePayPolicy|undefined {
+    const saved = this.leavePayPolicy()
+    if (saved) return saved
+    const legacy = this.legacyLeavePayPolicies()[0]
+    if (!legacy) return undefined
+    const policy:import('../../shared/leavePay').LeavePayPolicy = { revision: legacy.revision, rules: legacy.rules }
+    this.saveLeavePayPolicy(policy)
+    return policy
   },
   insurancePolicies():import('../../shared/insurance').Policy[]{
     return sql.prepare('SELECT data FROM insurance_policies ORDER BY month DESC').all().map(r=>JSON.parse(String(r.data)))

@@ -7,11 +7,8 @@ export type LeavePayRule = {
   percent: number
   affectsFullAttendance: boolean
 }
-export type LeavePayPolicy = { month: string; revision: string; rules: LeavePayRule[] }
-
-export function leavePayPolicyFor(policies: LeavePayPolicy[], month: string) {
-  return policies.filter(policy => policy.month <= month).sort((a,b) => b.month.localeCompare(a.month))[0]
-}
+/** 请假计薪规则为公司统一配置，所有月份沿用 */
+export type LeavePayPolicy = { revision: string; rules: LeavePayRule[] }
 
 export function validateLeavePayRules(input: unknown): LeavePayRule[] {
   if (!Array.isArray(input) || input.length !== leaveTypes.length) throw Error('请为每个假别设置计薪规则')

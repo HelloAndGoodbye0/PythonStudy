@@ -3,7 +3,7 @@ import { leavePayPolicyChanged, sameAttendance, sourceIssue } from './payrollSou
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
-import { leavePayPolicyFor, summarizeLeavePay, validateLeavePayRules, type LeavePay } from '../../shared/leavePay'
+import { summarizeLeavePay, validateLeavePayRules, type LeavePay, type LeavePayPolicy } from '../../shared/leavePay'
 import { minutes } from '../../shared/attendance'
 import { globalPenaltyRules } from './attendance'
 import {
@@ -165,15 +165,14 @@ function buildRow(
 }
 
 export function registerPayroll(app: Express) {
-  app.get('/api/payroll/leave-pay', (_req, res) => res.json(store.leavePayPolicies()))
+  app.get('/api/payroll/leave-pay', (_req, res) => res.json(store.globalLeavePayPolicy() ?? null))
   app.post('/api/payroll/leave-pay', (req, res) => {
-    const { month, rules, revision } = req.body ?? {}
-    ensure(typeof month === 'string' && monthPattern.test(month), '请选择生效月份')
-    const current = store.leavePayPolicies().find(policy => policy.month === month)
+    const { rules, revision } = req.body ?? {}
+    const current = store.globalLeavePayPolicy()
     ensure(current?.revision === revision, '设置已更新，请刷新后重试')
     const validated = validateLeavePayRules(rules)
     if (current && JSON.stringify(current.rules) === JSON.stringify(validated)) return res.json(current)
-    const policy = { month, rules: validated, revision: crypto.randomUUID() }
+    const policy: LeavePayPolicy = { rules: validated, revision: crypto.randomUUID() }
     store.saveLeavePayPolicy(policy)
     res.json(policy)
   })
@@ -237,7 +236,7 @@ export function registerPayroll(app: Express) {
     const excludedNames = excluded.map((c) => c.empNo + ' ' + c.name)
     const profiles = store.payrollProfiles()
     const insurancePolicy = policyFor(store.insurancePolicies(), month)
-    const leavePayPolicy = leavePayPolicyFor(store.leavePayPolicies(), month)
+    const leavePayPolicy = store.globalLeavePayPolicy()
     const standard = standardMinutes(period)
     const rows: PayrollRow[] = period.snapshot!.summary.map((a) => {
       ensure(a.expected > 0, a.name + ' 应出勤为零，请核对在岗区间和日历')

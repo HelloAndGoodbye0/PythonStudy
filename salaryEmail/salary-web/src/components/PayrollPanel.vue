@@ -482,7 +482,7 @@ onMounted(async()=>{
     </template>
 
     <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>
-    <LeavePaySettings v-else-if="page==='leavePay'" :initial-month="month" />
+    <LeavePaySettings v-else-if="page==='leavePay'" />
     <template v-else-if="page === 'generate'">
       <div class="guide-line">
         <div>

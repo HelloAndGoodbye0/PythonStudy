@@ -1,36 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { req } from '../api'
 import { leaveTypes } from '../../shared/leave'
-import { leavePayPolicyFor, type LeavePayPolicy, type LeavePayRule } from '../../shared/leavePay'
+import type { LeavePayPolicy, LeavePayRule } from '../../shared/leavePay'
 
-const props = defineProps<{ initialMonth?: string }>()
 type DraftRule = Omit<LeavePayRule, 'mode' | 'percent'> & { mode: LeavePayRule['mode'] | ''; percent: number | '' }
-const month = ref(props.initialMonth || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7))
-const policies = ref<LeavePayPolicy[]>([])
+const policy = ref<LeavePayPolicy | null>(null)
 const draft = ref<DraftRule[]>([])
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
-const effective = computed(() => leavePayPolicyFor(policies.value, month.value))
-const savedForMonth = computed(() => policies.value.find(policy => policy.month === month.value))
-const complete = computed(() => !!month.value && draft.value.length === leaveTypes.length &&
+const complete = computed(() => draft.value.length === leaveTypes.length &&
   draft.value.every(rule => rule.mode && (rule.mode !== 'ratio' || rule.percent !== '')))
 
 function loadDraft() {
   draft.value = leaveTypes.map(type => {
-    const rule = effective.value?.rules.find(rule => rule.type === type)
+    const rule = policy.value?.rules.find(rule => rule.type === type)
     return rule ? { ...rule } : { type, mode:'', percent:'', affectsFullAttendance:true }
   })
 }
-watch(month, () => {
-  message.value = error.value = ''
-  loadDraft()
-})
 onMounted(async () => {
   busy.value = true
   try {
-    policies.value = await req<LeavePayPolicy[]>('/api/payroll/leave-pay')
+    policy.value = await req<LeavePayPolicy | null>('/api/payroll/leave-pay')
     loadDraft()
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
@@ -40,13 +32,12 @@ async function save() {
   busy.value = true
   error.value = message.value = ''
   try {
-    const policy = await req<LeavePayPolicy>('/api/payroll/leave-pay', {
+    policy.value = await req<LeavePayPolicy>('/api/payroll/leave-pay', {
       method:'POST',
-      body:JSON.stringify({ month:month.value, revision:savedForMonth.value?.revision, rules:draft.value }),
+      body:JSON.stringify({ revision:policy.value?.revision, rules:draft.value }),
     })
-    policies.value = [...policies.value.filter(p => p.month !== policy.month), policy]
     loadDraft()
-    message.value = policy.month + ' 起执行。若当月已有含请假的工资条，请重新核算。'
+    message.value = '已保存为公司统一配置，所有月份沿用。若已有含请假且未锁定的工资条，请重新核算。'
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
@@ -57,11 +48,9 @@ async function save() {
     <div class="panel-head">
       <div>
         <h3>请假计薪规则</h3>
-        <small v-if="effective">{{ effective.month }} 起执行{{ savedForMonth ? '' : '，本月沿用该标准' }}</small>
-        <small v-else>请为各假别选择计薪方式。保存前，当月沿用原有算法。</small>
+        <small>公司统一配置，配置一次后所有月份沿用。</small>
       </div>
       <span class="spacer"/>
-      <label class="field">生效月份<input type="month" v-model="month" required min="2000-01" max="2099-12" :disabled="busy" /></label>
     </div>
     <div v-if="draft.length" class="table-wrap">
       <table class="grid">

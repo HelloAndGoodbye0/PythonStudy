@@ -47,7 +47,7 @@ const toMin = t => minutes(t)
 const admin = await login('admin', 'full-secret')
 let rev = (await call('contacts', undefined, admin)).data.revision
 rev = (await call('departments', { revision: rev, name: '技术部' }, admin)).data.revision
-await call('payroll/leave-pay', { month, rules: leaveTypes.map(type => ({
+await call('payroll/leave-pay', { rules: leaveTypes.map(type => ({
   type,
   mode: type === '事假' || type === '其他' ? 'unpaid' : type === '病假' ? 'ratio' : 'paid',
   percent: type === '病假' ? 20 : type === '事假' || type === '其他' ? 0 : 100,

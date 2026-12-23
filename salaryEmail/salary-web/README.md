@@ -93,9 +93,9 @@ npm run gen:demo    # 在上级目录生成示例数据（见文末）
 
 ### 请假计薪规则
 
-1. 按生效月份为年假、事假、病假、调休、婚假、其他六类假别分别设置计薪方式：**带薪（100%）/ 无薪（0%）/ 按比例计薪（0–100%，最多两位小数）**，并勾选是否影响全勤奖。未单独设置的月份沿用最近一份生效标准。
+1. 公司统一配置，配置一次后所有月份沿用：为年假、事假、病假、调休、婚假、其他六类假别分别设置计薪方式：**带薪（100%）/ 无薪（0%）/ 按比例计薪（0–100%，最多两位小数）**，并勾选是否影响全勤奖。
 2. 请假分钟按各假别比例折算无薪分钟，统一生成「请假扣款」并计入基本工资、按比例收入项目和勾选计入缺勤基数的项目，避免与「缺勤扣薪」重复扣减；不影响全勤奖的假别可保留全勤奖（仍需满足其他全勤条件）。
-3. 保存规则会生成规则版本并写入工资条快照；若当月已有含已批准请假的工资条，规则变更后来源失效，需重新核算，已锁定工资条保留原快照。
+3. 保存规则会生成统一规则版本并写入工资条快照；任何月份已有含已批准请假的工资条，规则变更后来源失效，需重新核算，已锁定工资条保留原快照。
 
 ### 薪资档案（位于员工管理 → 薪资档案）
 
@@ -166,7 +166,7 @@ npm run gen:demo    # 在上级目录生成示例数据（见文末）
 ## 数据存储、迁移与恢复
 
 - 数据目录默认为 `server/data`（可用环境变量 `SALARY_DATA_DIR` 指定）。SQLite 数据库为 `salary.sqlite`，配置保存在 `settings.json`，会话密钥保存在 `.session-secret`（可用 `SESSION_SECRET` 覆盖）。SQLite 使用独占锁，同一数据目录只能启动一个实例。
-- 主要表：`attendance` / `attendance_config` 保存考勤、打卡补签类型、审批通过的请假记录和班次；`attendance_config` 同时保存公司统一的考勤扣款规则（所有月份沿用，锁定时写入工资条快照）；`leave_accounts` / `department_access` / `leave_reviewers` / `leave_requests` 保存员工登录账号（scrypt 校验值）、部门角色、请假审批人与请假申请审批记录；`leave_pay_policies` / `insurance_policies` 保存按月生效的请假计薪与公司扣款规则；`workspace` 保存当前批次与员工表，`salary_profiles`（员工 + 生效月份联合主键）/ `salary_profile_history` 保存档案与历史，`salary_runs` 保存各版工资条；`batches` / `deliveries` / `audit` / `reports` 保存批次、发送记录与审计。
+- 主要表：`attendance` / `attendance_config` 保存考勤、打卡补签类型、审批通过的请假记录和班次；`attendance_config` 同时保存公司统一的考勤扣款规则（所有月份沿用，锁定时写入工资条快照）；`leave_accounts` / `department_access` / `leave_reviewers` / `leave_requests` 保存员工登录账号（scrypt 校验值）、部门角色、请假审批人与请假申请审批记录；`attendance_config` 的 `leavePayPolicy` 键保存公司统一的请假计薪规则（旧 `leave_pay_policies` 表仅用于首次迁移），`insurance_policies` 保存按月生效的公司扣款规则；`workspace` 保存当前批次与员工表，`salary_profiles`（员工 + 生效月份联合主键）/ `salary_profile_history` 保存档案与历史，`salary_runs` 保存各版工资条；`batches` / `deliveries` / `audit` / `reports` 保存批次、发送记录与审计。
 - 启动时如果存在旧版 `db.json` 且数据库尚无工作区数据，会自动迁移员工、工资、历史日志到 `salary.sqlite`，旧文件保留，旧预约关闭；无法识别月份的旧日志只用于查询。启动时及运行期间每小时检查并在 `server/data/backups` 生成每日快照 `salary-YYYY-MM-DD.sqlite`，保留最近 14 份。
 - 数据库和备份含工资明细与邮件内容，请限制目录访问并单独保管配置与异地备份。恢复前停止服务、备份当前目录；将快照复制到干净数据目录的 `salary.sqlite`，恢复相应 `settings.json`，核对是否存在待执行预约和备份之后已提交的邮件，避免重复发送；勿混用旧 journal 文件。
 - 兼容说明：当前界面不再提供工资表上传入口，工资条统一由薪资管理生成；后端仍保留 `/api/import` 及 Excel/CSV 解析能力供旧数据或自动化兼容使用，员工通讯录界面也不再提供 Excel 导入。

@@ -814,7 +814,7 @@ test('请假计薪按计薪方式只扣一次，带薪假可保留全勤奖', as
   assert.equal(partialDaily.items.find(i=>i.key==='请假扣款')?.value,'40.00')
 })
 
-test('工资条根据生效月应用请假规则，规则变化后须重新核算', async () => {
+test('请假计薪规则为公司统一配置，规则变化后须重新核算', async () => {
   await call('auth/login',{username:'admin',password:'payroll-secret'})
   const {defaults, analyze} = await import('../shared/attendance.ts')
   const {leaveTypes} = await import('../shared/leave.ts')
@@ -829,16 +829,30 @@ test('工资条根据生效月应用请假规则，规则变化后须重新核�
   await call('payroll/profiles',{employeeId:person.id,effectiveFrom:month,base:'6600',method:'fixed',fullAttendance:'200'})
   const endpoint='payroll/leave-pay'
   const rules=leaveTypes.map(type=>({type,mode:type==='事假'?'ratio':'paid',percent:50,affectsFullAttendance:type==='事假'}))
-  await call(endpoint,{month,rules:rules.slice(1)},400)
-  const policy=await call(endpoint,{month,rules})
+  await call(endpoint,{rules:rules.slice(1)},400)
+  const policy=await call(endpoint,{rules})
+  assert.equal('month' in policy,false)
+  assert.deepEqual(await call(endpoint),policy)
   const excluded=(await call('contacts')).contacts.filter(c=>c.active&&c.id!==person.id).map(c=>c.id).sort()
   const run=await call('payroll/generate',{month,excluded})
   assert.equal(run.leavePayPolicy.revision,policy.revision)
   assert.equal(run.rows[0].items.find(i=>i.key==='请假扣款')?.value,'3300.00')
+  // 统一配置不跟随月份：新月份直接使用同一版本
+  const other='2025-10'
+  const otherDate=other+'-01'
+  const otherLeave={...leave,id:'other-leave',date:otherDate}
+  const otherPeriod={month:other,people:[{...person,from:otherDate,to:otherDate}],rules:defaults,calendar:{},punches:[],
+    leaves:[],approvedLeaves:[otherLeave],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
+  otherPeriod.snapshot=analyze(otherPeriod,'2025-10-01')
+  store.saveAttendance(other,otherPeriod)
+  await call('payroll/profiles',{employeeId:person.id,effectiveFrom:other,base:'6600',method:'fixed',fullAttendance:'200'})
+  const otherRun=await call('payroll/generate',{month:other,excluded})
+  assert.equal(otherRun.leavePayPolicy.revision,policy.revision)
+  assert.equal(otherRun.rows[0].items.find(i=>i.key==='请假扣款')?.value,'3300.00')
   const lock='payroll/runs/'+run.id+'/lock'
   await call(lock,{})
   const changed=rules.map(rule=>rule.type==='事假'?{...rule,mode:'paid',affectsFullAttendance:false}:rule)
-  await call(endpoint,{month,rules:changed,revision:policy.revision})
+  await call(endpoint,{rules:changed,revision:policy.revision})
   const result=await call('payroll/runs/'+run.id)
   assert.match(result.blocked,/请假计薪规则已变更/)
   await call('payroll/runs/'+run.id+'/use',{},400)

@@ -1,6 +1,5 @@
 import type { Period } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
-import { leavePayPolicyFor } from '../../shared/leavePay'
 import { store } from './store'
 
 export function sameAttendance(run: PayrollRun, p: Period | undefined) {
@@ -14,7 +13,7 @@ export function sameAttendance(run: PayrollRun, p: Period | undefined) {
 
 export function leavePayPolicyChanged(run: PayrollRun, period: Period | undefined) {
   if (!period?.approvedLeaves?.length) return false
-  return leavePayPolicyFor(store.leavePayPolicies(), run.month)?.revision !== run.leavePayPolicy?.revision
+  return store.globalLeavePayPolicy()?.revision !== run.leavePayPolicy?.revision
 }
 
 // 历史快照仍可查阅。只允许发送当前考勤对应的最高锁定版本。
