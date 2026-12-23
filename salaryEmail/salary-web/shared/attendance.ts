@@ -68,8 +68,12 @@ export function makeupSlot(rules: Shift, time: string) {
 export type Resolution = {
   person: string
   date: string
-  kind: '确认出勤' | '确认缺勤' | '认可打卡'
+  kind: '确认出勤' | '确认缺勤' | '认可打卡' | '自定义核对'
   reason: string
+  worked?: number
+  late?: number
+  early?: number
+  absent?: number
 }
 export type Period = {
   month: string
@@ -336,6 +340,14 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         row.worked = 0
         row.absent = need
         row.late = row.early = 0
+        row.missedCount = 0
+      }
+      if (fix?.kind === '自定义核对') {
+        row.worked = fix.worked ?? 0
+        row.absent = fix.absent ?? 0
+        row.late = fix.late ?? 0
+        row.early = fix.early ?? 0
+        row.policyAbsent = 0
         row.missedCount = 0
       }
       if (onDutyLate && !fix) row.onDutyLate = true

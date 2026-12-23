@@ -1017,6 +1017,47 @@ test('部分时段请假按迟到累计，早退不重复计入已批准请假',
   assert.equal(morning.pending,false)
 })
 
+test('自定义核对覆盖异常日工时与扣项，并纳入锁定内容指纹', async () => {
+  const { dates } = await import('../shared/attendance.ts')
+  const directory = await call('contacts')
+  const person = directory.contacts.find(c => c.active).id
+  const path = 'attendance/2024-05', day = '2024-05-01'
+  let v = await call(path)
+  const calendar = Object.fromEntries(dates('2024-05').map(d => [d, d === day]))
+  v = await call(path, { version: v.period.version, action: 'settings', rules: v.period.rules, calendar })
+  for (const c of v.period.people)
+    v = await call(path, { version: v.period.version, action: 'range', person: c.id, from: day, to: day })
+  assert.ok(v.analysis.daily.some(d => d.person === person && d.date === day && d.pending))
+  const act = async (body, status = 200) => {
+    const res = await call(path, { version: v.period.version, action: 'resolve', reason: '核实', ...body }, status)
+    if (status === 200) v = res
+    return res
+  }
+  await act({ person, date: day, kind: '自定义核对', worked: -1, late: 0, early: 0, absent: 0 }, 400)
+  await act({ person, date: day, kind: '自定义核对', worked: 100.5, late: 0, early: 0, absent: 0 }, 400)
+  await act({ person, date: day, kind: '自定义核对', worked: 400, late: 0, early: 0, absent: 100 }, 400)
+  await act({ person, date: day, kind: '自定义核对', worked: 300 }, 400)
+  for (const row of v.analysis.daily.filter(d => d.pending))
+    await act(row.person === person
+      ? { person, date: day, kind: '自定义核对', worked: 200, late: 30, early: 20, absent: 200 }
+      : { person: row.person, date: row.date, kind: '自定义核对', worked: 0, late: 0, early: 0, absent: 0 })
+  const summary = v.analysis.summary.find(s => s.id === person)
+  assert.equal(v.analysis.pending, 0)
+  assert.equal(summary.worked, 200)
+  assert.equal(summary.late, 30)
+  assert.equal(summary.early, 20)
+  assert.equal(summary.absent, 200)
+  assert.equal(summary.policyAbsent, 0)
+  assert.equal(v.analysis.daily.find(d => d.person === person && d.date === day).status, '自定义核对')
+  v = await call(path, { version: v.period.version, action: 'lock', confirmed: true })
+  const firstHash = v.period.contentHash
+  v = await call(path, { version: v.period.version, action: 'unlock', reason: '更正' })
+  v = await call(path, { version: v.period.version, action: 'undo', person, date: day, reason: '重新核实' })
+  await act({ person, date: day, kind: '自定义核对', worked: 250, late: 10, early: 0, absent: 150 })
+  const locked = await call(path, { version: v.period.version, action: 'lock', confirmed: true })
+  assert.notEqual(locked.period.contentHash, firstHash)
+})
+
 test('login throttling and invalid certificate setting protection',async()=>{
   for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
   await call('auth/login',{username:'admin',password:'wrong'},400)

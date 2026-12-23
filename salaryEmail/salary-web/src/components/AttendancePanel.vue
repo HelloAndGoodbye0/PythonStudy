@@ -31,6 +31,7 @@ const employeeDays = computed(() => a.value?.daily.filter((d) => d.person === em
 function calendarStatus(day: Daily) {
   if (day.status === '确认出勤') return '正常'
   if (day.status === '确认缺勤') return '缺勤'
+  if (day.status === '自定义核对') return day.worked > 0 ? '正常' : day.absent > 0 ? '缺勤' : '自定义核对'
   if (day.status !== '认可打卡') return day.status
   if (!day.work) return '休息'
   const issues = [
@@ -47,7 +48,7 @@ function calendarNotes(day: Daily) {
   if (day.makeupCount > 0) {
     notes.push({ kind: 'makeup', label: day.makeupCount === 1 ? '已补卡' : '已补卡 ×' + day.makeupCount })
   }
-  if (['确认出勤', '确认缺勤', '认可打卡'].includes(day.status)) {
+  if (['确认出勤', '确认缺勤', '认可打卡', '自定义核对'].includes(day.status)) {
     notes.push({ kind: 'review', label: '已核对' })
   }
   return notes
@@ -189,10 +190,18 @@ const form = ref({
   time: '',
   reason: '',
   kind: '',
+  worked: 0,
+  late: 0,
+  early: 0,
+  absent: 0,
   hours: 8,
   leaveType: '事假',
 })
 const selected = ref<Daily>()
+const standardMinutes = computed(() => {
+  const r = p.value?.rules
+  return r ? minutes(r.lunch) - minutes(r.start) + minutes(r.end) - minutes(r.resume) : 480
+})
 function makeupTypeOf(time: string) {
   const r = p.value!.rules
   const midday = (minutes(r.lunch) + minutes(r.resume)) / 2
@@ -249,8 +258,12 @@ async function open(op: string, title: string, person = '', date = '', time = ''
       op === 'resolve'
         ? !selected.value?.work || (selected.value?.worked && !selected.value?.status.includes('缺卡'))
           ? '认可打卡'
-          : '确认出勤'
+          : '自定义核对'
         : '',
+    worked: selected.value?.worked ?? 0,
+    late: selected.value?.late ?? 0,
+    early: selected.value?.early ?? 0,
+    absent: selected.value?.absent ?? 0,
     hours: 8,
     leaveType: '事假',
   }
@@ -709,6 +722,7 @@ const guidance = computed(() => {
                 >核对结果<select v-model="form.kind">
                   <option v-if="selected.work">确认出勤</option>
                   <option v-if="selected.work">确认缺勤</option>
+                  <option v-if="selected.work">自定义核对</option>
                   <option v-if="!selected.work || (selected.worked && !selected.status.includes('缺卡'))">
                     认可打卡
                   </option>
@@ -717,11 +731,21 @@ const guidance = computed(() => {
               <div class="kind-help wide">
                 <small v-if="selected.work"><b>确认出勤：</b>按整段班次计入工时，清除迟到早退。</small>
                 <small v-if="selected.work"><b>确认缺勤：</b>按缺勤处理，工时为 0。</small>
+                <small v-if="selected.work"><b>自定义核对：</b>按填写的分钟数覆盖当天核算，适用于部分请假、外勤等混合异常。</small>
                 <small
                   v-if="!selected.work || (selected.worked && !selected.status.includes('缺卡'))"
                 ><b>认可打卡：</b>接受现有打卡计算结果，不新增打卡。</small>
                 <small class="help-foot">仅缺一次卡建议先补卡；核对错了可撤回。</small>
               </div>
+              <template v-if="form.kind === '自定义核对' && selected.work">
+                <div class="wide custom-grid">
+                  <label>实际出勤（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.worked" /></label>
+                  <label>迟到（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.late" /></label>
+                  <label>早退（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.early" /></label>
+                  <label>缺勤（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.absent" /></label>
+                </div>
+                <small class="wide">按填写值覆盖当天核算；出勤与缺勤之和不超过 {{ standardMinutes }} 分钟，缺勤按「缺勤扣薪」处理，迟到与早退按考勤扣款规则计算，已批准请假仍单独计薪。</small>
+              </template>
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
               解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。重新锁定后，考勤内容相同可沿用原工资条，内容变化需重新核算。已发送邮件不会撤回。
@@ -934,6 +958,17 @@ dialog h3 {
 }
 .kind-help b {
   color: var(--text);
+}
+.custom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+.custom-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
 }
 @media (max-width: 900px) {
   .att-tabs {

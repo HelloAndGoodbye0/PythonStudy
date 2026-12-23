@@ -9,6 +9,7 @@ import {
   makeupSlot,
   workday,
   type Period,
+  type Resolution,
   type Shift,
 } from '../../shared/attendance'
 import { defaultPenaltyRules, normalizePenaltyRules, type PenaltyRules } from '../../shared/attendancePenalty'
@@ -149,7 +150,7 @@ function fingerprint(p: Period) {
     daily: sorted(snapshot.daily.map(({ onDutyLate, ...row }) => row)),
     summary: sorted(snapshot.summary),
     leaves: sorted(scope.leaves.map(l => [l.person, l.date, l.hours, l.type])),
-    resolutions: sorted(scope.resolutions.map(r => [r.person, r.date, r.kind])),
+    resolutions: sorted(scope.resolutions.map(r => [r.person, r.date, r.kind, r.worked, r.late, r.early, r.absent])),
     makeup: sorted(scope.punches.filter(v => !v.voidReason && v.makeupType)
       .map(v => [v.person, v.date, v.time, v.makeupType])),
   }
@@ -309,12 +310,29 @@ function change(p: Period, b: any): string {
   if (b.action === 'resolve') {
     const row = currentAnalysis(scope).daily.find((v) => v.person === person.id && v.date === d)
     ensure(row?.pending, '请刷新异常列表')
-    ensure(['确认出勤', '确认缺勤', '认可打卡'].includes(b.kind), '请选择处理方式')
+    ensure(['确认出勤', '确认缺勤', '认可打卡', '自定义核对'].includes(b.kind), '请选择处理方式')
     if (b.kind === '认可打卡')
       ensure(!row.work || (row.worked > 0 && !row.status.includes('缺卡')), '缺卡请先补卡或核实出勤')
     else ensure(row.work, '休息日只能核对打卡')
-    p.resolutions.push({ person: person.id, date: d, kind: b.kind, reason: why })
-    return label + b.kind + ' · ' + why
+    const fix: Resolution = { person: person.id, date: d, kind: b.kind, reason: why }
+    let detail = ''
+    if (b.kind === '自定义核对') {
+      const standard = minutes(p.rules.lunch) - minutes(p.rules.start) + minutes(p.rules.end) - minutes(p.rules.resume)
+      const names = { worked: '出勤', late: '迟到', early: '早退', absent: '缺勤' } as const
+      const values = {} as Record<keyof typeof names, number>
+      for (const key of Object.keys(names) as (keyof typeof names)[]) {
+        const value = b[key]
+        ensure(Number.isInteger(value) && value >= 0 && value <= standard,
+          '自定义核对的' + names[key] + '分钟须为 0 到 ' + standard + ' 之间的整数')
+        values[key] = value
+      }
+      ensure(values.worked + values.absent <= standard,
+        '自定义出勤与缺勤分钟之和不能超过日标准工时 ' + standard + ' 分钟')
+      Object.assign(fix, values)
+      detail = ` 出勤 ${values.worked} / 迟到 ${values.late} / 早退 ${values.early} / 缺勤 ${values.absent} 分`
+    }
+    p.resolutions.push(fix)
+    return label + b.kind + detail + ' · ' + why
   }
   if (b.action === 'undo') {
     clear(person.id, d, d)
