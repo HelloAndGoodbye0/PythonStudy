@@ -6,6 +6,7 @@ import {
   defaults,
   employed,
   minutes,
+  makeupSlot,
   workday,
   type Period,
   type Shift,
@@ -141,7 +142,7 @@ function fingerprint(p: Period) {
     month: p.month,
     rules: { ...rules, weekdays: [...rules.weekdays].sort() },
     calendar: dates(p.month).map(day => workday(p, day)),
-    daily: sorted(snapshot.daily),
+    daily: sorted(snapshot.daily.map(({ onDutyLate, ...row }) => row)),
     summary: sorted(snapshot.summary),
     leaves: sorted(scope.leaves.map(l => [l.person, l.date, l.hours, l.type])),
     resolutions: sorted(scope.resolutions.map(r => [r.person, r.date, r.kind])),
@@ -329,10 +330,19 @@ function change(p: Period, b: any): string {
   }
   const old = p.punches.find((v) => !v.voidReason && punchKey(v) === punchKey(record))
   if (b.action === 'punch') {
+    if (makeupType === 'offDuty') {
+      const row = currentAnalysis(scope).daily.find(v => v.person === person.id && v.date === d)
+      ensure(!row?.onDutyLate, '该员工当天有上班迟到待处理，请使用上班补签额度')
+    }
+    const alreadyMadeUp = p.punches.some(v =>
+      !v.voidReason && v.makeupType && v.person === person.id && v.date === d &&
+      makeupSlot(p.rules, v.time) === makeupSlot(p.rules, time),
+    )
+    ensure(!alreadyMadeUp, '该员工当天此时段已补卡。如需更正，请先作废原补卡记录')
     ensure(!old, '重复打卡或无效操作')
-    const used = p.punches.filter((v) => !v.voidReason && v.makeupType === makeupType).length
+    const used = scope.punches.filter(v => v.person === person.id && !v.voidReason && v.makeupType === makeupType).length
     const limit = makeupType === 'onDuty' ? p.rules.makeupOnDutyLimit : p.rules.makeupOffDutyLimit
-    ensure(used < limit, makeupType === 'onDuty' ? '本月上班补签次数已用完' : '本月下班补签次数已用完')
+    ensure(used < limit, makeupType === 'onDuty' ? '该员工本月上班补签次数已用完' : '该员工本月下班补签次数已用完')
   }
   if (b.action === 'void') {
     ensure(old, '打卡不存在或已作废')
@@ -408,13 +418,23 @@ export function registerAttendance(
       const previous = p.punches.length
       const reviewed = p.resolutions.length
       p.importFile = { name: filename, sheet: preview.sheet }
-      p.punches = added
+      const punches = new Map(added.map(record => [punchKey(record), record]))
+      const importedPeople = new Set(importedIds)
+      let retained = 0
+      for (const record of p.punches) {
+        if (record.voidReason || !record.makeupType) continue
+        const key = punchKey(record)
+        const imported = punches.get(key)
+        punches.set(key, imported ? { ...imported, source: record.source, makeupType: record.makeupType } : record)
+        if (importedPeople.has(record.person)) retained++
+      }
+      p.punches = [...punches.values()]
       p.importedIds = importedIds
       p.resolutions = []
       save(
         key,
         p,
-        `整月导入 ${added.length} 条打卡，替换旧记录 ${previous} 条，重置核对 ${reviewed} 条`,
+        `整月导入 ${added.length} 条打卡，原有记录 ${previous} 条，沿用补卡 ${retained} 条，重置核对 ${reviewed} 条`,
         req.body.remember === 'true' ? remember : undefined,
       )
       res.json(view(p))

@@ -53,6 +53,16 @@ export interface LeaveRecord {
   type: string
   reason: string
 }
+export function makeupSlot(rules: Shift, time: string) {
+  const clock = minutes(time.slice(0, 5))
+  const lunch = minutes(rules.lunch)
+  const resume = minutes(rules.resume)
+  const morning = clock < (lunch + resume) / 2
+  if (rules.punches !== 4) return morning ? 0 : 1
+  if (morning) return clock < (minutes(rules.start) + lunch) / 2 ? 0 : 1
+  return clock < (resume + minutes(rules.end)) / 2 ? 2 : 3
+}
+
 export type Resolution = {
   person: string
   date: string
@@ -136,6 +146,7 @@ export type Daily = {
   work: boolean
   worked: number
   late: number
+  onDutyLate?: boolean
   early: number
   missedCount: number
   makeupCount: number
@@ -228,6 +239,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       if (work) s.expected++
       const required = work ? shift : []
       const flags: string[] = []
+      let onDutyLate = false
       const need = length(required)
       const clocks = times.map((t) => minutes(t.slice(0, 5)))
       if (!need) {
@@ -256,6 +268,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
           const late = first - part[0][0]
           const lateLimit = p.rules.lateToAbsentAfter ?? 30
           if (part[0][0] === shift[0][0] && late > lateLimit) {
+            onDutyLate = true
             const afternoonPunch = clocks.some((t) => t >= shift[1][0])
             const absentMinutes = afternoonPunch ? 240 : 480
             row.absent += absentMinutes
@@ -273,6 +286,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
           row.worked += length(part) - length(cut(part, first, last))
           if (late > p.rules.grace) {
             row.late += late
+            if (part[0][0] === shift[0][0]) onDutyLate = true
             flags.push('迟到')
           }
           if (early > p.rules.early) {
@@ -295,6 +309,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         row.late = row.early = 0
         row.missedCount = 0
       }
+      if (onDutyLate && !fix) row.onDutyLate = true
       row.pending = flags.length > 0 && !fix && date <= today && !ongoing
       row.status =
         fix?.kind ||

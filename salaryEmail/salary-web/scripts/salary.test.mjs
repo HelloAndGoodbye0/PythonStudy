@@ -585,13 +585,18 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   const csv='工号,打卡时间\n001,2024-04-01 08:55'
   const next=await replace(csv)
   const replaced=await replace(csv,next.token)
-  assert.deepEqual(replaced.period.punches.map(p=>p.time),['08:55:00'])
+  assert.deepEqual(replaced.period.punches.map(p=>p.time),['08:55:00','12:30:00'])
+  const duplicate=await call(path,{version:replaced.period.version,action:'punch',person,date:'2024-04-01',time:'09:00',reason:'重复补卡'},400)
+  assert.match(duplicate.error,/此时段已补卡/)
   assert.deepEqual(replaced.period.resolutions,[])
   assert.equal(replaced.period.importedPeople,1)
   assert.deepEqual(replaced.period.calendar,v.period.calendar)
-  assert.equal(replaced.analysis.daily[0].status,'缺卡')
+  assert.equal(replaced.analysis.daily[0].makeupCount,1)
   assert.equal(replaced.analysis.daily[1].status,'无打卡')
   assert.equal(replaced.analysis.pending,2)
+  const voided=await call(path,{version:replaced.period.version,action:'void',person,date:'2024-04-01',time:'12:30',reason:'补卡时间有误'})
+  const corrected=await call(path,{version:voided.period.version,action:'punch',person,date:'2024-04-01',time:'09:00',reason:'更正补卡'})
+  assert.deepEqual(corrected.period.punches.filter(p=>p.makeupType&&!p.voidReason).map(p=>p.time),['09:00:00'])
   assert.deepEqual(await current(),before)
 })
 test('attendance formats: daily pair, monthly matrix, mapping, invalid dates and unknown employee',async()=>{
@@ -684,7 +689,7 @@ test('制度判定：9:30 后签到按旷工，补签和请假进入汇总', asy
 })
 
 test('补签次数限制和请假记录可通过考勤接口维护', async () => {
-  const path = 'attendance/2024-06'
+  const path = 'attendance/2024-07'
   let v = await call(path)
   const active = (await call('contacts')).contacts.find((c) => c.active)
   assert.ok(active, '测试需要至少一名在职员工')
@@ -693,24 +698,24 @@ test('补签次数限制和请假记录可通过考勤接口维护', async () =>
     const res = await call(path, { version: v.period.version, action, ...body }, status)
     if (status === 200) v = res
   }
-  await act('range', { person, from: '2024-06-01', to: '2024-06-30' })
-  const wrongMorning = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-06-01', time: '09:10', makeupType: 'offDuty', reason: '错用下班补签' }, 400)
+  await act('range', { person, from: '2024-07-01', to: '2024-07-31' })
+  const wrongMorning = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-07-01', time: '09:10', makeupType: 'offDuty', reason: '错用下班补签' }, 400)
   assert.match(wrongMorning.error, /补签类型与打卡时间不符/)
-  const wrongAfternoon = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-06-01', time: '18:10', makeupType: 'onDuty', reason: '错用上班补签' }, 400)
+  const wrongAfternoon = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-07-01', time: '18:10', makeupType: 'onDuty', reason: '错用上班补签' }, 400)
   assert.match(wrongAfternoon.error, /补签类型与打卡时间不符/)
-  await act('punch', { person, date: '2024-06-01', time: '09:10', makeupType: 'onDuty', reason: '上班补签' })
-  await act('punch', { person, date: '2024-06-02', time: '09:10', makeupType: 'onDuty', reason: '第二次上班补签' }, 400)
-  for (const date of ['2024-06-03', '2024-06-04', '2024-06-05'])
+  await act('punch', { person, date: '2024-07-01', time: '09:10', makeupType: 'onDuty', reason: '上班补签' })
+  await act('punch', { person, date: '2024-07-02', time: '09:10', makeupType: 'onDuty', reason: '第二次上班补签' }, 400)
+  for (const date of ['2024-07-03', '2024-07-04', '2024-07-05'])
     await act('punch', { person, date, time: '18:10', makeupType: 'offDuty', reason: '下班补签' })
-  await act('punch', { person, date: '2024-06-06', time: '18:10', makeupType: 'offDuty', reason: '第四次下班补签' }, 400)
-  await act('leave', { person, date: '2024-06-07', hours: 8, type: '年假', reason: '休假' })
+  await act('punch', { person, date: '2024-07-06', time: '18:10', makeupType: 'offDuty', reason: '第四次下班补签' }, 400)
+  await act('leave', { person, date: '2024-07-07', hours: 8, type: '年假', reason: '休假' })
   assert.equal(v.analysis.summary[0].makeupCount, 4)
   assert.equal(v.analysis.summary[0].leaveCount, 1)
   const leave = v.period.leaves[0]
   assert.ok(leave?.id)
   await act('leave', { id: leave.id, reason: '记录有误', remove: true })
   assert.equal(v.analysis.summary[0].leaveCount, 0)
-  const csv = `工号,日期,上班时间,下班时间\n${active.empNo},2024-06-01,09:00,18:00`
+  const csv = `工号,日期,上班时间,下班时间\n${active.empNo},2024-07-01,09:00,18:00`
   async function importFile(token) {
     const fd = new FormData()
     fd.append('file', new Blob([csv]), 'attendance.csv')
@@ -721,8 +726,8 @@ test('补签次数限制和请假记录可通过考勤接口维护', async () =>
   const preview = await importFile()
   assert.equal(preview.errors.length, 0)
   v = await importFile(preview.token)
-  assert.equal(v.period.punches.length, 2)
-  assert.equal(v.analysis.summary[0].makeupCount, 0)
+  assert.equal(v.period.punches.length, 6)
+  assert.equal(v.analysis.summary[0].makeupCount, 4)
 })
 
 test('锁定月份仍可保存扣款规则，其他考勤规则仍被拦截',async()=>{
@@ -815,9 +820,17 @@ test('attendance scope follows the latest file while the full roster remains ava
   assert.equal(v.analysis.summary.length,1)
   assert.equal(v.analysis.pending,v.analysis.summary[0].expected-1)
   await call(path,{action:'punch',person:second,date:'2024-11-01',time:'09:00',reason:'测试',version:v.period.version},400)
-  await replace('002,2024-11-01,08:55,18:03\n003,2024-11-01,,')
+  await replace('002,2024-11-01,09:10,18:03\n003,2024-11-01,,')
   assert.deepEqual(v.analysis.summary.map(c=>c.empNo),['002','003'])
   assert.equal(v.analysis.summary[1].pending,v.analysis.summary[1].expected)
   assert.equal(v.period.importedPeople,2)
   assert.ok(v.period.punches.every(r=>r.person===second))
+  const third=v.period.people.find(p=>p.empNo==='003').id
+  const wrongShift=await call(path,{action:'punch',person:second,date:'2024-11-01',time:'18:00',reason:'尝试使用下班补签',version:v.period.version},400)
+  assert.match(wrongShift.error,/请使用上班补签额度/)
+  v=await call(path,{action:'punch',person:second,date:'2024-11-01',time:'09:00',reason:'上班补签',version:v.period.version})
+  v=await call(path,{action:'punch',person:third,date:'2024-11-04',time:'09:00',reason:'另一员工独立补签',version:v.period.version})
+  v=await call(path,{action:'punch',person:second,date:'2024-11-04',time:'18:00',reason:'同日补下班打卡',version:v.period.version})
+  assert.equal(v.analysis.summary.find(s=>s.id===second).makeupCount,2)
+  assert.equal(v.analysis.summary.find(s=>s.id===third).makeupCount,1)
 })

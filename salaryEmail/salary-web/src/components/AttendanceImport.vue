@@ -167,8 +167,8 @@ async function read(commit = false) {
         </p>
         <div v-if="replacing && !result.errors.length && result.added" class="alerts" role="alert">
           <b>将覆盖 {{ period.month }} 整月数据</b>
-          <p>确认后清除原有 {{ period.punches.length }} 条打卡（含补卡和作废记录）及
-            {{ period.resolutions.length }} 条异常核对。新表未包含的员工和日期也会清空。其他月份不受影响。</p>
+          <p>确认后替换原始打卡并清空 {{ period.resolutions.length }} 条异常核对。
+            同月有效补卡会保留，当前页面仅显示本次导入的员工。</p>
         </div>
         <div class="samples" v-if="result.sample.length">
           <span v-for="(v, i) in result.sample" :key="i"

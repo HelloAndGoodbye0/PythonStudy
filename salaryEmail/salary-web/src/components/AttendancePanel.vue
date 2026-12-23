@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted } from 'vue'
 import { req } from '../api'
-import { dates, minutes, type View, type Daily } from '../../shared/attendance'
+import { dates, minutes, makeupSlot, type View, type Daily } from '../../shared/attendance'
 import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
 import Icon from './Icon.vue'
@@ -28,6 +28,29 @@ const days = computed(() => dates(month.value))
 const people = computed(() => new Map(p.value?.people.map((c) => [c.id, c])))
 const employee = ref('')
 const employeeDays = computed(() => a.value?.daily.filter((d) => d.person === employee.value) || [])
+function calendarStatus(day: Daily) {
+  if (day.status === '确认出勤') return '正常'
+  if (day.status === '确认缺勤') return '缺勤'
+  if (day.status !== '认可打卡') return day.status
+  if (!day.work) return '休息'
+  const issues = [
+    day.late > 0 && '迟到',
+    day.early > 0 && '早退',
+    day.missedCount > 0 && '缺卡',
+    day.absent > 0 && '缺勤',
+  ].filter(Boolean)
+  return issues.join('、') || (day.worked > 0 ? '正常' : day.status)
+}
+function calendarNotes(day: Daily) {
+  const notes: { kind: 'makeup' | 'review'; label: string }[] = []
+  if (day.makeupCount > 0) {
+    notes.push({ kind: 'makeup', label: day.makeupCount === 1 ? '已补卡' : '已补卡 ×' + day.makeupCount })
+  }
+  if (['确认出勤', '确认缺勤', '认可打卡'].includes(day.status)) {
+    notes.push({ kind: 'review', label: '已核对' })
+  }
+  return notes
+}
 const firstColumn = computed(() => ((new Date(days.value[0] + 'T00:00:00').getDay() + 6) % 7) + 1)
 watch(people, (list) => {
   if (list.size && !list.has(employee.value)) employee.value = list.keys().next().value || ''
@@ -166,7 +189,6 @@ const form = ref({
   time: '',
   reason: '',
   kind: '',
-  makeupType: 'onDuty' as 'onDuty' | 'offDuty',
   hours: 8,
   leaveType: '事假',
 })
@@ -176,20 +198,40 @@ function makeupTypeOf(time: string) {
   const midday = (minutes(r.lunch) + minutes(r.resume)) / 2
   return minutes(time.slice(0, 5)) < midday ? 'onDuty' : 'offDuty'
 }
-watch(
-  () => form.value.time,
-  (time) => {
-    if (action.value === 'punch' && p.value && time) form.value.makeupType = makeupTypeOf(time)
-  },
-)
+const makeupType = computed(() => p.value && form.value.time ? makeupTypeOf(form.value.time) : null)
 function makeupUsed(type: 'onDuty' | 'offDuty') {
-  return p.value?.punches.filter((v) => !v.voidReason && v.makeupType === type).length ?? 0
+  return p.value?.punches.filter((v) => v.person === form.value.person && !v.voidReason && v.makeupType === type).length ?? 0
 }
 function makeupLimit(type: 'onDuty' | 'offDuty') {
   return type === 'onDuty'
     ? (p.value?.rules.makeupOnDutyLimit ?? 1)
     : (p.value?.rules.makeupOffDutyLimit ?? 3)
 }
+const existingMakeup = computed(() => {
+  const period = p.value
+  const { person, date, time } = form.value
+  if (action.value !== 'punch' || !period || !time) return undefined
+  return period.punches.find(record =>
+    !record.voidReason && record.makeupType && record.person === person && record.date === date &&
+    makeupSlot(period.rules, record.time) === makeupSlot(period.rules, time),
+  )
+})
+const onDutyLate = computed(() => action.value === 'punch' &&
+  a.value?.daily.some(row => row.person === form.value.person && row.date === form.value.date && row.onDutyLate),
+)
+const wrongMakeupType = computed(() => onDutyLate.value && makeupType.value === 'offDuty')
+const quotaExhausted = computed(() => action.value === 'punch' && makeupType.value &&
+  makeupUsed(makeupType.value) >= makeupLimit(makeupType.value),
+)
+const makeupPresets = computed(() => {
+  const rules = p.value?.rules
+  if (!rules) return []
+  const start = { label: '上班', time: rules.start }
+  const end = { label: '下班', time: rules.end }
+  return rules.punches === 4
+    ? [start, { label: '午休', time: rules.lunch }, { label: '返岗', time: rules.resume }, end]
+    : [start, end]
+})
 const leaveRows = computed(() => [...(p.value?.leaves ?? [])].sort((a, b) => b.date.localeCompare(a.date)))
 async function open(op: string, title: string, person = '', date = '', time = '', id = '') {
   error.value = message.value = ''
@@ -198,7 +240,7 @@ async function open(op: string, title: string, person = '', date = '', time = ''
   action.value = op
   const d = date || days.value[0]
   const r = p.value!.rules
-  const clock = time || r.start
+  const clock = time || (op === 'punch' ? '' : r.start)
   form.value = {
     id,
     person: person || p.value!.people[0]?.id || '',
@@ -211,7 +253,6 @@ async function open(op: string, title: string, person = '', date = '', time = ''
           ? '认可打卡'
           : '确认出勤'
         : '',
-    makeupType: makeupTypeOf(clock),
     hours: 8,
     leaveType: '事假',
   }
@@ -491,7 +532,7 @@ const guidance = computed(() => {
           @loading="busy = $event"
         />
         <p class="muted" v-if="page === 0 && editable">
-          每次导入都会替换所选月份的全部打卡和核对结果，请上传完整的月度打卡表。
+          请上传完整的月度打卡表。导入会替换原始打卡并清空异常核对，同月有效补卡会保留。
         </p>
         <p class="muted" v-if="page === 2 || page === 3">
           仅统计班次内的工时，扣除午休。宽限仅影响迟到、早退判定。
@@ -524,8 +565,14 @@ const guidance = computed(() => {
               :aria-pressed="day === d.date"
               @click="day = day === d.date ? '' : d.date"
             >
-              <b>{{ Number(d.date.slice(-2)) }}</b>
-              <span>{{ d.status }}</span>
+              <div class="calendar-day-head">
+                <b>{{ Number(d.date.slice(-2)) }}</b>
+                <span v-if="calendarNotes(d).length" class="calendar-notes">
+                  <span v-for="note in calendarNotes(d)" :key="note.kind" class="calendar-note"
+                    :class="note.kind">{{ note.label }}</span>
+                </span>
+              </div>
+              <span :class="{ 'calendar-normal': calendarStatus(d) === '正常' }">{{ calendarStatus(d) }}</span>
               <small v-if="d.times.length">{{ d.times.map((t) => t.slice(0, 5)).join(' · ') }}</small>
               <small v-if="d.worked">{{ hours(d.worked) }} h</small>
             </button>
@@ -605,7 +652,14 @@ const guidance = computed(() => {
                 <td>{{ v.date }}</td>
                 <td>{{ v.times.join('　') || '—' }}</td>
                 <td>
-                  <span class="badge" :class="v.pending ? 'warn' : 'success'">{{ v.status }}</span>
+                  <template v-if="page === 2">
+                    <span class="badge" :class="v.pending || calendarStatus(v) === '缺勤' ? 'warn' : calendarStatus(v) === '正常' ? 'success' : ''">{{ calendarStatus(v) }}</span>
+                    <span v-if="calendarNotes(v).length" class="calendar-notes">
+                      <span v-for="note in calendarNotes(v)" :key="note.kind" class="calendar-note"
+                        :class="note.kind">{{ note.label }}</span>
+                    </span>
+                  </template>
+                  <span v-else class="badge" :class="v.pending ? 'warn' : 'success'">{{ v.status }}</span>
                 </td>
                 <td>{{ hours(v.worked) }} h</td>
                 <td>{{ v.late }} / {{ v.early }}</td>
@@ -703,13 +757,20 @@ const guidance = computed(() => {
                 >日期<input type="date" required v-model="form.date" :min="days[0]" :max="days.at(-1)"
               /></label>
               <label>打卡时间<input type="time" required step="1" v-model="form.time" /></label>
-              <label
-                >补签类型<select v-model="form.makeupType" disabled>
-                  <option value="onDuty">上班补签 · 已用 {{ makeupUsed('onDuty') }}/{{ makeupLimit('onDuty') }}</option>
-                  <option value="offDuty">下班补签 · 已用 {{ makeupUsed('offDuty') }}/{{ makeupLimit('offDuty') }}</option>
-                </select>
-              </label>
-              <small class="wide">补签类型按打卡时间自动判断：上午为上班补签，下午为下班补签。补签需向行政报备，并计入全勤奖排除条件。</small>
+              <div class="wide toolbar">
+                <button v-for="preset in makeupPresets" :key="preset.label" type="button" class="btn sm"
+                  :disabled="onDutyLate && makeupTypeOf(preset.time)==='offDuty'"
+                  @click="form.time=preset.time">{{ preset.label }} {{ preset.time }}</button>
+              </div>
+              <p class="wide mini muted" aria-live="polite">
+                <template v-if="makeupType">根据所填时间判定为{{ makeupType==='onDuty'?'上班补签':'下班补签' }}。</template>
+                <template v-else>选择班次时间，或填写实际打卡时间。</template>
+                该员工本月已用上班 {{ makeupUsed('onDuty') }}/{{ makeupLimit('onDuty') }} 次，
+                下班 {{ makeupUsed('offDuty') }}/{{ makeupLimit('offDuty') }} 次。
+              </p>
+              <p v-if="onDutyLate" class="wide alerts" role="status">当天有上班迟到待处理，只能使用上班补签额度。</p>
+              <p v-if="existingMakeup" class="wide alerts" role="status">此时段已补卡（{{ existingMakeup.time }}）。如需更正，请在打卡记录中作废原补卡。</p>
+              <p v-else-if="quotaExhausted" class="wide alerts" role="status">该员工本月{{ makeupType==='onDuty'?'上班':'下班' }}补签次数已用完。</p>
             </template>
             <template v-if="action === 'leave'">
               <label
@@ -771,7 +832,7 @@ const guidance = computed(() => {
             >
               取消
             </button>
-            <button class="btn" :class="{primary:action!=='resolve'||page!==3||daily.length<=1}" :disabled="busy">确认{{ heading }}</button>
+            <button class="btn" :class="{primary:action!=='resolve'||page!==3||daily.length<=1}" :disabled="busy || !!existingMakeup || !!quotaExhausted || wrongMakeupType">确认{{ heading }}</button>
             <button v-if="page===3 && action==='resolve' && daily.length>1" class="btn primary" value="next" :disabled="busy">保存并核对下一条（剩 {{ daily.length-1 }} 条）</button>
           </div>
         </form>
@@ -1027,6 +1088,44 @@ dialog h3 {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.calendar-normal {
+  color: #12665e;
+  font-weight: 600;
+}
+.calendar-day-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.calendar-day-head b {
+  min-width: 1.3em;
+  padding-top: 2px;
+}
+.calendar-notes {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+td .calendar-notes {
+  margin-top: 6px;
+}
+.calendar-note {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: white;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.calendar-note.makeup {
+  background: #164d95;
+}
+.calendar-note.review {
+  background: #633789;
+}
 .month-grid small {
   color: #536777;
   text-align: left;
@@ -1055,6 +1154,16 @@ dialog h3 {
     padding: 4px 2px;
     font-size: 11px;
     min-height: 62px;
+  }
+  .calendar-day-head {
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+  }
+  .month-grid .calendar-note {
+    padding-inline: 3px;
+    font-size: 10px;
+    white-space: normal;
   }
   .month-grid small {
     display: none;
