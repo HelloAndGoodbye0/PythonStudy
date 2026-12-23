@@ -188,7 +188,6 @@ const form = ref({
   person: '',
   date: '',
   time: '',
-  reason: '',
   kind: '',
   worked: 0,
   late: 0,
@@ -253,7 +252,6 @@ async function open(op: string, title: string, person = '', date = '', time = ''
     person: person || p.value!.people[0]?.id || '',
     date: d,
     time: clock,
-    reason: '',
     kind:
       op === 'resolve'
         ? !selected.value?.work || (selected.value?.worked && !selected.value?.status.includes('缺卡'))
@@ -557,7 +555,7 @@ const guidance = computed(() => {
                   {{ v.source }}<small>{{ v.note }}</small>
                 </td>
                 <td>
-                  <span v-if="v.voidReason">已作废 · {{ v.voidReason }}</span
+                  <span v-if="v.voidReason">已作废</span
                   ><button
                     v-else-if="!readonly && !p.locked"
                     class="text-btn"
@@ -749,15 +747,6 @@ const guidance = computed(() => {
             <p v-if="action === 'unlock'" class="alerts wide">
               解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。重新锁定后，考勤内容相同可沿用原工资条，内容变化需重新核算。已发送邮件不会撤回。
             </p>
-            <label class="wide"
-              >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
-            </label>
-            <div v-if="action==='punch'" class="wide toolbar">
-              <button v-for="reason in ['忘记打卡','外勤未打卡','出差未打卡','打卡设备故障','已向行政报备']" type="button" class="btn sm" :key="reason" @click="form.reason=reason">{{ reason }}</button>
-            </div>
-            <div v-if="action==='resolve'" class="wide toolbar">
-              <button v-for="reason in ['已与员工核实','已与部门负责人核实','已核对外勤记录']" type="button" class="btn sm" :key="reason" @click="form.reason=reason">{{ reason }}</button>
-            </div>
           </div>
           <div v-if="error" class="alerts" role="alert">{{ error }}</div>
           <div class="bar">

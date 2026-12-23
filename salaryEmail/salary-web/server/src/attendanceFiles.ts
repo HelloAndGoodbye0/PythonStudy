@@ -290,7 +290,7 @@ export async function workbook(p: Period, a: Analysis, template: boolean) {
     )
     table(
       '打卡流水',
-      [...cols, '来源', '作废原因'],
+      [...cols, '来源', '作废状态'],
       p.punches.map((v) => [
         ...who(v.person),
         v.date + ' ' + v.time,
@@ -299,13 +299,15 @@ export async function workbook(p: Period, a: Analysis, template: boolean) {
         v.device || '',
         v.note || '',
         v.source,
-        v.voidReason || '',
+        v.voidReason ? '已作废' : '',
       ]),
     )
     table(
       '异常核对',
-      ['工号', '姓名', '日期', '处理', '说明'],
-      p.resolutions.map((r) => [...who(r.person), r.date, r.kind, r.reason]),
+      ['工号', '姓名', '日期', '处理', '出勤分钟', '迟到分钟', '早退分钟', '缺勤分钟'],
+      p.resolutions.map((r) => [
+        ...who(r.person), r.date, r.kind, r.worked ?? '', r.late ?? '', r.early ?? '', r.absent ?? '',
+      ]),
     )
   }
   return wb.xlsx.writeBuffer()

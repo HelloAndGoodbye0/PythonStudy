@@ -47,10 +47,6 @@ function currentAnalysis(p: Period) {
 function ensure(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message)
 }
-function reason(value: unknown) {
-  ensure(typeof value === 'string' && value.trim() && value.length <= 400, '请填写原因或意见（最多 400 字）')
-  return value.trim()
-}
 function roster() {
   return store.contacts
     .filter((c) => c.active)
@@ -257,7 +253,6 @@ function change(p: Period, b: any): string {
   }
   if (b.action === 'unlock') {
     ensure(p.locked, '本月未锁定')
-    const why = reason(b.reason)
     // Preserve the last locked snapshot from installations predating content versions.
     if (!p.contentHash && p.snapshot) {
       const versions = p.versions ??= {}
@@ -266,30 +261,7 @@ function change(p: Period, b: any): string {
     delete p.contentHash
     delete p.locked
     delete p.snapshot
-    return '解锁月份 · ' + why
-  }
-  if (b.action === 'leave') {
-    p.leaves ??= []
-    const why = reason(b.reason)
-    if (b.remove) {
-      const before = p.leaves.length
-      p.leaves = p.leaves.filter((v) => v.id !== b.id)
-      ensure(p.leaves.length !== before, '请假记录不存在')
-      return '删除请假记录 · ' + why
-    }
-    ensure(person, '请选择员工')
-    ensure(days.includes(d), '日期超出当月范围')
-    const hours = Number(b.hours)
-    ensure(Number.isFinite(hours) && hours > 0 && hours <= 24, '请假时长无效')
-    p.leaves.push({
-      id: randomUUID(),
-      person: person.id,
-      date: d,
-      hours,
-      type: String(b.type || '事假').slice(0, 20),
-      reason: why,
-    })
-    return person.empNo + ' ' + d + ' 请假 ' + hours + ' 小时 · ' + why
+    return '解锁月份'
   }
   ensure(['range', 'resolve', 'undo', 'void', 'punch'].includes(b.action), '不支持该考勤操作')
   ensure(person, '请选择员工')
@@ -305,7 +277,6 @@ function change(p: Period, b: any): string {
     return person.empNo + ' 在岗区间 ' + b.from + ' 至 ' + b.to
   }
   ensure(days.includes(d) && employed(person, d), '日期超出当月在岗区间')
-  const why = reason(b.reason)
   const label = person.empNo + ' ' + d + ' '
   if (b.action === 'resolve') {
     const row = currentAnalysis(scope).daily.find((v) => v.person === person.id && v.date === d)
@@ -314,7 +285,7 @@ function change(p: Period, b: any): string {
     if (b.kind === '认可打卡')
       ensure(!row.work || (row.worked > 0 && !row.status.includes('缺卡')), '缺卡请先补卡或核实出勤')
     else ensure(row.work, '休息日只能核对打卡')
-    const fix: Resolution = { person: person.id, date: d, kind: b.kind, reason: why }
+    const fix: Resolution = { person: person.id, date: d, kind: b.kind }
     let detail = ''
     if (b.kind === '自定义核对') {
       const standard = minutes(p.rules.lunch) - minutes(p.rules.start) + minutes(p.rules.end) - minutes(p.rules.resume)
@@ -332,11 +303,11 @@ function change(p: Period, b: any): string {
       detail = ` 出勤 ${values.worked} / 迟到 ${values.late} / 早退 ${values.early} / 缺勤 ${values.absent} 分`
     }
     p.resolutions.push(fix)
-    return label + b.kind + detail + ' · ' + why
+    return label + b.kind + detail
   }
   if (b.action === 'undo') {
     clear(person.id, d, d)
-    return label + '撤回核对 · ' + why
+    return label + '撤回核对'
   }
   const time = clock(String(b.time))
   ensure(time, '请填写有效打卡时间')
@@ -350,7 +321,7 @@ function change(p: Period, b: any): string {
     person: person.id,
     date: d,
     time,
-    source: '手动补卡 · ' + why,
+    source: '手动补卡',
     makeupType: b.action === 'punch' ? makeupType : undefined,
   }
   const old = p.punches.find((v) => !v.voidReason && punchKey(v) === punchKey(record))
@@ -371,13 +342,13 @@ function change(p: Period, b: any): string {
   }
   if (b.action === 'void') {
     ensure(old, '打卡不存在或已作废')
-    old.voidReason = why
+    old.voidReason = '手动作废'
   } else {
     ensure(b.action === 'punch', '不支持该考勤操作')
     p.punches.push(record)
   }
   clear(person.id, d, d)
-  return label + time + (old ? ' 作废' : ' 补卡') + ' · ' + why
+  return label + time + (old ? ' 作废' : ' 补卡')
 }
 
 export function registerAttendance(

@@ -69,7 +69,6 @@ export type Resolution = {
   person: string
   date: string
   kind: '确认出勤' | '确认缺勤' | '认可打卡' | '自定义核对'
-  reason: string
   worked?: number
   late?: number
   early?: number
