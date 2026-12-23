@@ -487,7 +487,7 @@ async function doLogout() {
     <MyAttendance v-else-if="tab==='myattendance'" />
     <LeavePanel v-else-if="tab==='leave'" :role="role" :employee-id="employeeId" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
-    <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
+    <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" :role="role" v-else-if="tab === 'attendance'" />
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
       <ContactsPanel :can-manage-login="role==='admin'" v-if="contactsPage==='employees'||role==='hr'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />

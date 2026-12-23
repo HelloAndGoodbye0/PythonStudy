@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { req } from '../api'
 import { leaveTypes, type LeaveList, type LeaveRequest } from '../../shared/leave'
-import AnnualLeaveQuota from './AnnualLeaveQuota.vue'
 
 const props = defineProps<{ role: string; employeeId: string }>()
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
@@ -35,7 +34,7 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const data = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, annualQuota: null, requests: [], historical: [] })
-const page = ref<'apply' | 'mine' | 'review' | 'all' | 'quota'>(props.employeeId ? 'apply' : 'quota')
+const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.employeeId ? 'apply' : 'all')
 const decision = ref<{ id: string; action: string; label: string; note: string }>()
 const statuses: Record<LeaveRequest['status'], string> = {
   pending: '待审批', approved: '已批准', rejected: '已驳回', withdrawn: '已撤回',
@@ -56,7 +55,6 @@ const tabs = computed<{ id: typeof page.value; name: string }[]>(() => [
     { id: 'review' as const, name: '待我审批' + (waiting.value.length ? '（' + waiting.value.length + '）' : '') },
     { id: 'all' as const, name: props.role === 'admin' || props.role === 'hr' ? '全部记录' : '审批记录' },
   ] : []),
-  ...(props.role === 'employee' ? [] : [{ id: 'quota' as const, name: '年假额度配置' }]),
 ] as const)
 
 async function load() {
@@ -114,8 +112,7 @@ function updateRequest() {
     <p v-if="error" class="alerts" role="alert">{{ error }}</p>
 
     <template v-if="!loading">
-        <AnnualLeaveQuota v-if="page==='quota'" :role="role" />
-        <form v-else-if="page==='apply'" class="card application" @submit.prevent="submit">
+        <form v-if="page==='apply'" class="card application" @submit.prevent="submit">
           <div class="application-header">
             <h3>提交请假</h3>
             <label class="field leave-type">假别
