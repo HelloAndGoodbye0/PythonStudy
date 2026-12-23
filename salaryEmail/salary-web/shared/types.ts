@@ -59,6 +59,8 @@ export interface Contact {
   department: string
   active: boolean
   note: string
+  /** 入职日期 YYYY-MM-DD，新增员工时自动取创建当天，可在编辑时补录或更正 */
+  hireDate?: string
   /** 导入表里除标准列以外的自定义列，导出时原样带回 */
   extra?: Record<string, string>
 }

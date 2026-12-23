@@ -43,7 +43,7 @@ const error = ref('')
 const attendance = ref<View>()
 const runs = ref<PayrollRun[]>([])
 const progress = ref<Awaited<ReturnType<typeof api.payrollProgress>>>([])
-const leaveData = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, requests: [], historical: [] })
+const leaveData = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, annualQuota: null, requests: [], historical: [] })
 const directory = ref<Directory>()
 const profiles = ref<SalaryProfile[]>([])
 

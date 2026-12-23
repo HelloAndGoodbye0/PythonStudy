@@ -20,9 +20,22 @@ export type LeaveRequest = {
 }
 
 export type LeaveReviewer = { primary: string; backup: string }
+export type AnnualQuotaSummary = {
+  year: string
+  employeeId: string
+  hireDate: string
+  days: number
+  hoursPerDay: number
+  minutes: number
+  usedMinutes: number
+  remainingMinutes: number
+  usedDays: number
+  remainingDays: number
+}
 export type LeaveList = {
   hasApprovalAccess: boolean
   isBackupApprover: boolean
+  annualQuota: AnnualQuotaSummary | null
   requests: (LeaveRequest & { canReview: boolean; lockedMonths: string[] })[]
   historical: (LeaveRecord & { name: string })[]
 }

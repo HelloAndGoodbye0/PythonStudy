@@ -167,6 +167,7 @@ for (const s of scenarios) {
   }, admin)).data.revision
   const contact = (await call('contacts', undefined, admin)).data.contacts.find(c => c.empNo === s.no)
   s.id = contact.id
+  await call('leave/quota/hire-date', { employeeId: s.id, hireDate: '2020-01-01' }, admin)
   await call('payroll/profiles', {
     employeeId: s.id, effectiveFrom: month, method: s.method || 'fixed', base: s.base || '5000',
     fullAttendance: '200', incomes: s.incomes || [], deductions: [], note: '',

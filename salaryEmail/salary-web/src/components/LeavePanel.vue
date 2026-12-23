@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { req } from '../api'
 import { leaveTypes, type LeaveList, type LeaveRequest } from '../../shared/leave'
+import AnnualLeaveQuota from './AnnualLeaveQuota.vue'
 
 const props = defineProps<{ role: string; employeeId: string }>()
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
@@ -33,8 +34,8 @@ const busy = ref(false)
 const loading = ref(true)
 const error = ref('')
 const notice = ref('')
-const data = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, requests: [], historical: [] })
-const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.employeeId ? 'apply' : 'review')
+const data = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, annualQuota: null, requests: [], historical: [] })
+const page = ref<'apply' | 'mine' | 'review' | 'all' | 'quota'>(props.employeeId ? 'apply' : 'quota')
 const decision = ref<{ id: string; action: string; label: string; note: string }>()
 const statuses: Record<LeaveRequest['status'], string> = {
   pending: '待审批', approved: '已批准', rejected: '已驳回', withdrawn: '已撤回',
@@ -55,10 +56,13 @@ const tabs = computed<{ id: typeof page.value; name: string }[]>(() => [
     { id: 'review' as const, name: '待我审批' + (waiting.value.length ? '（' + waiting.value.length + '）' : '') },
     { id: 'all' as const, name: props.role === 'admin' || props.role === 'hr' ? '全部记录' : '审批记录' },
   ] : []),
+  ...(props.role === 'employee' ? [] : [{ id: 'quota' as const, name: '年假额度配置' }]),
 ] as const)
 
 async function load() {
   data.value = await req<LeaveList>('/api/leave/requests')
+  const allowed = tabs.value.map(t => t.id)
+  if (!allowed.includes(page.value)) page.value = allowed[0] ?? 'apply'
   if (props.employeeId && !data.value.hasApprovalAccess && (page.value === 'review' || page.value === 'all')) page.value = 'mine'
 }
 onMounted(async () => {
@@ -110,13 +114,17 @@ function updateRequest() {
     <p v-if="error" class="alerts" role="alert">{{ error }}</p>
 
     <template v-if="!loading">
-        <form v-if="page==='apply'" class="card application" @submit.prevent="submit">
+        <AnnualLeaveQuota v-if="page==='quota'" :role="role" />
+        <form v-else-if="page==='apply'" class="card application" @submit.prevent="submit">
           <div class="application-header">
             <h3>提交请假</h3>
             <label class="field leave-type">假别
               <select v-model="form.type"><option v-for="type in leaveTypes" :key="type">{{ type }}</option></select>
             </label>
           </div>
+          <p v-if="data.annualQuota && form.type==='年假'" class="setup-note">
+            {{ data.annualQuota.year }} 年度年假额度 {{ data.annualQuota.days }} 天，已用 {{ data.annualQuota.usedDays }} 天，剩余 {{ data.annualQuota.remainingDays }} 天（{{ data.annualQuota.hoursPerDay }} 小时/天；次年 1 月重置）。
+          </p>
           <div class="time-range">
             <fieldset class="time-group">
               <legend>开始</legend>

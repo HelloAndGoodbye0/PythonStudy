@@ -1110,6 +1110,114 @@ test('员工本人可查看已锁定月份的出勤月历，且无法看到他�
   await call('leave/my-attendance', undefined, 400)
 })
 
+test('年假额度：司龄分档、当年折算、次年重置与配置校验', async () => {
+  const { defaultLeaveQuotaConfig, fullYearsAsOf, quotaDaysFor, validateLeaveQuotaConfig }
+    = await import('../shared/leaveQuota.ts')
+  const config = defaultLeaveQuotaConfig('rev')
+  assert.equal(config.hoursPerDay, 8)
+  assert.deepEqual(config.tiers.map(t => t.days), [5, 10, 15])
+  assert.equal(fullYearsAsOf('2020-05-10', '2025-01-01'), 4)
+  assert.equal(fullYearsAsOf('2020-01-01', '2025-01-01'), 5)
+  assert.equal(quotaDaysFor('2025', 'e', '2020-01-01', config), 10)
+  assert.equal(quotaDaysFor('2025', 'e', '2015-01-01', config), 15)
+  assert.equal(quotaDaysFor('2025', 'e', '2024-01-01', config), 5)
+  assert.equal(quotaDaysFor('2025', 'e', '2025-01-01', config), 0)
+  assert.equal(quotaDaysFor('2025', 'e', '2025-06-01', config), 0)
+  assert.equal(quotaDaysFor('2025', 'e', '2024-03-01', config), 4.17)
+  assert.equal(quotaDaysFor('2026', 'e', '2024-03-01', config), 5)
+  assert.equal(quotaDaysFor('2026', 'e', '2025-06-01', config), 2.92)
+  assert.equal(quotaDaysFor('2027', 'e', '2025-06-01', config), 5)
+  assert.equal(quotaDaysFor('2027', 'e', undefined, config), 0)
+  const adjusted = validateLeaveQuotaConfig({
+    ...config, adjustments: [{ employeeId: 'e', year: '2025', days: 2 }],
+  }, 'rev')
+  assert.equal(quotaDaysFor('2025', 'e', '2020-01-01', adjusted), 12)
+  assert.equal(quotaDaysFor('2026', 'e', '2020-01-01', adjusted), 10)
+  assert.throws(() => validateLeaveQuotaConfig({
+    ...config, tiers: [{ minYears: 1, maxYears: 4, days: 5 }, { minYears: 6, maxYears: null, days: 10 }],
+  }, 'rev'), /司龄区间须连续/)
+  assert.throws(() => validateLeaveQuotaConfig({ ...config, hoursPerDay: 0 }, 'rev'), /每天折算小时数/)
+})
+
+test('年假额度配置、入职日期、超额拦截与角色权限', async () => {
+  const adminCookie = cookie
+  try {
+    const year = String(new Date(Date.now() + 8 * 3600000).getUTCFullYear())
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    const config = await call('leave/quota-config')
+    assert.deepEqual(config.tiers.map(t => t.days), [5, 10, 15])
+    assert.equal(config.hoursPerDay, 8)
+    const directory = await call('contacts')
+    const baseDept = directory.contacts.find(c => c.active).department
+    const created = await call('contacts', {
+      revision: directory.revision, name: '年假测试', empNo: 'Q001',
+      active: true, email: 'q001@example.org', department: baseDept,
+      initialPassword: 'annual-leave-password',
+    })
+    const person = created.contacts.find(c => c.empNo === 'Q001')
+    assert.equal(person.hireDate, today)
+    await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2015-03-01' })
+    const overview = await call('leave/quota/overview?year=' + year)
+    const row = overview.employees.find(e => e.id === person.id)
+    assert.equal(row.hireDate, '2015-03-01')
+    assert.equal(row.days, 15)
+    assert.equal(row.minutes, 15 * 8 * 60)
+    await call('leave/quota-config', { ...config, revision: 'stale' }, 400)
+    const saved = await call('leave/quota-config', {
+      ...config, adjustments: [{ employeeId: person.id, year, days: -14 }],
+    })
+    assert.notEqual(saved.revision, config.revision)
+    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    assert.equal((await call('auth/state')).role, 'employee')
+    assert.equal((await call('leave/quota')).mine.days, 1)
+    assert.equal((await call('leave/requests')).annualQuota.days, 1)
+    const apply = date => call('leave/requests', {
+      from: date, to: date, startHalf: 'am', endHalf: 'pm', type: '年假',
+    }, 201)
+    await apply(year + '-01-05')
+    const denied = await fetch(base + 'leave/requests', {
+      method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: year + '-01-06', to: year + '-01-06', startHalf: 'am', endHalf: 'pm', type: '年假' }),
+    })
+    const deniedBody = await denied.json()
+    assert.equal(denied.status, 400)
+    assert.match(deniedBody.error, /年假额度不足/)
+    cookie = adminCookie
+    const [first] = (await call('leave/requests')).requests.filter(r => r.employeeId === person.id)
+    await call('leave/requests/' + first.id, { action: 'reject', note: '测试释放额度' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    const afterReject = await call('leave/quota')
+    assert.equal(afterReject.mine.usedMinutes, 0)
+    assert.equal(afterReject.mine.remainingDays, 1)
+    await apply(year + '-01-06')
+    cookie = adminCookie
+    const [approved] = (await call('leave/requests')).requests.filter(r => r.employeeId === person.id)
+    assert.equal(approved.status, 'pending')
+    assert.equal((await call('leave/quota/overview?year=' + year))
+      .employees.find(e => e.id === person.id).usedDays, 0.94)
+    await call('departments', { revision: (await call('contacts')).revision, name: '年假财务测试部' })
+    const dir2 = await call('contacts')
+    await call('contacts', {
+      ...dir2.contacts.find(c => c.id === person.id), revision: dir2.revision, department: '年假财务测试部',
+    })
+    await call('departments/access', { department: '年假财务测试部', role: 'finance' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    assert.equal((await call('auth/state')).role, 'finance')
+    await call('leave/quota-config')
+    await call('leave/quota/overview')
+    await call('leave/quota-config', saved, 403)
+    await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2016-01-01' }, 403)
+    cookie = adminCookie
+    await call('departments/access', { department: '年假财务测试部', role: 'hr' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    assert.equal((await call('auth/state')).role, 'hr')
+    assert.equal((await call('leave/quota-config')).revision, saved.revision)
+    await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2015-03-01' })
+  } finally {
+    cookie = adminCookie
+  }
+})
+
 test('login throttling and invalid certificate setting protection',async()=>{
   for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
   await call('auth/login',{username:'admin',password:'wrong'},400)

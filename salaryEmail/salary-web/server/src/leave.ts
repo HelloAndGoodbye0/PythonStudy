@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { Express, Response } from 'express'
 import { approvedLeaveRows, leaveBoundary, leaveTypes, type LeaveRequest } from '../../shared/leave'
 import { dates, defaults, minutes, workday, type Period } from '../../shared/attendance'
+import {
+  annualLeaveUsedMinutes, defaultLeaveQuotaConfig, quotaDaysFor, quotaMinutesFor,
+  validateLeaveQuotaConfig, type LeaveQuotaConfig,
+} from '../../shared/leaveQuota'
 import { store } from './store'
 
 function ensure(condition: unknown, message: string): asserts condition {
@@ -62,7 +66,80 @@ function lockedEmployeePeriods(employeeId: string) {
     p.locked && p.snapshot && p.snapshot.daily.some(d => d.person === employeeId))
 }
 
+function leaveQuotaConfig(): LeaveQuotaConfig {
+  const saved = store.leaveQuotaConfig()
+  if (saved) return saved
+  const config = defaultLeaveQuotaConfig(randomUUID())
+  store.saveLeaveQuotaConfig(config)
+  return config
+}
+
+function quotaSummary(employeeId: string, year: string, config: LeaveQuotaConfig) {
+  const person = store.contacts.find(c => c.id === employeeId)
+  const periods = store.allAttendance()
+  const totalMinutes = quotaMinutesFor(year, employeeId, person?.hireDate, config)
+  const usedMinutes = annualLeaveUsedMinutes(
+    store.leaveRequests(), employeeId, year, m => periods.find(p => p.month === m), defaults, store.contacts,
+  )
+  const perDay = config.hoursPerDay * 60
+  const remainingMinutes = Math.max(0, totalMinutes - usedMinutes)
+  return {
+    year, employeeId, hireDate: person?.hireDate ?? '',
+    days: quotaDaysFor(year, employeeId, person?.hireDate, config),
+    hoursPerDay: config.hoursPerDay,
+    minutes: totalMinutes, usedMinutes, remainingMinutes,
+    usedDays: Math.round(usedMinutes / perDay * 100) / 100,
+    remainingDays: Math.round(remainingMinutes / perDay * 100) / 100,
+  }
+}
+
 export function registerLeave(app: Express) {
+  app.get('/api/leave/quota', (req, res) => {
+    const id = res.locals.employeeId
+    const year = String(new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7).slice(0, 4))
+    if (!id) return res.json({ year, mine: null, config: leaveQuotaConfig() })
+    res.json({ year, mine: quotaSummary(id, year, leaveQuotaConfig()),
+      ...(res.locals.role === 'employee' ? {} : { config: leaveQuotaConfig() }) })
+  })
+  app.get('/api/leave/quota/overview', (req, res) => {
+    if (res.locals.role === 'employee') return res.status(403).json({ error: '仅管理员、人事或财务可查看额度总览' })
+    const year = typeof req.query.year === 'string' && /^20\d\d$/.test(req.query.year)
+      ? req.query.year : new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4)
+    const config = leaveQuotaConfig()
+    res.json({
+      year, config,
+      employees: store.contacts.filter(c => c.active).map(c => ({
+        id: c.id, name: c.name, empNo: c.empNo, department: c.department,
+        ...quotaSummary(c.id, year, config),
+      })),
+    })
+  })
+  app.get('/api/leave/quota-config', (_req, res) => {
+    if (res.locals.role === 'employee') return res.status(403).json({ error: '仅管理员、人事或财务可查看年假额度配置' })
+    res.json(leaveQuotaConfig())
+  })
+  app.post('/api/leave/quota/hire-date', (req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可维护入职日期' })
+    const { employeeId, hireDate } = req.body ?? {}
+    const person = store.contacts.find(c => c.id === employeeId)
+    ensure(person, '员工不存在')
+    ensure(typeof hireDate === 'string' && /^20\d\d-\d\d-\d\d$/.test(hireDate) &&
+      new Date(hireDate + 'T00:00:00Z').toISOString().slice(0, 10) === hireDate, '入职日期格式不正确')
+    store.updateContact(person.id, { hireDate })
+    res.json({ ok: true })
+  })
+  app.post('/api/leave/quota-config', (req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可维护年假额度配置' })
+    const current = leaveQuotaConfig()
+    ensure(current.revision === req.body?.revision, '设置已更新，请刷新后重试')
+    const validated = validateLeaveQuotaConfig(req.body, current.revision)
+    if (JSON.stringify({ ...validated, revision: current.revision }) === JSON.stringify(current)) return res.json(current)
+    const config: LeaveQuotaConfig = { ...validated, revision: randomUUID() }
+    store.saveLeaveQuotaConfig(config)
+    res.json(config)
+  })
   app.get('/api/leave/my-attendance', (_req, res) => {
     const id = res.locals.employeeId
     ensure(id, '仅员工个人账号可查看本人考勤')
@@ -122,6 +199,9 @@ export function registerLeave(app: Express) {
     res.json({
       hasApprovalAccess: hasApprovalAccess(res),
       isBackupApprover: isBackupApprover(res),
+      annualQuota: res.locals.employeeId
+        ? quotaSummary(res.locals.employeeId, new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4), leaveQuotaConfig())
+        : null,
       requests: requests.map(r => ({
         ...r,
         canReview: canReview(res, r),
@@ -162,6 +242,22 @@ export function registerLeave(app: Express) {
       history: [{ at: new Date().toISOString(), actor: describeActor(res), action: '提交请假', note: '' }],
     }
     ensure(!conflicting(request, store.leaveRequests()), '该时段已存在请假申请')
+    if (type === '年假') {
+      const config = leaveQuotaConfig()
+      const periods = store.allAttendance()
+      const existing = store.leaveRequests()
+      for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year++) {
+        const y = String(year)
+        const total = quotaMinutesFor(y, person.id, person.hireDate, config)
+        const used = annualLeaveUsedMinutes(existing, person.id, y,
+          m => periods.find(p => p.month === m), defaults, store.contacts, [request])
+        if (used > total) {
+          const days = quotaDaysFor(y, person.id, person.hireDate, config)
+          const usedDays = (used / (config.hoursPerDay * 60)).toFixed(2)
+          throw Error(`年假额度不足：${y} 年度额度 ${days} 天，已用（含本次）${usedDays} 天`)
+        }
+      }
+    }
     store.saveLeaveRequest(request)
     res.status(201).json({ ok: true })
   })

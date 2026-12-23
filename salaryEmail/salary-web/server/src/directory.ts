@@ -152,12 +152,19 @@ export function registerDirectory(app: Express) {
     checkRevision(body.revision)
     const old = store.contacts.find(c => c.id === body.id)
     if (body.id && !old) throw Error('员工不存在')
+    const hireDate = old
+      ? (body.hireDate === undefined || body.hireDate === '' ? old.hireDate : String(body.hireDate))
+      : new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    if (hireDate && (!/^20\d\d-\d\d-\d\d$/.test(hireDate) ||
+      new Date(hireDate + 'T00:00:00Z').toISOString().slice(0, 10) !== hireDate))
+      throw Error('入职日期格式不正确')
     const input: ContactInput = {
       name: field(body.name, '姓名'), empNo: field(body.empNo, '工号', 40),
       email: field(body.email, '邮箱', 254, !body.active), active: body.active,
       department: field(body.department, '部门', 80),
       phone: field(body.phone, '手机号', 30, true),
       position: field(body.position, '岗位', 50, true), note: field(body.note, '备注', 300, true),
+      hireDate,
     }
     if (typeof input.active !== 'boolean') throw Error('请选择员工状态')
     if (body.initialPassword !== undefined && typeof body.initialPassword !== 'string') throw Error('登录密码格式不正确')
