@@ -50,7 +50,45 @@ function conflicting(candidate: LeaveRequest, all: LeaveRequest[]) {
     candidateStart < end(r) && start(r) < candidateEnd)
 }
 
+function lockedEmployeePeriods(employeeId: string) {
+  return store.allAttendance().filter(p =>
+    p.locked && p.snapshot && p.snapshot.daily.some(d => d.person === employeeId))
+}
+
 export function registerLeave(app: Express) {
+  app.get('/api/leave/my-attendance', (_req, res) => {
+    const id = res.locals.employeeId
+    ensure(id, '仅员工个人账号可查看本人考勤')
+    res.json({ months: lockedEmployeePeriods(id).map(p => p.month) })
+  })
+  app.get('/api/leave/my-attendance/:month', (req, res) => {
+    const id = res.locals.employeeId
+    ensure(id, '仅员工个人账号可查看本人考勤')
+    const month = req.params.month
+    ensure(/^20\d\d-(0[1-9]|1[0-2])$/.test(month), '请选择有效月份')
+    const p = store.attendance(month)
+    ensure(p?.locked && p.snapshot, '该月考勤尚未锁定')
+    const daily = p.snapshot.daily.filter(d => d.person === id)
+    ensure(daily.length, '本月没有你的考勤记录')
+    const s = p.snapshot.summary.find(row => row.id === id)
+    res.json({
+      month,
+      version: p.version,
+      locked: p.locked,
+      rules: { start: p.rules.start, lunch: p.rules.lunch, resume: p.rules.resume, end: p.rules.end },
+      summary: s && {
+        expected: s.expected, present: s.present, days: s.days, worked: s.worked,
+        late: s.late, lateCount: s.lateCount, early: s.early, earlyCount: s.earlyCount,
+        absent: s.absent, makeupCount: s.makeupCount, leaveCount: s.leaveCount,
+      },
+      daily: daily.map(d => ({
+        date: d.date, status: d.status, work: d.work, times: d.times,
+        worked: d.worked, late: d.late, early: d.early, absent: d.absent,
+        policyAbsent: d.policyAbsent, makeupCount: d.makeupCount,
+        approvedLeave: d.approvedLeave ?? [],
+      })),
+    })
+  })
   app.get('/api/leave/requests', (_req, res) => {
     const periods = manager(res) ? store.allAttendance() : store.allAttendance().filter(p => p.locked)
     const requests = store.leaveRequests().filter(r => manager(res) ||

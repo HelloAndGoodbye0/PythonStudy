@@ -1054,6 +1054,57 @@ test('自定义核对覆盖异常日工时与扣项，并纳入锁定内容指�
   assert.notEqual(locked.period.contentHash, firstHash)
 })
 
+test('员工本人可查看已锁定月份的出勤月历，且无法看到他人数据', async () => {
+  const { analyze, dates, defaults } = await import('../shared/attendance.ts')
+  const { employeeVerifier } = await import('../server/src/auth.ts')
+  const adminCookie = cookie
+  const directory = await call('contacts')
+  const [a, b] = directory.contacts.filter(c => c.active).slice(0, 2)
+  assert.ok(a && b)
+  for (const c of [a, b]) store.saveLeaveAccount(c.id, employeeVerifier('calendar-test-pass'))
+  const month = '2025-04', day = '2025-04-01'
+  const period = {
+    month, people: [a, b], rules: structuredClone(defaults),
+    calendar: Object.fromEntries(dates(month).map(d => [d, d === day])),
+    punches: [
+      { person: a.id, date: day, time: '08:55:00', source: '文件导入' },
+      { person: a.id, date: day, time: '18:00:00', source: '文件导入' },
+      { person: b.id, date: day, time: '09:20:00', source: '文件导入' },
+      { person: b.id, date: day, time: '18:00:00', source: '文件导入' },
+    ],
+    leaves: [], resolutions: [], events: [], version: 3, locked: new Date().toISOString(),
+  }
+  period.snapshot = analyze(period, '2025-04-02', 600)
+  store.saveAttendance(month, period)
+  const signIn = async person => {
+    const r = await fetch(base + 'auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: person.empNo, password: 'calendar-test-pass' }),
+    })
+    const setCookie = r.headers.get('set-cookie')
+    assert.ok(setCookie)
+    cookie = setCookie.split(';')[0]
+    assert.equal((await call('auth/state')).role, 'employee')
+  }
+  try {
+    await signIn(a)
+    assert.ok((await call('leave/my-attendance')).months.includes(month))
+    const mine = await call('leave/my-attendance/' + month)
+    assert.equal(mine.daily.length, dates(month).length)
+    assert.equal(mine.daily.find(d => d.date === day).late, 0)
+    assert.equal(mine.summary.worked, 450)
+    assert.ok(!JSON.stringify(mine).includes(b.empNo))
+    await call('leave/my-attendance/2025-05', undefined, 400)
+    await signIn(b)
+    const other = await call('leave/my-attendance/' + month)
+    assert.equal(other.daily.find(d => d.date === day).late, 20)
+    assert.ok(!JSON.stringify(other).includes(a.empNo))
+  } finally {
+    cookie = adminCookie
+  }
+  await call('leave/my-attendance', undefined, 400)
+})
+
 test('login throttling and invalid certificate setting protection',async()=>{
   for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
   await call('auth/login',{username:'admin',password:'wrong'},400)

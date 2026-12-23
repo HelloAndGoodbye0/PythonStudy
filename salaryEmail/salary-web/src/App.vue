@@ -6,6 +6,7 @@ import HistoryPanel from './components/HistoryPanel.vue'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary } from '../shared/types'
 import LeavePanel from './components/LeavePanel.vue'
+import MyAttendance from './components/MyAttendance.vue'
 import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import LoginView from './components/LoginView.vue'
 import PayrollPicker from './components/PayrollPicker.vue'
@@ -97,7 +98,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'leave' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings'
+type Tab = 'leave' | 'myattendance' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -123,11 +124,12 @@ const sections = [
   {id:'home',title:'工作台',icon:'home'},
   {id:'contacts',title:'员工管理',icon:'users'},
   {id:'attendance',title:'考勤管理',icon:'clock'},
+  {id:'myattendance',title:'我的考勤',icon:'clock'},
   {id:'leave',title:'请假管理',icon:'calendar'},
   {id:'payroll',title:'薪资管理',icon:'wallet'},
   {id:'send',title:'工资条发送',icon:'send'},
 ] as const
-const currentSection = computed(() => ['home', 'contacts', 'attendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
+const currentSection = computed(() => ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
 const payrollPages = [
   {id:'send',title:'发送工资条'},
   {id:'history',title:'批次与审计'},
@@ -151,6 +153,7 @@ function navigate(id:Tab){
   contactsPage.value='employees'
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   const blocked =
+    (role.value === 'employee' && !['myattendance', 'leave'].includes(id)) ||
     (role.value === 'hr' && ['payroll', 'send', 'history', 'settings'].includes(id)) ||
     (role.value === 'finance' && id === 'settings')
   if(blocked){notify('请联系管理员处理','err');return}
@@ -351,7 +354,7 @@ async function doLogout() {
       <div class="shell">
         <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
         <nav aria-label="主导航">
-          <button v-for="entry in sections.filter(x=>role==='employee'?x.id==='leave':role==='hr'?['contacts','attendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+          <button v-for="entry in sections.filter(x=>role==='employee'?['myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
           </button>
         </nav>
@@ -483,6 +486,7 @@ async function doLogout() {
 
     </template>
 
+    <MyAttendance v-else-if="tab==='myattendance'" />
     <LeavePanel v-else-if="tab==='leave'" :role="role" :employee-id="employeeId" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
