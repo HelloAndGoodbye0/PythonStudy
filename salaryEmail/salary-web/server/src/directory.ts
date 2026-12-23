@@ -1,6 +1,7 @@
 import type { Express } from 'express'
 import type { ContactInput, Directory } from '../../shared/types'
 import { store } from './store'
+import { authEnabled, employeeVerifier } from './auth'
 import { loadSettings } from './config'
 import { resolveEmails, EMAIL_RE } from './review'
 
@@ -34,6 +35,56 @@ function deletionImpact(id: string) {
 
 export function registerDirectory(app: Express) {
   app.get('/api/contacts', (_, res) => res.json(snapshot()))
+  app.get('/api/contacts/:id/login', (req, res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护员工登录账号' })
+    const employee = store.contacts.find(c => c.id === req.params.id)
+    if (!employee) return res.status(404).json({ error: '员工不存在' })
+    res.json({
+      enabled: !!store.leaveAccount(employee.id),
+      username: store.leaveLoginName(employee.id) || employee.empNo,
+      available: authEnabled() && employee.active,
+    })
+  })
+  app.post('/api/contacts/:id/login', (req, res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护员工登录账号' })
+    const employee = store.contacts.find(c => c.id === req.params.id)
+    if (!employee) return res.status(404).json({ error: '员工不存在' })
+    if (req.body?.disable === true) {
+      store.saveLeaveAccount(employee.id)
+      return res.json({ ok: true })
+    }
+    if (!authEnabled() || !employee.active) throw Error('请先启用系统登录并将员工设为在职')
+    const username = field(req.body?.username, '登录账号', 40)
+    const useEmpNo = username.toLowerCase() === employee.empNo.toLowerCase()
+    if (!useEmpNo && !/^[a-zA-Z0-9_.@-]+$/.test(username)) throw Error('自定义账号只支持英文字母、数字及 . _ @ -')
+    const owner = store.leaveLoginOwner(username)
+    if (owner && owner !== employee.id || store.contacts.some(c => c.id !== employee.id && c.empNo.toLowerCase() === username.toLowerCase()))
+      throw Error('登录账号已被使用')
+    const password = typeof req.body?.password === 'string' ? req.body.password : ''
+    const current = store.leaveAccount(employee.id)
+    if ((!current || password) && (password.length < 10 || password.length > 128))
+      throw Error('密码须为 10 到 128 个字符')
+    store.saveLeaveAccount(employee.id, password ? employeeVerifier(password) : current, useEmpNo ? undefined : username)
+    res.json({ ok: true })
+  })
+  app.get('/api/departments/reviewers', (_req, res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护部门审批人' })
+    const eligible = store.contacts.filter(c => c.active && store.leaveAccount(c.id)).map(c => c.id)
+    res.json({ reviewers: store.leaveReviewers(), eligible })
+  })
+  app.post('/api/departments/reviewers', (req, res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护部门审批人' })
+    const { department, primary, backup } = req.body ?? {}
+    if (!store.departments.includes(department)) throw Error('请选择有效部门')
+    if (typeof primary !== 'string' || typeof backup !== 'string' || (primary && primary === backup))
+      throw Error('请设置不同的负责人和备用审批人')
+    for (const id of [primary, backup].filter(Boolean)) {
+      if (!store.contacts.some(c => c.id === id && c.active && c.department === department) || !store.leaveAccount(id))
+        throw Error('审批人须为本部门已开通账号的在职员工')
+    }
+    store.saveLeaveReviewer(department, { primary, backup })
+    res.json({ ok: true })
+  })
   app.get('/api/contacts/:id/deletion', (req, res) => {
     checkRevision(req.query.revision)
     res.json(deletionImpact(req.params.id).info)
@@ -52,7 +103,7 @@ export function registerDirectory(app: Express) {
         row.emailSource = 'none'
         row.valid = false
       }
-    }, rows.length > 0)
+    }, rows.length > 0, () => store.saveLeaveAccount(id))
     res.json(snapshot())
   })
   app.post('/api/departments', (req, res) => {
@@ -69,7 +120,7 @@ export function registerDirectory(app: Express) {
     store.changeContacts(() => {
       store.setDepartments(previous ? names.flatMap(n => n !== previous ? [n] : remove ? [] : [name]) : [...names, name])
       for (const member of members) member.department = name
-    }, false)
+    }, false, previous ? () => store.renameLeaveDepartment(previous, remove ? undefined : name) : undefined)
     res.json(snapshot())
   })
 
@@ -92,6 +143,8 @@ export function registerDirectory(app: Express) {
     if (input.phone && !/^\+?\d[\d -]{5,26}\d$/.test(input.phone)) throw Error('请检查手机号格式')
     const others = store.contacts.filter(c => c.id !== old?.id)
     if (others.some(c => c.empNo.toLowerCase() === input.empNo.toLowerCase())) throw Error('工号已存在')
+    const loginOwner = store.leaveLoginOwner(input.empNo)
+    if (loginOwner && loginOwner !== old?.id) throw Error('该工号已被其他员工用作登录账号')
     if (input.email && others.some(c => c.email.toLowerCase() === input.email.toLowerCase())) throw Error('邮箱已被其他员工使用')
 
     const changed = !old || old.name !== input.name || old.empNo !== input.empNo ||

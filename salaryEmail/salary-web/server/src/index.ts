@@ -9,6 +9,7 @@ import multer from 'multer'
 import { loadSettings, saveSettings, toView, MASK } from './config'
 import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
+import { registerLeave } from './leave'
 import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
 import { batchIssue } from './payrollSource'
@@ -19,7 +20,7 @@ import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
 import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
 import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
-import { passwordRole, verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
+import { employeeLogin, passwordRole, verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
   Employee,
   EmployeeSummary,
@@ -210,12 +211,12 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
 // ------------------------------------------------------------------ 路由
 
 const attempts = new Map<string, { count: number; until: number }>()
-function checkPassword(req: Request, password: string, signingIn=false) {
+function checkPassword(req: Request, password: string, signingIn=false, authenticate?: () => boolean) {
   const ip = req.ip || 'local'
   const old = attempts.get(ip)
   const entry = old && old.until > Date.now() ? old : { count: 0, until: Date.now() + 15 * 60000 }
   if (entry.count >= 5) throw Error('验证失败次数过多，请 15 分钟后再试')
-  if (signingIn ? passwordRole(password) : verifyPassword(password)) {
+  if (authenticate ? authenticate() : signingIn ? passwordRole(password) : verifyPassword(password)) {
     attempts.delete(ip)
     return true
   }
@@ -250,14 +251,17 @@ const wrap =
     fn(req, res).catch(next)
 
 app.get('/api/auth/state', (req, res) =>
-  res.json({ role:res.locals.role, needPassword: authEnabled(), loggedIn: authEnabled() ? isLoggedIn(req) : true }),
+  res.json({ role:res.locals.role, employeeId:res.locals.employeeId, needPassword: authEnabled(), loggedIn: authEnabled() ? isLoggedIn(req) : true }),
 )
 
 app.post('/api/auth/login', (req, res) => {
   const pwd = String(req.body?.password ?? '')
-  const ok = checkPassword(req, pwd,true) && login(res, pwd)
+  const empNo = String(req.body?.username ?? req.body?.empNo ?? '').trim()
+  const ok = empNo
+    ? checkPassword(req, pwd, true, () => employeeLogin(res, empNo, pwd))
+    : checkPassword(req, pwd, true) && login(res, pwd)
   if (!ok) store.audit(req.ip || 'local', '登录失败')
-  res.json(ok ? { ok: true } : { ok: false, error: '密码不正确' })
+  res.json(ok ? { ok: true } : { ok: false, error: '工号或密码不正确' })
 })
 
 app.post('/api/auth/logout', (_req, res) => {
@@ -658,6 +662,7 @@ app.get('/api/logs/export', (_req, res) => {
 
 // ------------------------------------------------------------------ 员工通讯录
 registerDirectory(app)
+registerLeave(app)
 registerAttendance(app, upload.single('file'), decodeUploadName)
 registerPayroll(app)
 

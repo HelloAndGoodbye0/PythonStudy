@@ -1,12 +1,13 @@
 <script setup lang="ts">
-const props=defineProps<{readonly?:boolean;canPay?:boolean;month:string}>()
+const props=defineProps<{readonly?:boolean;canPay?:boolean;canManageLogin?:boolean;month:string}>()
 import {profileFor,type SalaryProfile} from '../../shared/salary'
 const profiles=ref<SalaryProfile[]>()
 function hasProfile(id:string){return profiles.value && profileFor(profiles.value,id,props.month)}
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EmployeeEditor from './EmployeeEditor.vue'
 import Icon from './Icon.vue'
-import { api } from '../api'
+import { api, req } from '../api'
+import type { LeaveReviewer } from '../../shared/leave'
 import type { Contact, Directory } from '../../shared/types'
 
 const emit = defineEmits<{ (e:'changed'):void; (e:'profile',id:string):void }>()
@@ -63,6 +64,34 @@ const filtered = computed(() => {
     (!status.value || c.active === (status.value === 'active')) &&
     [c.name,c.empNo,c.department,c.phone,c.position,c.email].some(v=>v?.toLowerCase().includes(term)))
 })
+const reviewers = ref<Record<string, LeaveReviewer>>({})
+const eligible = ref<string[]>([])
+const reviewerForm = ref<{ department: string; primary: string; backup: string }>()
+async function loadReviewers() {
+  if (!props.canManageLogin) return
+  const result = await req<{ reviewers: Record<string, LeaveReviewer>; eligible: string[] }>('/api/departments/reviewers')
+  reviewers.value = result.reviewers
+  eligible.value = result.eligible
+}
+function editReviewers(department: string) {
+  const configured = reviewers.value[department]
+  const valid = (id?: string) => data.value.contacts.some(c => c.id === id && c.department === department && eligible.value.includes(c.id)) ? id! : ''
+  reviewerForm.value = { department, primary: valid(configured?.primary), backup: valid(configured?.backup) }
+  error.value = message.value = ''
+}
+function saveReviewers() {
+  const form = reviewerForm.value
+  if (!form) return
+  run(async () => {
+    await req('/api/departments/reviewers', { method:'POST', body:JSON.stringify(form) })
+    await loadReviewers()
+    reviewerForm.value = undefined
+    message.value = '部门审批人已保存'
+  })
+}
+function reviewerName(department: string, id?: string) {
+  return data.value.contacts.find(c => c.id === id && c.department === department && eligible.value.includes(c.id))?.name
+}
 const counts = computed(() => {
   const map = new Map<string,number>()
   for(const c of data.value.contacts) map.set(c.department,(map.get(c.department)||0)+1)
@@ -72,6 +101,7 @@ watch([query,department,status],()=>page.value=1,{flush:'sync'})
 function close() {
   draft.value=undefined
   managing.value=false
+  reviewerForm.value=undefined
   previous.value=undefined
   name.value=''
   error.value=''
@@ -117,6 +147,7 @@ function save(continuePay=false) {
 function manage(){
   error.value=message.value=''
   managing.value=true
+  loadReviewers().catch(e => { error.value = e.message })
 }
 function changeDepartment(target?:string){
   const remove = !!target
@@ -126,7 +157,9 @@ function changeDepartment(target?:string){
     data.value=await api.saveDepartment(data.value.revision,name.value,original,remove)
     if(department.value===original)department.value=remove?'':name.value.trim()
     previous.value=undefined
+    reviewerForm.value=undefined
     name.value=''
+    await loadReviewers()
     message.value=remove?'已删除空部门':'部门已保存'
   })
 }
@@ -199,7 +232,7 @@ function changeDepartment(target?:string){
         </div>
       </template>
     </dialog>
-    <EmployeeEditor :can-pay="canPay" v-if="draft" v-model="draft" :directory="data" :busy="busy" :error="error"
+    <EmployeeEditor :can-manage-login="canManageLogin" :can-pay="canPay" v-if="draft" v-model="draft" :directory="data" :busy="busy" :error="error"
       @cancel="close" @save="save" @clear-error="error=''" />
     <div class="modal-mask" v-if="managing" @keydown.esc="!busy&&close()">
       <section class="modal" role="dialog" aria-modal="true" aria-label="部门管理">
@@ -213,10 +246,33 @@ function changeDepartment(target?:string){
               <button v-if="previous" type="button" class="btn" @click="previous=undefined;name=''">取消</button>
             </form>
             <p class="mini muted">改名会同步更新员工档案。仅空部门可删除，停用员工也计入人数。</p>
-            <div class="dept" v-for="n in data.departments" :key="n">
+            <div v-for="n in data.departments" :key="n">
+              <div class="dept">
               <b>{{n}}</b><span class="mini muted">{{counts.get(n)||0}} 人</span><span class="spacer"/>
+              <span v-if="canManageLogin" class="mini muted">负责人 · {{reviewerName(n, reviewers[n]?.primary)||'未设置'}}</span>
+              <button v-if="canManageLogin" class="text-btn" :disabled="busy" @click="editReviewers(n)">设置审批人</button>
               <button class="text-btn" :disabled="busy" @click="previous=n;name=n;error=message=''">改名</button>
               <button class="btn sm" :disabled="busy||counts.has(n)||!!previous" @click="changeDepartment(n)">删除</button>
+              </div>
+              <form v-if="reviewerForm?.department===n" class="reviewer-form" @submit.prevent="saveReviewers">
+                <label class="field">部门负责人
+                  <select v-model="reviewerForm.primary" aria-label="部门负责人" @change="reviewerForm.primary===reviewerForm.backup && (reviewerForm.backup='')">
+                    <option value="">由人事或管理员审批</option>
+                    <option v-for="c in data.contacts.filter(c=>c.department===n && eligible.includes(c.id))" :key="c.id" :value="c.id">{{c.name}} · {{c.empNo}}</option>
+                  </select>
+                </label>
+                <label class="field">备用审批人
+                  <select v-model="reviewerForm.backup" aria-label="备用审批人">
+                    <option value="">由人事或管理员兜底</option>
+                    <option v-for="c in data.contacts.filter(c=>c.department===n && c.id!==reviewerForm?.primary && eligible.includes(c.id))" :key="c.id" :value="c.id">{{c.name}} · {{c.empNo}}</option>
+                  </select>
+                </label>
+                <p v-if="!data.contacts.some(c=>c.department===n && eligible.includes(c.id))" class="mini muted">本部门暂无已开通个人账号的员工。</p>
+                <div class="toolbar">
+                  <button class="btn primary sm" :disabled="busy">保存审批人</button>
+                  <button type="button" class="btn sm" :disabled="busy" @click="reviewerForm=undefined">取消</button>
+                </div>
+              </form>
             </div>
           <p v-if="error" role="alert" class="alerts">{{error}}</p><p v-else-if="managing&&message" role="status">{{message}}</p>
         </div>
@@ -269,7 +325,8 @@ dialog .filters{margin-bottom:0}
   .directory .panel-head>div{width:100%}.directory .panel-head{flex-wrap:wrap;justify-content:flex-start}
 }
 @media(max-width:420px){.tabs{justify-content:space-between;gap:2px}.tabs button{gap:3px;font-size:13px}.filters .spacer{display:none}}
-.dept{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.reviewer-form{display:grid;gap:8px;padding:12px;background:#f3f8f8;border-radius:8px}
+.dept{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
 .dept b{overflow-wrap:anywhere}
 @media(max-width:540px){.directory .toolbar{flex-wrap:wrap}}
 </style>

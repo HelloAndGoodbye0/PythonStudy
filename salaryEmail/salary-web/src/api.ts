@@ -50,11 +50,11 @@ export interface Meta {
 }
 
 export const api = {
-  authState: () => req<{ role?: "hr"|"admin"|"finance"; needPassword: boolean; loggedIn: boolean }>('/api/auth/state'),
-  login: (password: string) =>
+  authState: () => req<{ role?: "hr"|"admin"|"finance"|"employee"; employeeId?:string; needPassword: boolean; loggedIn: boolean }>('/api/auth/state'),
+  login: (password: string, username = '') =>
     req<{ ok: boolean; error?: string }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password, username }),
     }),
   logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 

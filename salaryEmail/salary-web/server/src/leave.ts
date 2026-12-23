@@ -1,0 +1,139 @@
+import { randomUUID } from 'node:crypto'
+import type { Express, Response } from 'express'
+import { approvedLeaveRows, leaveBoundary, leaveTypes, type LeaveRequest } from '../../shared/leave'
+import { dates, defaults, minutes } from '../../shared/attendance'
+import { store } from './store'
+
+function ensure(condition: unknown, message: string): asserts condition {
+  if (!condition) throw Error(message)
+}
+
+function manager(res: Response) {
+  return res.locals.role === 'admin' || res.locals.role === 'hr'
+}
+
+function hasApprovalAccess(res: Response) {
+  if (manager(res)) return true
+  const employee = store.contacts.find(c => c.id === res.locals.employeeId && c.active)
+  if (!employee || !store.leaveAccount(employee.id)) return false
+  const reviewer = store.leaveReviewers()[employee.department]
+  return reviewer?.primary === employee.id || reviewer?.backup === employee.id
+}
+
+function canReview(res: Response, request: LeaveRequest) {
+  if (manager(res)) return true
+  const id = res.locals.employeeId
+  if (!id || id === request.employeeId) return false
+  const reviewer = store.leaveReviewers()[request.department]
+  const primary = store.contacts.find(c => c.id === reviewer?.primary && c.active && c.department === request.department)
+  if (primary && primary.id !== request.employeeId && store.leaveAccount(primary.id)) return id === primary.id
+  return reviewer?.backup === id && store.contacts.some(c => c.id === id && c.active && c.department === request.department)
+}
+
+function describeActor(res: Response) {
+  const contact = store.contacts.find(c => c.id === res.locals.employeeId)
+  return contact ? contact.name + ' · ' + contact.empNo : res.locals.role === 'hr' ? '人事' : '管理员'
+}
+
+function validDate(value: unknown): value is string {
+  return typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value) && dates(value.slice(0, 7)).includes(value)
+}
+
+function conflicting(candidate: LeaveRequest, all: LeaveRequest[]) {
+  const start = (r: LeaveRequest) => r.from + leaveBoundary(r, 'start', store.attendance(r.from.slice(0, 7))?.rules ?? defaults)
+  const end = (r: LeaveRequest) => r.to + leaveBoundary(r, 'end', store.attendance(r.to.slice(0, 7))?.rules ?? defaults)
+  const candidateStart = start(candidate)
+  const candidateEnd = end(candidate)
+  return all.some(r => r.id !== candidate.id && r.employeeId === candidate.employeeId &&
+    ['pending', 'approved', 'cancel_pending'].includes(r.status) &&
+    candidateStart < end(r) && start(r) < candidateEnd)
+}
+
+export function registerLeave(app: Express) {
+  app.get('/api/leave/requests', (_req, res) => {
+    const periods = manager(res) ? store.allAttendance() : store.allAttendance().filter(p => p.locked)
+    const requests = store.leaveRequests().filter(r => manager(res) ||
+      r.employeeId === res.locals.employeeId || canReview(res, r))
+    res.json({
+      hasApprovalAccess: hasApprovalAccess(res),
+      requests: requests.map(r => ({
+        ...r,
+        canReview: canReview(res, r),
+        lockedMonths: periods.filter(p => {
+          if (!p.locked || p.month < r.from.slice(0, 7) || p.month > r.to.slice(0, 7)) return false
+          const applied = p.approvedLeaves?.filter(row => row.id.startsWith(r.id + ':')) ?? []
+          const current = approvedLeaveRows(p, [r])
+          return JSON.stringify(applied) !== JSON.stringify(current)
+        }).map(p => p.month),
+      })),
+      historical: manager(res) ? periods.flatMap(p => (p.leaves ?? []).map(row => ({
+        ...row, name: p.people.find(person => person.id === row.person)?.name || row.person,
+      }))) : [],
+    })
+  })
+
+  app.post('/api/leave/requests', (req, res) => {
+    const person = store.contacts.find(c => c.active && c.id === res.locals.employeeId)
+    ensure(person && person.department, '请使用有所属部门的员工账号提交')
+    const { from, to, startTime, endTime, startHalf, endHalf, type } = req.body ?? {}
+    const reason = String(req.body?.reason ?? '').trim()
+    ensure(validDate(from) && validDate(to) && from <= to, '请选择有效的请假日期')
+    ensure(Date.parse(to) - Date.parse(from) <= 365 * 86400000, '一次申请最多可跨 366 天')
+    const exactTime = startTime !== undefined || endTime !== undefined
+    if (exactTime) {
+      ensure(typeof startTime === 'string' && Number.isFinite(minutes(startTime)) &&
+        typeof endTime === 'string' && Number.isFinite(minutes(endTime)), '请选择有效的开始和结束时间')
+      ensure(from !== to || startTime < endTime, '结束时间必须晚于开始时间')
+    } else {
+      ensure((startHalf === 'am' || startHalf === 'pm') && (endHalf === 'am' || endHalf === 'pm') &&
+        !(from === to && startHalf === 'pm' && endHalf === 'am'), '请选择有效的请假时段')
+    }
+    ensure(leaveTypes.includes(type), '请选择假别')
+    ensure(reason.length <= 400, '请假事由最多 400 字')
+    const request: LeaveRequest = {
+      id: randomUUID(), employeeId: person.id, name: person.name, department: person.department,
+      type, from, to, ...(exactTime ? { startTime, endTime } : { startHalf, endHalf }), reason, status: 'pending',
+      history: [{ at: new Date().toISOString(), actor: describeActor(res), action: '提交请假', note: '' }],
+    }
+    ensure(!conflicting(request, store.leaveRequests()), '该时段已存在请假申请')
+    store.saveLeaveRequest(request)
+    res.status(201).json({ ok: true })
+  })
+
+  app.post('/api/leave/requests/:id', (req, res) => {
+    const request = store.leaveRequests().find(r => r.id === req.params.id)
+    if (!request) return res.status(404).json({ error: '申请不存在' })
+    const owner = request.employeeId === res.locals.employeeId
+    const reviewer = canReview(res, request)
+    if (!owner && !reviewer) return res.status(403).json({ error: '无权操作此申请' })
+    const action = req.body?.action
+    const note = String(req.body?.note ?? '').trim()
+    ensure(note.length <= 400, '意见最多 400 字')
+    let label: string
+    if (owner && action === 'withdraw' && request.status === 'pending') {
+      request.status = 'withdrawn'
+      label = '撤回申请'
+    } else if (owner && action === 'requestCancel' && request.status === 'approved') {
+      ensure(note, '请填写撤销事由')
+      request.status = 'cancel_pending'
+      label = '申请撤销'
+    } else if (reviewer && (action === 'approve' || action === 'reject') &&
+      (request.status === 'pending' || request.status === 'cancel_pending')) {
+      const cancellation = request.status === 'cancel_pending'
+      if (action === 'reject') ensure(note, '请填写驳回意见')
+      if (action === 'approve' && !cancellation) {
+        ensure(store.contacts.some(c => c.id === request.employeeId && c.active), '员工已停用或删除')
+        ensure(!conflicting(request, store.leaveRequests()), '该时段已存在其他申请')
+      }
+      request.status = action === 'approve' ? (cancellation ? 'cancelled' : 'approved')
+        : (cancellation ? 'approved' : 'rejected')
+      label = action === 'approve' ? (cancellation ? '同意撤销' : '批准请假')
+        : (cancellation ? '驳回撤销' : '驳回请假')
+    } else {
+      return res.status(409).json({ error: '申请状态已变化，或你没有该操作权限' })
+    }
+    request.history.push({ at: new Date().toISOString(), actor: describeActor(res), action: label, note })
+    store.saveLeaveRequest(request)
+    res.json({ ok: true })
+  })
+}

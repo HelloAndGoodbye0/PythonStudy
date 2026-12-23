@@ -234,12 +234,6 @@ test('single confirmation sends only selected employees and rejects stale revisi
   assert.equal(rows.employees[0].lastStatus,null)
   assert.equal(rows.meta.smtpReady,true)
 })
-test('login throttling and invalid certificate setting protection',async()=>{
-  for(let i=0;i<5;i++) assert.equal((await call('auth/login',{password:'wrong'})).ok,false)
-  await call('auth/login',{password:'wrong'},400)
-  await call('settings',{allowInsecureTLS:true,password:'wrong'},400,'PUT')
-})
-
 test('simulation renders draft without SMTP, deliveries, approval or report changes',async()=>{
   await upload(pay,'import','2027-01.csv')
   const currentBatch=await current()
@@ -833,4 +827,112 @@ test('attendance scope follows the latest file while the full roster remains ava
   v=await call(path,{action:'punch',person:second,date:'2024-11-04',time:'18:00',reason:'同日补下班打卡',version:v.period.version})
   assert.equal(v.analysis.summary.find(s=>s.id===second).makeupCount,2)
   assert.equal(v.analysis.summary.find(s=>s.id===third).makeupCount,1)
+})
+
+test('员工独立登录、部门审批、半天请假及锁定后撤销', async () => {
+  const directory = await call('contacts')
+  const employee = directory.contacts.find(p => p.empNo === '002')
+  const reviewer = directory.contacts.find(p => p.empNo === '003')
+  const dept = await call('departments',{revision:directory.revision,name:'独立测试部'})
+  const updated = await call('contacts',{revision:dept.revision,department:'独立测试部',
+    name:'跨部门测试',empNo:'L004',active:true,email:'l004@example.org'})
+  const outsider = updated.contacts.find(p => p.empNo === 'L004')
+  for (const person of [employee, reviewer, outsider])
+    await call('contacts/' + person.id + '/login', {
+      username: person.id === employee.id ? 'self.002' : person.empNo,
+      password: 'employee-example-password',
+    })
+  await call('departments/reviewers', { department: employee.department, primary: reviewer.id, backup: employee.id })
+  const adminCookie = cookie
+  const { defaults } = await import('../shared/attendance.ts')
+  const month = '2025-01'
+  store.saveAttendance(month, {
+    month, people: [{ ...employee, from: '2025-01-02', to: '2025-01-03' }],
+    rules: defaults, calendar: {}, leaves: [], resolutions: [], events: [], version: 0,
+    punches: ['13:20:00','18:00:00'].map(time => ({ person: employee.id, source: '文件导入', date: '2025-01-03', time })),
+  })
+  const signIn = async person => {
+    assert.equal((await call('auth/login', { username: person.id === employee.id ? 'self.002' : person.empNo, password: 'employee-example-password' })).ok, true)
+    assert.equal((await call('auth/state')).role, 'employee')
+  }
+  await signIn(employee)
+  assert.equal((await call('leave/requests')).hasApprovalAccess,true)
+  await call('contacts', undefined, 403)
+  await call('payroll/runs', undefined, 403)
+  await call('contacts/' + employee.id + '/login', undefined, 403)
+  const application = { from:'2025-01-02', to:'2025-01-03', startTime:'09:00', endTime:'11:50', type:'事假' }
+  await call('leave/requests',{ ...application, to:application.from, endTime:'08:59' },400)
+  await call('leave/requests', application, 201)
+  await call('leave/requests', application, 400)
+  const { requests: [request] } = await call('leave/requests')
+  assert.equal(request.reason, '')
+  const change = 'leave/requests/' + request.id
+  await call(change, { action:'approve' }, 409)
+  await signIn(outsider)
+  const outsiderList = await call('leave/requests')
+  assert.equal(outsiderList.requests.length, 0)
+  assert.equal(outsiderList.hasApprovalAccess, false)
+  await call(change, { action:'approve' }, 403)
+  await signIn(reviewer)
+  const reviewerList = await call('leave/requests')
+  assert.equal(reviewerList.hasApprovalAccess, true)
+  assert.equal(reviewerList.requests[0].canReview, true)
+  await call(change, { action:'approve' })
+  cookie = adminCookie
+  const attendance = 'attendance/' + month
+  let view = await call(attendance)
+  assert.equal(view.analysis.daily[1].status, '已请假')
+  assert.equal(view.analysis.summary[0].pending, 0)
+  assert.deepEqual(view.analysis.daily[2].approvedLeave,['事假 09:00–11:50'])
+  assert.equal(view.analysis.daily[2].worked,280)
+  view = await call(attendance, { action:'lock', version:view.period.version, confirmed:true })
+  assert.ok(view.period.locked)
+  await signIn(employee)
+  await call(change, { action:'requestCancel', note:'已调整安排' })
+  await signIn(reviewer)
+  await call(change, { action:'approve' })
+  assert.deepEqual((await call('leave/requests')).requests[0].lockedMonths, [month])
+  cookie = adminCookie
+  assert.equal((await call(attendance)).analysis.daily[1].status, '已请假')
+  view = await call(attendance)
+  view = await call(attendance, { action:'unlock', version:view.period.version, reason:'同步请假撤销' })
+  assert.equal(view.analysis.daily[1].status, '无打卡')
+  await call('contacts/' + reviewer.id + '/login', { username: 'SELF.002' }, 400)
+  const directoryAfter = await call('contacts')
+  await call('departments', { revision:directoryAfter.revision, previous:employee.department, name:'流程测试部' })
+  const savedReviewers = await call('departments/reviewers')
+  assert.equal(savedReviewers.reviewers['流程测试部'].primary, reviewer.id)
+  assert.equal(savedReviewers.reviewers[employee.department], undefined)
+  const settings = await call('contacts/' + employee.id + '/login')
+  assert.equal(settings.username, 'self.002')
+  assert.equal(settings.enabled, true)
+})
+
+test('精确请假时间按工作时段计算，保留其余工时，并兼容历史半天记录', async () => {
+  const { approvedLeaveRows } = await import('../shared/leave.ts')
+  const { analyze, defaults } = await import('../shared/attendance.ts')
+  const month = '2025-01'
+  const date = month + '-03'
+  const period = {
+    month, people: [{ id:'test', empNo:'T1', name:'测试', department:'测试', from:date, to:date }],
+    rules: defaults, calendar: {}, punches: [], leaves: [], resolutions: [], events: [], version: 0,
+  }
+  const request = { id:'test', employeeId:'test', type:'事假', from:date, to:date, status:'approved' }
+  const precise = approvedLeaveRows(period,[{ ...request, startTime:'10:30', endTime:'14:00' }])
+  assert.equal(Math.round(precise[0].hours * 60),120)
+  period.approvedLeaves = precise
+  period.punches = ['09:00:00','18:00:00'].map(time => ({person:'test',date,time,source:'文件导入'}))
+  const row = analyze(period,'2025-02-01').daily[2]
+  assert.equal(row.worked,330)
+  assert.equal(row.pending,false)
+  assert.equal(row.status,'已请假')
+  const legacy = approvedLeaveRows(period,[{ ...request, startHalf:'am', endHalf:'am' }])
+  assert.deepEqual(legacy[0].halves,{am:true,pm:false})
+  assert.equal(Math.round(legacy[0].hours * 60),170)
+})
+
+test('login throttling and invalid certificate setting protection',async()=>{
+  for(let i=0;i<5;i++) assert.equal((await call('auth/login',{password:'wrong'})).ok,false)
+  await call('auth/login',{password:'wrong'},400)
+  await call('settings',{allowInsecureTLS:true,password:'wrong'},400,'PUT')
 })

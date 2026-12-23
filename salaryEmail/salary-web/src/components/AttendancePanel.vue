@@ -8,7 +8,7 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{ readonly?: boolean; initialMonth?: string; guided?:boolean; canPay?:boolean }>()
 const emit=defineEmits<{month:[string];payroll:[]}>()
-const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置', '请假记录']
+const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
 const month = ref(props.initialMonth || now.toISOString().slice(0, 7))
@@ -42,7 +42,8 @@ function calendarStatus(day: Daily) {
   return issues.join('、') || (day.worked > 0 ? '正常' : day.status)
 }
 function calendarNotes(day: Daily) {
-  const notes: { kind: 'makeup' | 'review'; label: string }[] = []
+  const notes: { kind: 'makeup' | 'review' | 'leave'; label: string }[] = []
+  for (const label of day.approvedLeave ?? []) notes.push({kind:'leave',label})
   if (day.makeupCount > 0) {
     notes.push({ kind: 'makeup', label: day.makeupCount === 1 ? '已补卡' : '已补卡 ×' + day.makeupCount })
   }
@@ -91,7 +92,7 @@ const punches = computed(
 const summary = computed(() => a.value?.summary.filter((v) => hit(v.id)) || [])
 const count = computed(
   () =>
-    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0, p.value?.leaves?.length ?? 0][page.value],
+    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0][page.value],
 )
 const size = 31
 function slice<T>(rows: T[]) {
@@ -183,7 +184,6 @@ const dialog = ref<HTMLDialogElement>()
 const action = ref(''),
   heading = ref('')
 const form = ref({
-  id: '',
   person: '',
   date: '',
   time: '',
@@ -232,8 +232,7 @@ const makeupPresets = computed(() => {
     ? [start, { label: '午休', time: rules.lunch }, { label: '返岗', time: rules.resume }, end]
     : [start, end]
 })
-const leaveRows = computed(() => [...(p.value?.leaves ?? [])].sort((a, b) => b.date.localeCompare(a.date)))
-async function open(op: string, title: string, person = '', date = '', time = '', id = '') {
+async function open(op: string, title: string, person = '', date = '', time = '') {
   error.value = message.value = ''
   selected.value = a.value?.daily.find((d) => d.person === person && d.date === date)
   heading.value = title
@@ -242,7 +241,6 @@ async function open(op: string, title: string, person = '', date = '', time = ''
   const r = p.value!.rules
   const clock = time || (op === 'punch' ? '' : r.start)
   form.value = {
-    id,
     person: person || p.value!.people[0]?.id || '',
     date: d,
     time: clock,
@@ -260,24 +258,6 @@ async function open(op: string, title: string, person = '', date = '', time = ''
   dialog.value?.showModal()
 }
 function submitBody() {
-  if (action.value === 'leaveRemove')
-    return {
-      action: 'leave',
-      remove: true,
-      id: form.value.id,
-      person: form.value.person,
-      date: form.value.date,
-      reason: form.value.reason,
-    }
-  if (action.value === 'leave')
-    return {
-      action: 'leave',
-      person: form.value.person,
-      date: form.value.date,
-      hours: form.value.hours,
-      type: form.value.leaveType,
-      reason: form.value.reason,
-    }
   if (action.value === 'punch')
     return { ...form.value, action: action.value, makeupType: makeupTypeOf(form.value.time) }
   return { ...form.value, action: action.value }
@@ -463,55 +443,6 @@ const guidance = computed(() => {
         :busy="busy || !!readonly"
         @save="save"
       />
-      <section v-else-if="page === 6" class="card records">
-        <div class="panel-head">
-          <h3>请假记录</h3>
-          <span class="spacer" />
-          <button
-            v-if="editable && p.people.length"
-            class="btn primary"
-            :disabled="busy"
-            @click="open('leave', '新增请假记录')"
-          >
-            新增请假
-          </button>
-        </div>
-        <p class="muted">
-          请假按月记录，只用于全勤奖排除；请假扣款仍按薪资档案或财务调整处理。补签需向行政报备，上班每月 {{ makeupLimit('onDuty') }} 次、下班每月 {{ makeupLimit('offDuty') }} 次。
-        </p>
-        <div v-if="!leaveRows.length" class="empty">本月暂无请假记录</div>
-        <div v-else class="table-wrap">
-          <table class="grid">
-            <thead>
-              <tr>
-                <th>员工 / 工号</th>
-                <th>日期</th>
-                <th>类型</th>
-                <th>时长</th>
-                <th>原因</th>
-                <th v-if="editable">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="leave in leaveRows" :key="leave.id">
-                <td>{{ who(leave.person) }}</td>
-                <td>{{ leave.date }}</td>
-                <td>{{ leave.type }}</td>
-                <td>{{ leave.hours }} 小时</td>
-                <td class="reason">{{ leave.reason }}</td>
-                <td v-if="editable">
-                  <button
-                    class="text-btn"
-                    @click="open('leaveRemove', '删除请假记录', leave.person, leave.date, '', leave.id)"
-                  >
-                    删除
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
       <section v-else class="card records">
         <div class="panel-head">
           <h3>{{ page === 0 && !editable ? '打卡记录' : pages[page] }}</h3>
@@ -743,7 +674,7 @@ const guidance = computed(() => {
             <p>请确认已核实当月名单、工作日历和考勤汇总。锁定后可生成工资条，重新锁定时，考勤内容相同会沿用原版本。</p>
           </div>
           <div v-else class="inputs">
-            <label class="wide" v-if="action === 'punch' || action === 'leave'"
+            <label class="wide" v-if="action === 'punch'"
               >员工
               <select required v-model="form.person">
                 <option v-for="c in p.people" :key="c.id" :value="c.id">{{ who(c.id) }}</option>
@@ -772,20 +703,6 @@ const guidance = computed(() => {
               <p v-if="existingMakeup" class="wide alerts" role="status">此时段已补卡（{{ existingMakeup.time }}）。如需更正，请在打卡记录中作废原补卡。</p>
               <p v-else-if="quotaExhausted" class="wide alerts" role="status">该员工本月{{ makeupType==='onDuty'?'上班':'下班' }}补签次数已用完。</p>
             </template>
-            <template v-if="action === 'leave'">
-              <label
-                >日期<input type="date" required v-model="form.date" :min="days[0]" :max="days.at(-1)"
-              /></label>
-              <label
-                >时长（小时）<input type="number" required min="0.5" max="24" step="0.5" v-model.number="form.hours"
-              /></label>
-              <label
-                >类型<select v-model="form.leaveType">
-                  <option>事假</option><option>病假</option><option>年假</option><option>调休</option><option>婚假</option><option>其他</option>
-                </select>
-              </label>
-              <small class="wide">请假会取消本月全勤奖；请假扣款请在薪资档案或财务调整中处理。</small>
-            </template>
             <template v-if="action === 'resolve' && selected">
               <div class="wide">{{ selected.status }} · {{ selected.times.join('、') || '无打卡' }}</div>
               <label class="wide"
@@ -808,9 +725,6 @@ const guidance = computed(() => {
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
               解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。重新锁定后，考勤内容相同可沿用原工资条，内容变化需重新核算。已发送邮件不会撤回。
-            </p>
-            <p v-if="action === 'leaveRemove'" class="alerts wide">
-              删除该请假记录后，本月全勤奖判断会立即重算。
             </p>
             <label class="wide"
               >原因<textarea required maxlength="400" rows="3" v-model.trim="form.reason" />
@@ -1126,6 +1040,7 @@ td .calendar-notes {
 .calendar-note.review {
   background: #633789;
 }
+.calendar-note.leave { background: #186252; }
 .month-grid small {
   color: #536777;
   text-align: left;

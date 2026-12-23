@@ -5,6 +5,7 @@ import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary } from '../shared/types'
+import LeavePanel from './components/LeavePanel.vue'
 import LoginView from './components/LoginView.vue'
 import PayrollPicker from './components/PayrollPicker.vue'
 import EmployeeTable from './components/EmployeeTable.vue'
@@ -95,7 +96,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings'
+type Tab = 'leave' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -113,15 +114,17 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 
 const role=ref('admin')
+const employeeId=ref('')
 const workMonth=ref(new Date(Date.now()+8*3600000).toISOString().slice(0,7))
 const sections = [
   {id:'home',title:'工作台',icon:'home'},
   {id:'contacts',title:'员工管理',icon:'users'},
   {id:'attendance',title:'考勤管理',icon:'clock'},
+  {id:'leave',title:'请假管理',icon:'calendar'},
   {id:'payroll',title:'薪资管理',icon:'wallet'},
   {id:'send',title:'工资条发送',icon:'send'},
 ] as const
-const currentSection = computed(() => ['home', 'contacts', 'attendance', 'payroll'].includes(tab.value) ? tab.value : 'send')
+const currentSection = computed(() => ['home', 'contacts', 'attendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
 const payrollPages = [
   {id:'send',title:'发送工资条'},
   {id:'history',title:'批次与审计'},
@@ -203,6 +206,8 @@ async function boot() {
     needPassword.value = st.needPassword
     loggedIn.value = st.loggedIn
     role.value=st.role||'admin'
+    employeeId.value=st.employeeId||''
+    if(role.value==='employee'){tab.value='leave';return}
     if(role.value==='hr'){
       workMonth.value=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
       tab.value='contacts'
@@ -340,12 +345,12 @@ async function doLogout() {
       <div class="shell">
         <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
         <nav aria-label="主导航">
-          <button v-for="entry in sections.filter(x=>role!=='hr'||['contacts','attendance'].includes(x.id))"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+          <button v-for="entry in sections.filter(x=>role==='employee'?x.id==='leave':role==='hr'?['contacts','attendance','leave'].includes(x.id):role==='finance'?x.id!=='leave':true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
           </button>
         </nav>
         <div class="account">
-          <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':'财务'}}</span>
+          <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':role==='employee'?'员工':'财务'}}</span>
           <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
         </div>
       </div>
@@ -466,11 +471,12 @@ async function doLogout() {
 
     </template>
 
+    <LeavePanel v-else-if="tab==='leave'" :role="role" :employee-id="employeeId" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" v-else-if="tab === 'attendance'" />
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
-      <ContactsPanel v-if="contactsPage==='employees'||role==='hr'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
+      <ContactsPanel :can-manage-login="role==='admin'" v-if="contactsPage==='employees'||role==='hr'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
       <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />
     </template>
     <SettingsPanel

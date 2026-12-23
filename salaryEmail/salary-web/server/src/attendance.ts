@@ -13,6 +13,7 @@ import {
 } from '../../shared/attendance'
 import { defaultPenaltyRules, normalizePenaltyRules, type PenaltyRules } from '../../shared/attendancePenalty'
 import { clock, punchKey, readAttendance, workbook } from './attendanceFiles'
+import { approvedLeaveRows } from '../../shared/leave'
 import { store } from './store'
 
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
@@ -25,8 +26,11 @@ function attendanceScope(p: Period): Period {
   )
   if (!ids.size) for (const c of p.people) ids.add(c.id)
   const lastImport = p.events.findIndex((e) => e.action.startsWith('整月导入 '))
+  const approvedLeaves = p.locked ? p.approvedLeaves ?? [] :
+    approvedLeaveRows(p, store.leaveRequests().filter(r => r.from.slice(0, 7) <= p.month && r.to.slice(0, 7) >= p.month))
   return {
     ...p,
+    approvedLeaves: approvedLeaves.filter(v => ids.has(v.person)),
     people: p.people.filter((c) => ids.has(c.id)),
     punches: p.punches.filter((v) => ids.has(v.person)),
     leaves: (p.leaves ?? []).filter((v) => ids.has(v.person)),
@@ -105,7 +109,7 @@ function results(p: Period) {
     summary: p.snapshot.summary.map(attendanceFields),
     daily: p.snapshot.daily.map((d) => ({
       ...attendanceFields(d),
-      status: /请假|已批加班/.test(d.status) ? '历史确认' : d.status,
+      status: !d.approvedLeave?.length && /请假|已批加班/.test(d.status) ? '历史确认' : d.status,
     })),
   }
 }
@@ -149,7 +153,9 @@ function fingerprint(p: Period) {
     makeup: sorted(scope.punches.filter(v => !v.voidReason && v.makeupType)
       .map(v => [v.person, v.date, v.time, v.makeupType])),
   }
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+  const approved = scope.approvedLeaves ?? []
+  const content = approved.length ? { ...payload, approved } : payload
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex')
 }
 
 function save(key: string, p: Period, action: string, mapping?: Record<string, string>, locking = false) {
@@ -243,6 +249,7 @@ function change(p: Period, b: any): string {
     ensure(a.summary.every(s=>s.expected>0),"存在应出勤为零的员工，请核对在岗区间和工作日历")
     ensure(!a.pending, '仍有考勤异常待核对')
     ensure(b.confirmed === true, '请先核对汇总')
+    p.approvedLeaves = scope.approvedLeaves
     p.locked = new Date().toISOString()
     p.snapshot = a
     return '确认并锁定月度考勤'

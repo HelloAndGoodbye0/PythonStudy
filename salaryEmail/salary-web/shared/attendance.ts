@@ -50,6 +50,8 @@ export interface LeaveRecord {
   person: string
   date: string
   hours: number
+  halves?: { am: boolean; pm: boolean }
+  timeRange?: [number, number]
   type: string
   reason: string
 }
@@ -78,6 +80,7 @@ export type Period = {
   calendar: Record<string, boolean>
   punches: Punch[]
   leaves: LeaveRecord[]
+  approvedLeaves?: LeaveRecord[]
   importedPeople?: number
   importedIds?: string[]
   resolutions: Resolution[]
@@ -147,6 +150,7 @@ export type Daily = {
   worked: number
   late: number
   onDutyLate?: boolean
+  approvedLeave?: string[]
   early: number
   missedCount: number
   makeupCount: number
@@ -186,7 +190,14 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
     if (punch.makeupType) makeupIndex.set(key, (makeupIndex.get(key) ?? 0) + 1)
   }
   const leaveIndex = new Map<string, number>()
-  for (const leave of p.leaves ?? []) {
+  const approvedByDay = new Map<string, LeaveRecord[]>()
+  for (const leave of p.approvedLeaves ?? []) {
+    const key = leave.person + '|' + leave.date
+    const list = approvedByDay.get(key) ?? []
+    list.push(leave)
+    approvedByDay.set(key, list)
+  }
+  for (const leave of [...(p.leaves ?? []), ...(p.approvedLeaves ?? [])]) {
     leaveIndex.set(leave.person, (leaveIndex.get(leave.person) ?? 0) + 1)
   }
   const resolved = new Map(p.resolutions.map((r) => [r.person + '|' + r.date, r]))
@@ -237,24 +248,39 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         continue
       }
       if (work) s.expected++
-      const required = work ? shift : []
+      const approved = approvedByDay.get(key) ?? []
+      const required = work ? approved.reduce<Range[]>((ranges, leave) => {
+        if (leave.timeRange) return cut(ranges, ...leave.timeRange)
+        if (leave.halves?.am) ranges = cut(ranges, ...shift[0])
+        if (leave.halves?.pm) ranges = cut(ranges, ...shift[1])
+        return ranges
+      }, shift) : []
+      if (approved.length) row.approvedLeave = approved.map(leave => {
+        if (leave.timeRange) {
+          const [from, to] = leave.timeRange.map(n =>
+            String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'),
+          )
+          return leave.type + ' ' + from + '–' + to
+        }
+        const half = leave.halves?.am && leave.halves?.pm ? '' : leave.halves?.am ? '上午' : '下午'
+        return half + leave.type
+      })
       const flags: string[] = []
       let onDutyLate = false
       const need = length(required)
       const clocks = times.map((t) => minutes(t.slice(0, 5)))
       if (!need) {
-        if (times.length) flags.push('休息日打卡')
+        if (times.length && !approved.length) flags.push('休息日打卡')
       } else if (!times.length) flags.push('无打卡')
       else {
-        const ranges: Range[] =
-          p.rules.punches === 4
-            ? shift.filter(([a, b]) => required.some(([x, y]) => x < b && y > a))
-            : [[0, 1440]]
+        const remainingShifts = shift.filter(([a, b]) => required.some(([x, y]) => x < b && y > a))
+        const groupByHalf = p.rules.punches === 4 || remainingShifts.length < shift.length
+        const ranges: Range[] = groupByHalf ? remainingShifts : [[0, 1440]]
         const midday = (shift[0][1] + shift[1][0]) / 2
         for (const [a, b] of ranges) {
           const part = required.filter(([x, y]) => x < b && y > a)
           const punches =
-            p.rules.punches === 2
+            !groupByHalf
               ? clocks
               : clocks.filter((t) => (a === shift[0][0] ? t < midday : t >= midday))
           const unique = [...new Set(punches)].sort((x, y) => x - y)
@@ -267,10 +293,11 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
             last = unique[unique.length - 1]
           const late = first - part[0][0]
           const lateLimit = p.rules.lateToAbsentAfter ?? 30
-          if (part[0][0] === shift[0][0] && late > lateLimit) {
+          const morningPart = part[0][0] < shift[0][1]
+          if (morningPart && late > lateLimit) {
             onDutyLate = true
             const afternoonPunch = clocks.some((t) => t >= shift[1][0])
-            const absentMinutes = afternoonPunch ? 240 : 480
+            const absentMinutes = approved.length ? Math.min(length(part), afternoonPunch ? 240 : 480) : afternoonPunch ? 240 : 480
             row.absent += absentMinutes
             row.policyAbsent += absentMinutes
             row.worked = Math.max(0, need - absentMinutes)
@@ -286,7 +313,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
           row.worked += length(part) - length(cut(part, first, last))
           if (late > p.rules.grace) {
             row.late += late
-            if (part[0][0] === shift[0][0]) onDutyLate = true
+            if (morningPart) onDutyLate = true
             flags.push('迟到')
           }
           if (early > p.rules.early) {
@@ -315,7 +342,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         fix?.kind ||
         (date > today && !times.length
           ? '未到日期'
-          : [...new Set(flags)].join('、') || (work ? '正常' : '休息'))
+          : [...new Set(flags)].join('、') || (approved.length ? '已请假' : work ? '正常' : '休息'))
       if (ongoing && work && !fix && need) {
         row.status = '进行中'
         row.early = 0

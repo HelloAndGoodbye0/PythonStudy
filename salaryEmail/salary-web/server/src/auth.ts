@@ -1,11 +1,13 @@
 import crypto from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
+import { store } from './store'
 import { getSessionSecret, getWebPassword } from './config'
 
 const COOKIE = 'salary_sid'
 const MAX_AGE = 8 * 3600
 
 type Role = 'admin' | 'hr' | 'finance'
+type Session = { role: Role | 'employee'; employeeId?: string }
 const passwords = {
   admin: getWebPassword(),
   hr: process.env.HR_PASSWORD?.trim() || '',
@@ -28,10 +30,43 @@ function sign(role: Role, exp: string) {
     .update(JSON.stringify([role, passwords[role], exp]))
     .digest('hex')
 }
-function session(req: Request) {
-  if (!authEnabled()) return 'admin'
+function employeeSignature(id: string, exp: string, verifier: string) {
+  return crypto.createHmac('sha256', getSessionSecret()).update(JSON.stringify(['employee', id, exp, verifier])).digest('hex')
+}
+function equalHash(a: string, b: string) {
+  return /^[a-f0-9]{64}$/.test(a) && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
+}
+export function employeeVerifier(password: string) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  return salt + ':' + crypto.scryptSync(password, salt, 32).toString('hex')
+}
+export function employeeLogin(res: Response, empNo: string, password: string) {
+  if (!authEnabled() || password.length > 128) return false
+  const accountId = store.leaveLoginOwner(empNo)
+  const person = store.contacts.find(c => c.active && (accountId
+    ? c.id === accountId
+    : c.empNo.toLowerCase() === empNo.toLowerCase() && !store.leaveLoginName(c.id)))
+  const verifier = person && store.leaveAccount(person.id)
+  const [salt, hash] = (verifier || '00000000000000000000000000000000:').split(':')
+  const digest = crypto.scryptSync(password, salt, 32).toString('hex')
+  if (!person || !verifier || !equalHash(hash, digest)) return false
+  const exp = String(Date.now() + MAX_AGE * 1000)
+  setCookie(res, ['employee', encodeURIComponent(person.id), exp, employeeSignature(person.id, exp, verifier)].join('.'))
+  return true
+}
+function session(req: Request): Session | undefined {
+  if (!authEnabled()) return { role: 'admin' }
   const token = req.cookies?.[COOKIE]
   if (typeof token !== 'string') return
+  if (token.startsWith('employee.')) {
+    const [, encoded, exp, mac] = token.split('.')
+    if (!encoded || !(Number(exp) > Date.now()) || !mac) return
+    const person = store.contacts.find(c => c.active && encodeURIComponent(c.id) === encoded)
+    const verifier = person && store.leaveAccount(person.id)
+    if (person && verifier && equalHash(mac, employeeSignature(person.id, exp, verifier)))
+      return { role: 'employee', employeeId: person.id }
+    return
+  }
   const [key, exp, mac] = token.split('.'),
     role = key as Role
   if (
@@ -41,7 +76,7 @@ function session(req: Request) {
     !/^[a-f0-9]{64}$/.test(mac)
   )
     return
-  if (crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sign(role, exp)))) return role
+  if (crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sign(role, exp)))) return { role }
 }
 export function authEnabled() {
   return !!passwords.admin
@@ -56,13 +91,16 @@ export function login(res: Response, password: string) {
   const role = passwordRole(password),
     exp = String(Date.now() + MAX_AGE * 1000)
   if (!role) return false
-  res.cookie(COOKIE, [role, exp, sign(role, exp)].join('.'), {
+  setCookie(res, [role, exp, sign(role, exp)].join('.'))
+  return true
+}
+function setCookie(res: Response, value: string) {
+  res.cookie(COOKIE, value, {
     httpOnly: true,
     sameSite: 'strict',
     maxAge: MAX_AGE * 1000,
     path: '/',
   })
-  return true
 }
 
 export function logout(res: Response) {
@@ -70,11 +108,14 @@ export function logout(res: Response) {
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const role = session(req)
+  const user = session(req)
+  const role = user?.role
   res.locals.role = role
+  res.locals.employeeId = user?.employeeId
   if (['/auth/state', '/auth/login', '/auth/logout'].includes(req.path)) return next()
   if (!role) return res.status(401).json({ error: '未登录或登录已过期' })
   if (role === 'admin') return next()
+  if (req.path.startsWith('/leave/') && (role === 'employee' || role === 'hr')) return next()
   const attendance = req.path.startsWith('/attendance/')
   const historyRead = req.method === 'GET' && /^\/history(?:\/[^/]+)?$/.test(req.path)
   if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()

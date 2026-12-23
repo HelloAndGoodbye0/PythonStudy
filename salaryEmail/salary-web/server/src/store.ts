@@ -1,3 +1,4 @@
+import type { LeaveRequest, LeaveReviewer } from '../../shared/leave'
 import { DatabaseSync } from 'node:sqlite'
 import { monthOf } from './check'
 import fs from 'node:fs'
@@ -108,6 +109,9 @@ const sql = new DatabaseSync(path.join(DATA_DIR, 'salary.sqlite'))
 sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   PRAGMA synchronous=FULL;
   BEGIN EXCLUSIVE;
+  CREATE TABLE IF NOT EXISTS leave_accounts(employee_id TEXT PRIMARY KEY, verifier TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS leave_reviewers(department TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS leave_requests(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS attendance(period TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS attendance_config(key TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
@@ -132,6 +136,10 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   );
   CREATE INDEX IF NOT EXISTS salary_profile_history_employee ON salary_profile_history(employee_id);
   COMMIT;`)
+if (!sql.prepare("PRAGMA table_info(leave_accounts)").all().some(column => column.name === 'login_name')) {
+  sql.exec('ALTER TABLE leave_accounts ADD COLUMN login_name TEXT COLLATE NOCASE')
+}
+sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS leave_accounts_login_name ON leave_accounts(login_name)')
 // 当前档案补录到历史记录，保证每位员工在历史中至少有一条当前版本
 sql.exec(`INSERT OR IGNORE INTO salary_profile_history(id, employee_id, saved_at, data)
   SELECT employee_id || ':' || COALESCE(json_extract(data, '$.updatedAt'), ''),
@@ -155,7 +163,7 @@ function restore() {
   return !!row
 }
 let editing = false
-function persist() {
+function persist(afterWrite?: () => void) {
   if (editing) return
   transaction(() => {
     sql.prepare('INSERT OR REPLACE INTO workspace VALUES(1,?)').run(JSON.stringify(db))
@@ -169,6 +177,7 @@ function persist() {
           b.type,
           JSON.stringify({ ...b, source: db.source, at: db.importedAt, employees: db.employees }),
         )
+    afterWrite?.()
   })
 }
 function record(l: LogEntry) {
@@ -261,6 +270,46 @@ setInterval(() => {
 }, 3600000).unref()
 
 export const store = {
+  leaveAccount(id: string) {
+    return sql.prepare('SELECT verifier FROM leave_accounts WHERE employee_id=?').get(id)?.verifier as string | undefined
+  },
+  leaveLoginName(id: string) {
+    return sql.prepare('SELECT login_name FROM leave_accounts WHERE employee_id=?').get(id)?.login_name as string | null | undefined
+  },
+  leaveLoginOwner(name: string) {
+    return sql.prepare('SELECT employee_id FROM leave_accounts WHERE login_name=?').get(name)?.employee_id as string | undefined
+  },
+  saveLeaveAccount(id: string, verifier?: string, loginName?: string) {
+    if (verifier) {
+      sql.prepare('INSERT INTO leave_accounts(employee_id,verifier,login_name) VALUES (?,?,?) ON CONFLICT(employee_id) DO UPDATE SET verifier=excluded.verifier, login_name=excluded.login_name')
+        .run(id, verifier, loginName ?? null)
+    } else sql.prepare('DELETE FROM leave_accounts WHERE employee_id=?').run(id)
+  },
+  leaveReviewers(): Record<string, LeaveReviewer> {
+    return Object.fromEntries(sql.prepare('SELECT * FROM leave_reviewers').all()
+      .map(row => [row.department, JSON.parse(String(row.data))]))
+  },
+  saveLeaveReviewer(department: string, reviewer: LeaveReviewer) {
+    sql.prepare('INSERT OR REPLACE INTO leave_reviewers VALUES (?,?)').run(department, JSON.stringify(reviewer))
+  },
+  renameLeaveDepartment(from: string, to?: string) {
+    if (from === to) return
+    const reviewer = this.leaveReviewers()[from]
+    sql.prepare('DELETE FROM leave_reviewers WHERE department=?').run(from)
+    if (!to) return
+    if (reviewer) this.saveLeaveReviewer(to, reviewer)
+    for (const request of this.leaveRequests()) {
+      if (request.department === from) this.saveLeaveRequest({ ...request, department: to })
+    }
+  },
+  leaveRequests(): LeaveRequest[] {
+    return sql.prepare('SELECT data FROM leave_requests ORDER BY rowid DESC').all()
+      .map(row => JSON.parse(String(row.data)))
+  },
+  saveLeaveRequest(request: LeaveRequest) {
+    sql.prepare('INSERT INTO leave_requests VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+      .run(request.id, JSON.stringify(request))
+  },
   attendance(key:string):import('../../shared/attendance').Period|undefined {
     const row=sql.prepare('SELECT data FROM attendance WHERE period=?').get(key)
     return row ? JSON.parse(String(row.data)) : undefined
@@ -376,7 +425,7 @@ export const store = {
   get directoryRevision() {
     return db.directoryRevision || 'initial'
   },
-  changeContacts(fn: () => void, affectsPayroll: boolean) {
+  changeContacts(fn: () => void, affectsPayroll: boolean, afterWrite?: () => void) {
     editing = true
     try {
       db.departments = this.departments
@@ -389,7 +438,7 @@ export const store = {
     } finally {
       editing = false
     }
-    persist()
+    persist(afterWrite)
   },
   get employees() {
     return db.employees

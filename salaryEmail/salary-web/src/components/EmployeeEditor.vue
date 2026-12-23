@@ -1,11 +1,47 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import type { Contact, Directory } from '../../shared/types'
+import { req } from '../api'
 import Icon from './Icon.vue'
 
 const person = defineModel<Contact>({required:true})
-const props = defineProps<{ canPay?:boolean; directory:Directory; busy:boolean; error:string }>()
+const props = defineProps<{ canPay?:boolean; canManageLogin?:boolean; directory:Directory; busy:boolean; error:string }>()
 const emit = defineEmits<{save:[continuePay:boolean]; cancel:[]; 'clear-error':[]}>()
+type LoginSettings = { enabled: boolean; username: string; available: boolean }
+const login = ref<LoginSettings>()
+const loginPassword = ref('')
+const loginBusy = ref(false)
+const loginError = ref('')
+const loginNotice = ref('')
+const accountUrl = '/api/contacts/' + encodeURIComponent(person.value.id) + '/login'
+async function loadAccount() {
+  login.value = await req<LoginSettings>(accountUrl)
+}
+async function saveAccount(disable = false) {
+  if (!login.value || loginBusy.value) return
+  if (disable && !confirm('停用后，该员工将退出个人账号。确定停用吗？')) return
+  if (!disable && (!login.value.username.trim() ||
+    ((!login.value.enabled || loginPassword.value) && loginPassword.value.length < 10))) {
+    loginError.value = '请填写登录账号，首次开通或重设密码时至少输入 10 个字符'
+    return
+  }
+  loginBusy.value = true
+  loginError.value = loginNotice.value = ''
+  try {
+    await req(accountUrl, { method: 'POST', body: JSON.stringify({
+      username: login.value.username,
+      password: loginPassword.value,
+      disable,
+    }) })
+    loginPassword.value = ''
+    await loadAccount()
+    loginNotice.value = disable ? '登录账号已停用' : '登录账号已保存'
+  } catch (e) {
+    loginError.value = (e as Error).message
+  } finally {
+    loginBusy.value = false
+  }
+}
 const modal = ref<HTMLDialogElement>()
 const form = ref<HTMLFormElement>()
 const initial = JSON.stringify(person.value)
@@ -34,10 +70,10 @@ function issue(key:string){
   return (submitted.value || touched.value.has(key)) && errors.value[key]
 }
 function cancel(){
-  if(!props.busy && (!changed.value || confirm('所填资料尚未保存，确定放弃修改吗？'))) emit('cancel')
+  if(!props.busy && !loginBusy.value && (!changed.value && !loginPassword.value || confirm('所填资料尚未保存，确定放弃修改吗？'))) emit('cancel')
 }
 async function submit(event:SubmitEvent){
-  if(props.busy)return
+  if(props.busy || loginBusy.value)return
   submitted.value=true
   if(Object.keys(errors.value).length){
     await nextTick()
@@ -46,7 +82,12 @@ async function submit(event:SubmitEvent){
   }
   emit('save',(event.submitter as HTMLButtonElement)?.value==='pay')
 }
-onMounted(()=>modal.value?.showModal())
+onMounted(async () => {
+  modal.value?.showModal()
+  if (!props.canManageLogin || !person.value.id) return
+  try { await loadAccount() }
+  catch (e) { loginError.value = (e as Error).message }
+})
 onBeforeUnmount(()=>modal.value?.close())
 </script>
 
@@ -59,6 +100,7 @@ onBeforeUnmount(()=>modal.value?.close())
       </div>
       <button class="dismiss" aria-label="关闭员工资料" :disabled="busy" @click="cancel">×</button>
     </header>
+    <div class="editor-body">
     <form id="person-form" ref="form" novalidate autocomplete="off" @submit.prevent="submit"
       @input="emit('clear-error')" @focusout="touched.add(($event.target as HTMLInputElement).name)">
       <fieldset :disabled="busy">
@@ -108,6 +150,27 @@ onBeforeUnmount(()=>modal.value?.close())
         </label>
       </fieldset>
     </form>
+    <form v-if="canManageLogin && (login || loginError)" class="login-settings" @submit.prevent="saveAccount()">
+      <div class="login-heading">
+        <b>员工登录</b>
+        <span v-if="login" class="badge" :class="login.enabled?'success':''">{{login.enabled?'已开通':'未开通'}}</span>
+      </div>
+      <fieldset v-if="login" :disabled="loginBusy || busy || !login.available">
+        <div class="fields login-fields">
+          <label><span>登录账号</span><input v-model.trim="login.username" required maxlength="40" autocomplete="off" /></label>
+          <label><span>{{login.enabled?'新密码':'登录密码'}}</span><input type="password" v-model="loginPassword"
+            minlength="10" maxlength="128" :required="!login.enabled" autocomplete="new-password" :placeholder="login.enabled?'留空沿用原密码':'至少 10 个字符'"/></label>
+        </div>
+        <div class="toolbar">
+          <button class="btn sm" :disabled="loginBusy">{{loginBusy?'正在保存…':'保存登录账号'}}</button>
+          <button v-if="login.enabled" type="button" class="text-btn" :disabled="loginBusy" @click="saveAccount(true)">停用账号</button>
+        </div>
+      </fieldset>
+      <small v-if="login && !login.available" class="muted">启用系统登录后，可为在职员工设置个人账号。</small>
+      <p v-if="loginError" class="alerts" role="alert">{{loginError}}</p>
+      <p v-if="loginNotice" class="notice" role="status">{{loginNotice}}</p>
+    </form>
+    </div>
     <div v-if="error" class="warning" role="alert">{{error}}</div>
     <footer>
       <span><i>*</i> 必填项</span>
@@ -131,7 +194,8 @@ p,footer span,em{font-size:12px;color:#607487;line-height:1.55;font-weight:400}
 p{margin-top:3px}
 .symbol{background:#daf3eb;color:#007763;padding:11px;border-radius:13px}
 .dismiss{margin-left:auto;background:none;color:#607487;font-size:25px;border:0;cursor:pointer}
-form{padding:20px 26px;overflow:auto;overscroll-behavior:contain;min-height:0}
+.editor-body{overflow:auto;overscroll-behavior:contain;min-height:0}
+form{padding:20px 26px}
 fieldset{padding:0;border:0;margin:0;min-width:0}
 fieldset+fieldset{margin-top:20px}
 legend{font-size:15px;font-weight:650;border-left:3px solid var(--primary);padding-left:9px;margin-bottom:14px}
@@ -168,4 +232,7 @@ footer span{margin-right:auto}
   .editor{border-radius:13px}
   .editor input,.editor select,.editor textarea{font-size:16px}
 }
+.login-settings{padding:14px 24px;background:#f5f9fa;border-top:1px solid #dce9ed}
+.login-heading{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.login-fields{margin-bottom:8px}
 </style>
