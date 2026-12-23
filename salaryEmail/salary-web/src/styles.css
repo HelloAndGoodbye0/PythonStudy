@@ -327,8 +327,7 @@ table.grid td.num {
 }
 
 .shell{width:min(1220px,92%);margin:auto}
-.topbar{background:white;border-bottom:1px solid var(--border)}
-.topbar .shell,.brand,nav,nav button,.account,.text-btn,.panel-head,.btn,.metrics button,.metrics i,.drop,.steps>div,.search{display:flex;align-items:center}
+.brand,nav,nav button,.account,.text-btn,.panel-head,.btn,.metrics button,.metrics i,.drop,.steps>div,.search{display:flex;align-items:center}
 .brand{gap:10px;font-size:22px;font-weight:750;letter-spacing:1px;white-space:nowrap}
 nav{margin-left:clamp(28px,5vw,84px);gap:clamp(18px,2.45vw,44px)}
 nav button,.text-btn{border:0;background:none;color:#536579;gap:7px;white-space:nowrap;padding:0;font-size:14px}
@@ -338,7 +337,18 @@ nav .active{font-weight:650}
 nav .active:after{content:'';height:3px;background:var(--primary);position:absolute;inset:auto 0 0;border-radius:4px}
 .account{margin-left:auto;gap:21px}
 .text-btn{font-size:13px;text-decoration:none}
-main.shell{padding-bottom:60px}
+.layout{display:flex;min-height:100vh;align-items:stretch}
+.sidebar{width:220px;flex:none;background:white;border-right:1px solid var(--border);display:flex;flex-direction:column;padding:20px 14px;position:sticky;top:0;height:100vh;box-sizing:border-box;gap:22px}
+.sidebar .brand{padding:0 10px}
+.sidebar nav{margin:0;display:flex;flex-direction:column;gap:4px;flex:1;overflow-y:auto}
+.sidebar nav button{height:44px;width:100%;justify-content:flex-start;padding:0 14px;border-radius:10px;gap:10px;font-size:14px;color:#536579;white-space:nowrap}
+.sidebar nav button:hover,.sidebar nav .active{background:#eef8f5;color:var(--primary)}
+.sidebar nav .active{font-weight:650}
+.sidebar nav .active:after{content:'';width:3px;height:22px;background:var(--primary);position:absolute;inset:auto 0 auto auto;border-radius:4px}
+.sidebar nav svg{display:block;flex:none}
+.sidebar .account{margin:0;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 10px 0;border-top:1px solid var(--border)}
+.sidebar .account-identity{flex-wrap:wrap}
+main.shell{flex:1;min-width:0;width:auto;max-width:100%;margin:0;padding:24px clamp(18px,3vw,40px) 60px}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:20px}
 .metrics button,.card{background:white;border-radius:var(--radius);border:1px solid #e2e9ee;box-shadow:0 2px 5px #172e4804}
 .metrics button{gap:16px;padding:20px 24px;color:var(--muted);text-align:left;font-size:13px;transition:.18s}
@@ -412,16 +422,13 @@ table.grid tbody tr.picked{background:#eefaf6}
 .login input{width:100%;padding:12px}
 .login .btn{width:100%;min-height:42px}
 @media(max-width:1040px){
- nav{gap:18px;margin-left:32px}
- nav svg{display:none}
+ .sidebar{width:180px}
+ .sidebar nav svg{display:block}
  .metrics button{padding:16px}
  .drop img{width:32%}
  .import-body{gap:22px}
 }
 @media(max-width:840px){
- .topbar .shell{flex-wrap:wrap;padding-top:14px}
- nav{order:3;margin:4px 0 0;overflow:auto;width:100%;justify-content:space-between}
- nav button{height:48px}
  .metrics{gap:10px}
  .metrics button{gap:10px;padding:13px}
  .metrics i{width:36px;height:36px;border-radius:11px}
@@ -543,8 +550,17 @@ nav button:disabled{cursor:default;opacity:.65}
 .payroll-nav{margin:0 0 18px;gap:4px;padding:5px;width:fit-content;max-width:100%;background:white;border:1px solid var(--border);border-radius:12px}
 .payroll-nav button{justify-content:center;height:36px;padding:0 18px;border-radius:8px}
 .payroll-nav [aria-current=page]{background:#e1f5f0;color:#076e60;font-weight:650}
+@media(max-width:560px){
+  .layout{flex-direction:column}
+  .sidebar{width:100%;height:auto;position:static;flex-direction:row;align-items:center;gap:12px;padding:10px 14px;border-right:0;border-bottom:1px solid var(--border)}
+  .sidebar .brand{padding:0}
+  .sidebar nav{margin:0;flex-direction:row;gap:6px;overflow-x:auto}
+  .sidebar nav button{width:auto;height:40px;padding:0 12px;flex:1 0 auto;justify-content:center}
+  .sidebar nav .active:after{inset:auto 0 0;width:auto;height:3px}
+  .sidebar .account{margin-left:auto;padding:0;border-top:0;flex-direction:row;align-items:center;gap:10px}
+  main.shell{padding:18px 14px 50px}
+}
 @media(max-width:760px){
-  .topbar nav button{flex:1;justify-content:center}
   .payroll-nav{width:100%;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin-bottom:14px}
   .payroll-nav button{font-size:13px;padding:0 2px}
 }

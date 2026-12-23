@@ -349,26 +349,23 @@ async function doLogout() {
     @success="boot"
   />
 
-  <template v-else-if="booted">
-
-    <header class="topbar">
-      <div class="shell">
-        <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
-        <nav aria-label="主导航">
-          <button v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','myattendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
-            <Icon :name="entry.icon"/>{{entry.title}}
-          </button>
-        </nav>
-        <div class="account">
-          <div class="account-identity">
-            <strong v-if="employeeName" class="account-name" :title="employeeName">{{employeeName}}</strong>
-            <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':role==='employee'?'员工':'财务'}}</span>
-          </div>
-          <button v-if="employeeId" type="button" class="text-btn" @click="changingPassword=true">修改密码</button>
-          <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
+  <div v-else-if="booted" class="layout">
+    <aside class="sidebar">
+      <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
+      <nav aria-label="主导航">
+        <button v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','myattendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+          <Icon :name="entry.icon"/>{{entry.title}}
+        </button>
+      </nav>
+      <div class="account">
+        <div class="account-identity">
+          <strong v-if="employeeName" class="account-name" :title="employeeName">{{employeeName}}</strong>
+          <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':role==='employee'?'员工':'财务'}}</span>
         </div>
+        <button v-if="employeeId" type="button" class="text-btn" @click="changingPassword=true">修改密码</button>
+        <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
       </div>
-    </header>
+    </aside>
     <ChangePasswordDialog v-if="changingPassword" @close="changingPassword=false"
       @saved="changingPassword=false;notify('登录密码已修改')" />
     <main class="shell">
@@ -514,5 +511,5 @@ async function doLogout() {
     <div class="toast-wrap" aria-live="polite">
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </div>
-  </template>
+  </div>
 </template>
