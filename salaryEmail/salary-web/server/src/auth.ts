@@ -34,6 +34,25 @@ export function employeeVerifier(password: string) {
   const salt = crypto.randomBytes(16).toString('hex')
   return salt + ':' + crypto.scryptSync(password, salt, 32).toString('hex')
 }
+function matchesEmployeePassword(password: string, verifier?: string) {
+  if (password.length > 128) return false
+  const [salt, hash] = (verifier || '00000000000000000000000000000000:').split(':')
+  const digest = crypto.scryptSync(password, salt, 32).toString('hex')
+  return !!verifier && equalHash(hash, digest)
+}
+function setEmployeeCookie(res: Response, id: string, verifier: string) {
+  const exp = String(Date.now() + MAX_AGE * 1000)
+  setCookie(res, ['employee', encodeURIComponent(id), exp, employeeSignature(id, exp, verifier)].join('.'))
+}
+export function changeEmployeePassword(res: Response, employeeId: string, current: string, next: string) {
+  const verifier = store.leaveAccount(employeeId)
+  if (!matchesEmployeePassword(current, verifier)) return false
+  const newVerifier = employeeVerifier(next)
+  const loginName = store.leaveLoginName(employeeId)
+  store.saveLeaveAccount(employeeId, newVerifier, loginName ?? undefined)
+  setEmployeeCookie(res, employeeId, newVerifier)
+  return true
+}
 function employeeLogin(res: Response, empNo: string, password: string) {
   if (!authEnabled() || password.length > 128) return false
   const accountId = store.leaveLoginOwner(empNo)
@@ -41,11 +60,9 @@ function employeeLogin(res: Response, empNo: string, password: string) {
     ? c.id === accountId
     : c.empNo.toLowerCase() === empNo.toLowerCase() && !store.leaveLoginName(c.id)))
   const verifier = person && store.leaveAccount(person.id)
-  const [salt, hash] = (verifier || '00000000000000000000000000000000:').split(':')
-  const digest = crypto.scryptSync(password, salt, 32).toString('hex')
-  if (!person || !verifier || !equalHash(hash, digest)) return false
-  const exp = String(Date.now() + MAX_AGE * 1000)
-  setCookie(res, ['employee', encodeURIComponent(person.id), exp, employeeSignature(person.id, exp, verifier)].join('.'))
+  const valid = matchesEmployeePassword(password, verifier)
+  if (!person || !verifier || !valid) return false
+  setEmployeeCookie(res, person.id, verifier)
   res.locals.employeeId = person.id
   res.locals.role = store.departmentRole(person.department)
   return true
@@ -109,7 +126,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (['/auth/state', '/auth/login', '/auth/logout'].includes(req.path)) return next()
   if (!role) return res.status(401).json({ error: '未登录或登录已过期' })
   if (role === 'admin') return next()
-  if (req.path.startsWith('/leave/') && user?.employeeId) return next()
+  if (user.employeeId && (req.path.startsWith('/leave/') || (req.method === 'POST' && req.path === '/auth/password'))) return next()
   const attendance = req.path.startsWith('/attendance/')
   const historyRead = req.method === 'GET' && /^\/history(?:\/[^/]+)?$/.test(req.path)
   if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()

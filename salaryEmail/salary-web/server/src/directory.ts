@@ -47,6 +47,7 @@ export function registerDirectory(app: Express) {
     res.json({
       enabled: !!store.leaveAccount(employee.id),
       username,
+      defaultUsername: employee.empNo,
       signInAlias: isManagementUsername(username) ? 'employee:' + username : undefined,
       available: authEnabled() && employee.active,
     })
@@ -60,7 +61,7 @@ export function registerDirectory(app: Express) {
       return res.json({ ok: true })
     }
     if (!authEnabled() || !employee.active) throw Error('请先启用系统登录并将员工设为在职')
-    const username = field(req.body?.username, '登录账号', 40)
+    const username = req.body?.username === undefined ? employee.empNo : field(req.body.username, '登录账号', 40)
     const useEmpNo = username.toLowerCase() === employee.empNo.toLowerCase()
     if (!useEmpNo && !/^[a-zA-Z0-9_.@-]+$/.test(username)) throw Error('自定义账号只支持英文字母、数字及 . _ @ -')
     const previousName = store.leaveLoginName(employee.id) || employee.empNo
@@ -159,6 +160,21 @@ export function registerDirectory(app: Express) {
       position: field(body.position, '岗位', 50, true), note: field(body.note, '备注', 300, true),
     }
     if (typeof input.active !== 'boolean') throw Error('请选择员工状态')
+    if (body.initialPassword !== undefined && typeof body.initialPassword !== 'string') throw Error('登录密码格式不正确')
+    const initialPassword = body.initialPassword as string | undefined
+    const useEmployeeNumber = body.useEmployeeNumber === true
+    if (res.locals.role !== 'admin' && (useEmployeeNumber || (old && initialPassword)))
+      return res.status(403).json({ error: '仅管理员可重设已有员工的登录密码' })
+    if (!old && !initialPassword) throw Error('新增员工必须设置登录密码')
+    const existingVerifier = old ? store.leaveAccount(old.id) : undefined
+    const switchToEmployeeNumber = input.active && useEmployeeNumber && old && !!store.leaveLoginName(old.id)
+    if (initialPassword) {
+      if (old && (!authEnabled() || !input.active)) throw Error('请先启用系统登录并将员工设为在职')
+      if (initialPassword.length < 10 || initialPassword.length > 128) throw Error('登录密码须为 10 到 128 个字符')
+    }
+    if ((initialPassword || switchToEmployeeNumber) && isManagementUsername(input.empNo) &&
+      (!existingVerifier || old?.empNo.toLowerCase() !== 'admin'))
+      throw Error('admin 是管理员账号，请用其他工号开通登录')
     if (!store.departments.includes(input.department)) throw Error('请从已建部门中选择')
     if ((!old || old.department !== input.department || old.active !== input.active) &&
       !canManagePrivilegedDepartment(res, input.department, old?.department ?? ''))
@@ -181,11 +197,13 @@ export function registerDirectory(app: Express) {
       res.json({ ...snapshot(), confirmRevision: store.batch.revision })
       return
     }
+    const verifier = initialPassword ? employeeVerifier(initialPassword) : switchToEmployeeNumber ? existingVerifier : undefined
+    let contactId = old?.id ?? ''
     store.changeContacts(() => {
       if (old) store.updateContact(old.id, input)
-      else store.addContact(input)
+      else contactId = store.addContact(input).id
       if (affected.length) resolveEmails(affected, loadSettings())
-    }, affected.length > 0)
+    }, affected.length > 0, verifier ? () => store.saveLeaveAccount(contactId, verifier) : undefined)
     res.json(snapshot())
   })
 }

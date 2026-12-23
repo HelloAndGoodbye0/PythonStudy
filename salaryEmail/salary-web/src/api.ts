@@ -50,11 +50,16 @@ export interface Meta {
 }
 
 export const api = {
-  authState: () => req<{ role?: "hr"|"admin"|"finance"|"employee"; employeeId?:string; needPassword: boolean; loggedIn: boolean }>('/api/auth/state'),
+  authState: () => req<{ role?: "hr"|"admin"|"finance"|"employee"; employeeId?:string; employeeName?:string; needPassword: boolean; loggedIn: boolean }>('/api/auth/state'),
   login: (username: string, password: string) =>
     req<{ ok: boolean; error?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password, username }),
+    }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    req<{ ok: boolean }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
     }),
   logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
@@ -103,9 +108,9 @@ export const api = {
     req<Directory>('/api/contacts', {
       method:'DELETE', body:JSON.stringify({id, revision, batchRevision, confirmed:true}),
     }),
-  saveContact: (person: Contact, revision: string, confirmRevision?: string) =>
+  saveContact: (person: Contact, revision: string, confirmRevision?: string, initialPassword?: string, useEmployeeNumber?: boolean) =>
     req<Directory & {confirmRevision?:string}>('/api/contacts', {
-      method:'POST', body:JSON.stringify({...person, revision, confirmRevision}),
+      method:'POST', body:JSON.stringify({...person, revision, confirmRevision, initialPassword, useEmployeeNumber}),
     }),
   saveDepartment: (revision:string, name:string, previous?:string, remove=false) =>
     req<Directory>('/api/departments', {

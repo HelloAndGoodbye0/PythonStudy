@@ -569,3 +569,9 @@ main.shell .btn:disabled{cursor:not-allowed}
  main.shell :is(.att-tabs,.main-tabs,.payroll-nav)>button{flex:1 0 42%;padding:8px;font-size:13px}
  main.shell .quick-adjust form{grid-template-columns:1fr}
 }
+.account-identity{display:flex;align-items:center;gap:6px;min-width:0}
+.account-name{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:650px){
+  .account{gap:8px}
+  .account-name{max-width:7em}
+}

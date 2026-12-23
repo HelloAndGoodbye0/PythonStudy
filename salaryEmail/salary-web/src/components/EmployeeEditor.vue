@@ -6,8 +6,8 @@ import Icon from './Icon.vue'
 
 const person = defineModel<Contact>({required:true})
 const props = defineProps<{ canPay?:boolean; canManageLogin?:boolean; directory:Directory; busy:boolean; error:string }>()
-const emit = defineEmits<{save:[continuePay:boolean]; cancel:[]; 'clear-error':[]}>()
-type LoginSettings = { enabled: boolean; username: string; available: boolean; signInAlias?: string }
+const emit = defineEmits<{save:[continuePay:boolean, initialPassword?:string]; cancel:[]; 'clear-error':[]}>()
+type LoginSettings = { enabled: boolean; username: string; defaultUsername: string; available: boolean; signInAlias?: string }
 const login = ref<LoginSettings>()
 const loginPassword = ref('')
 const loginBusy = ref(false)
@@ -17,25 +17,16 @@ const accountUrl = '/api/contacts/' + encodeURIComponent(person.value.id) + '/lo
 async function loadAccount() {
   login.value = await req<LoginSettings>(accountUrl)
 }
-async function saveAccount(disable = false) {
-  if (!login.value || loginBusy.value) return
-  if (disable && !confirm('停用后，该员工将退出个人账号。确定停用吗？')) return
-  if (!disable && (!login.value.username.trim() ||
-    ((!login.value.enabled || loginPassword.value) && loginPassword.value.length < 10))) {
-    loginError.value = '请填写登录账号，首次开通或重设密码时至少输入 10 个字符'
-    return
-  }
+async function disableAccount() {
+  if (!login.value?.enabled || loginBusy.value || props.busy ||
+    !confirm('停用后，该员工将退出个人账号。确定停用吗？')) return
   loginBusy.value = true
   loginError.value = loginNotice.value = ''
   try {
-    await req(accountUrl, { method: 'POST', body: JSON.stringify({
-      username: login.value.username,
-      password: loginPassword.value,
-      disable,
-    }) })
+    await req(accountUrl, { method: 'POST', body: JSON.stringify({ disable: true }) })
     loginPassword.value = ''
     await loadAccount()
-    loginNotice.value = disable ? '登录账号已停用' : '登录账号已保存'
+    loginNotice.value = '登录账号已停用'
   } catch (e) {
     loginError.value = (e as Error).message
   } finally {
@@ -57,6 +48,12 @@ const errors = computed(()=>{
   const result:Record<string,string>={}
   if(!p.empNo) result.empNo='请填写工号'
   else if(other.some(c=>c.empNo.toLowerCase()===p.empNo.toLowerCase())) result.empNo='工号已存在，请核对'
+  if (!original || (props.canManageLogin && p.active && loginPassword.value)) {
+    if (!loginPassword.value) result.initialPassword = '请设置员工的登录密码'
+    else if (loginPassword.value.length < 10 || loginPassword.value.length > 128)
+      result.initialPassword = '登录密码须为 10 到 128 个字符'
+    else if (p.empNo.toLowerCase() === 'admin' && (!login.value?.enabled || original?.empNo.toLowerCase() !== 'admin')) result.empNo = 'admin 是管理员账号，请使用其他工号开通登录'
+  }
   if(!p.name) result.name='请填写员工姓名'
   if(!props.directory.departments.includes(p.department)) result.department='请选择所属部门'
   if(p.phone && !/^\+?\d[\d -]{5,26}\d$/.test(p.phone)) result.phone='请检查手机号格式'
@@ -80,7 +77,8 @@ async function submit(event:SubmitEvent){
     form.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
     return
   }
-  emit('save',(event.submitter as HTMLButtonElement)?.value==='pay')
+  const initialPassword = !original || (props.canManageLogin && person.value.active) ? loginPassword.value : undefined
+  emit('save', (event.submitter as HTMLButtonElement)?.value === 'pay', initialPassword || undefined)
 }
 onMounted(async () => {
   modal.value?.showModal()
@@ -137,6 +135,26 @@ onBeforeUnmount(()=>modal.value?.close())
         </div>
         <p v-if="recipientsChanged" class="warning">收件信息已变更，请核对员工身份和新邮箱。</p>
       </fieldset>
+      <fieldset v-if="!original || (canManageLogin && (person.active || login?.enabled))" :disabled="busy || loginBusy">
+        <legend>员工登录</legend>
+        <p class="mini muted">
+          登录账号使用工号<span v-if="person.empNo"> {{person.empNo}}</span>。
+          <template v-if="person.empNo.toLowerCase()==='admin' && login?.enabled">此历史工号与管理员账号同名，请用 employee:admin 登录。</template>
+        </p>
+        <p v-if="login?.enabled && login.username.toLowerCase() !== login.defaultUsername.toLowerCase()" class="mini muted">
+          当前使用 {{login.signInAlias || login.username}}，保存修改后改用工号登录。
+        </p>
+        <label v-if="!original || person.active"><span>{{!original?'登录密码':login?.enabled?'新密码（选填）':'登录密码（选填）'}} <i v-if="!original">*</i></span>
+          <input name="initialPassword" v-model="loginPassword" type="password" minlength="10" maxlength="128"
+            autocomplete="new-password" :required="!original"
+            :placeholder="!original?'至少 10 个字符':login?.enabled?'留空沿用原密码':'至少 10 个字符，留空暂不开通'"
+            :aria-invalid="!!issue('initialPassword')" />
+          <small v-if="issue('initialPassword')">{{errors.initialPassword}}</small>
+        </label>
+        <button v-if="login?.enabled" type="button" class="text-btn" @click="disableAccount">停用登录账号</button>
+        <p v-if="loginError" class="alerts" role="alert">{{loginError}}</p>
+        <p v-if="loginNotice" class="notice" role="status">{{loginNotice}}</p>
+      </fieldset>
       <fieldset :disabled="busy">
         <div class="statebox" :class="{inactive:!person.active}">
           <div><b>员工状态</b><p>{{person.active?'在职员工可匹配工资条收件邮箱。':'停用后无法接收工资条，历史记录保留。'}}</p></div>
@@ -149,27 +167,6 @@ onBeforeUnmount(()=>modal.value?.close())
           <textarea v-model="person.note" rows="2" maxlength="300" placeholder="选填，仅供内部管理使用"/>
         </label>
       </fieldset>
-    </form>
-    <form v-if="canManageLogin && (login || loginError)" class="login-settings" @submit.prevent="saveAccount()">
-      <div class="login-heading">
-        <b>员工登录</b>
-        <span v-if="login" class="badge" :class="login.enabled?'success':''">{{login.enabled?'已开通':'未开通'}}</span>
-      </div>
-      <fieldset v-if="login" :disabled="loginBusy || busy || !login.available">
-        <div class="fields login-fields">
-          <label><span>登录账号</span><input v-model.trim="login.username" required maxlength="40" autocomplete="off" /></label>
-          <label><span>{{login.enabled?'新密码':'登录密码'}}</span><input type="password" v-model="loginPassword"
-            minlength="10" maxlength="128" :required="!login.enabled" autocomplete="new-password" :placeholder="login.enabled?'留空沿用原密码':'至少 10 个字符'"/></label>
-        </div>
-        <div class="toolbar">
-          <button class="btn sm" :disabled="loginBusy">{{loginBusy?'正在保存…':'保存登录账号'}}</button>
-          <button v-if="login.enabled" type="button" class="text-btn" :disabled="loginBusy" @click="saveAccount(true)">停用账号</button>
-        </div>
-      </fieldset>
-      <small v-if="login?.enabled && login.signInAlias" class="muted">当前账号与管理账号同名，请用 {{login.signInAlias}} 登录，或修改登录账号。</small>
-      <small v-if="login && !login.available" class="muted">启用系统登录后，可为在职员工设置个人账号。</small>
-      <p v-if="loginError" class="alerts" role="alert">{{loginError}}</p>
-      <p v-if="loginNotice" class="notice" role="status">{{loginNotice}}</p>
     </form>
     </div>
     <div v-if="error" class="warning" role="alert">{{error}}</div>
@@ -233,7 +230,4 @@ footer span{margin-right:auto}
   .editor{border-radius:13px}
   .editor input,.editor select,.editor textarea{font-size:16px}
 }
-.login-settings{padding:14px 24px;background:#f5f9fa;border-top:1px solid #dce9ed}
-.login-heading{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.login-fields{margin-bottom:8px}
 </style>

@@ -20,7 +20,7 @@ import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
 import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
 import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
-import { verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
+import { changeEmployeePassword, verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
   Employee,
   EmployeeSummary,
@@ -211,17 +211,17 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
 // ------------------------------------------------------------------ 路由
 
 const attempts = new Map<string, { count: number; until: number }>()
-function checkPassword(req: Request, authenticate: () => boolean) {
-  const ip = req.ip || 'local'
-  const old = attempts.get(ip)
+function checkPassword(req: Request, authenticate: () => boolean, employeeId?: string) {
+  const key = employeeId ? 'password:' + employeeId : req.ip || 'local'
+  const old = attempts.get(key)
   const entry = old && old.until > Date.now() ? old : { count: 0, until: Date.now() + 15 * 60000 }
   if (entry.count >= 5) throw Error('验证失败次数过多，请 15 分钟后再试')
   if (authenticate()) {
-    attempts.delete(ip)
+    attempts.delete(key)
     return true
   }
   entry.count++
-  attempts.set(ip, entry)
+  attempts.set(key, entry)
   return false
 }
 app.use(
@@ -250,9 +250,11 @@ const wrap =
   (req: Request, res: Response, next: NextFunction) =>
     fn(req, res).catch(next)
 
-app.get('/api/auth/state', (req, res) =>
-  res.json({ role:res.locals.role, employeeId:res.locals.employeeId, needPassword: authEnabled(), loggedIn: authEnabled() ? isLoggedIn(req) : true }),
-)
+app.get('/api/auth/state', (req, res) => {
+  const employeeId = res.locals.employeeId
+  const employeeName = employeeId ? store.contacts.find(c => c.id === employeeId)?.name : undefined
+  res.json({ role:res.locals.role, employeeId, employeeName, needPassword: authEnabled(), loggedIn: authEnabled() ? isLoggedIn(req) : true })
+})
 
 app.post('/api/auth/login', (req, res) => {
   const pwd = String(req.body?.password ?? '')
@@ -260,6 +262,21 @@ app.post('/api/auth/login', (req, res) => {
   const ok = checkPassword(req, () => login(res, username, pwd))
   if (!ok) store.audit(req.ip || 'local', '登录失败')
   res.json(ok ? { ok: true } : { ok: false, error: '账号或密码不正确' })
+})
+
+app.post('/api/auth/password', (req, res) => {
+  const employeeId = res.locals.employeeId
+  if (!employeeId) return res.status(403).json({ error: '请使用员工个人账号登录' })
+  const { currentPassword, newPassword } = req.body ?? {}
+  if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128)
+    return res.status(400).json({ error: '请输入有效的当前密码' })
+  if (typeof newPassword !== 'string' || newPassword.length < 10 || newPassword.length > 128)
+    return res.status(400).json({ error: '新密码须为 10 到 128 个字符' })
+  if (newPassword === currentPassword)
+    return res.status(400).json({ error: '新密码需与当前密码不同' })
+  if (!checkPassword(req, () => changeEmployeePassword(res, employeeId, currentPassword, newPassword), employeeId))
+    return res.status(400).json({ error: '当前密码不正确' })
+  res.json({ ok: true })
 })
 
 app.post('/api/auth/logout', (_req, res) => {

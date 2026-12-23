@@ -55,6 +55,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   const directory = await call('contacts')
   const withDepartment = await call('departments', { revision: directory.revision, name: '技术部' })
   const added = await call('contacts', {
+    initialPassword: 'onboarding-test-pass',
     revision: withDepartment.revision,
     name: '测试甲',
     empNo: 'P001',
@@ -587,6 +588,7 @@ test('未参与算薪名单需确认，锁定前再次核对', async () => {
   await call('auth/login', { username:'admin', password: 'payroll-secret' })
   const dir = await call('contacts')
   const added = await call('contacts', {
+    initialPassword: 'onboarding-test-pass',
     revision: dir.revision,
     name: '范围乙',
     empNo: 'P002',
@@ -609,6 +611,7 @@ test('未参与算薪名单需确认，锁定前再次核对', async () => {
   assert.deepEqual(run.excluded, ['P002 范围乙'])
   await call('contacts', {
     revision: added.revision,
+    initialPassword: 'onboarding-test-pass',
     name: '范围丙',
     empNo: 'P003',
     email: 'three@example.org',
@@ -706,9 +709,14 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   const create = async (department, empNo) => {
     let directory = await call('contacts')
     directory = await call('departments', {revision:directory.revision, name:department})
-    directory = await call('contacts', {revision:directory.revision, empNo, name:empNo, department, active:true, email:empNo+'@example.org'})
+    const details = {revision:directory.revision, empNo, name:empNo, department, active:true, email:empNo+'@example.org'}
+    await call('contacts',{...details,initialPassword:'short'},400)
+    directory = await call('contacts',{...details,initialPassword:'personal-test-123'})
     const employee = directory.contacts.find(c => c.empNo === empNo)
-    await call('contacts/'+employee.id+'/login',{username:empNo,password:'personal-test-123'})
+    assert.equal(Object.hasOwn(employee,'initialPassword'),false)
+    const login = await call('contacts/'+employee.id+'/login')
+    assert.equal(login.username,empNo)
+    assert.equal(login.enabled,true)
     return employee
   }
   const hr = await create('人事部', 'HR001')
@@ -723,6 +731,17 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   assert.equal(hrState.employeeId,hr.id)
   const directory = await call('contacts')
   await call('contacts',{...hr,department:'财务部',revision:directory.revision},403)
+  const onboarding = {revision:directory.revision, department:'技术部', empNo:'HR-NEW-001',
+    name:'人事新增员工', active:true, email:'hr-new-001@example.org'}
+  await call('contacts',onboarding,400)
+  await call('contacts',{...onboarding,department:'财务部',initialPassword:'hr-created-employee'},403)
+  const hrCookie = cookie
+  const created = await call('contacts',{...onboarding,initialPassword:'hr-created-employee'})
+  const newEmployee = created.contacts.find(c=>c.empNo===onboarding.empNo)
+  await call('contacts',{...newEmployee,revision:created.revision,initialPassword:'another-test-pass'},403)
+  assert.equal((await call('auth/login',{username:onboarding.empNo,password:'hr-created-employee'})).ok,true)
+  assert.equal((await call('auth/state')).role,'employee')
+  cookie = hrCookie
   await call('departments/access',{department:'人事部',role:'finance'},403)
   await call('payroll/runs',undefined,403)
   await call('history',undefined,403)

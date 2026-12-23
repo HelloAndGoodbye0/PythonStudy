@@ -6,6 +6,7 @@ import HistoryPanel from './components/HistoryPanel.vue'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary } from '../shared/types'
 import LeavePanel from './components/LeavePanel.vue'
+import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import LoginView from './components/LoginView.vue'
 import PayrollPicker from './components/PayrollPicker.vue'
 import EmployeeTable from './components/EmployeeTable.vue'
@@ -115,6 +116,8 @@ const toasts = ref<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 
 const role=ref('admin')
 const employeeId=ref('')
+const employeeName=ref('')
+const changingPassword=ref(false)
 const workMonth=ref(new Date(Date.now()+8*3600000).toISOString().slice(0,7))
 const sections = [
   {id:'home',title:'工作台',icon:'home'},
@@ -207,6 +210,7 @@ async function boot() {
     loggedIn.value = st.loggedIn
     role.value=st.role||'admin'
     employeeId.value=st.employeeId||''
+    employeeName.value=st.employeeName||''
     if(role.value==='employee'){tab.value='leave';return}
     if(role.value==='hr'){
       workMonth.value=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
@@ -318,6 +322,8 @@ async function onSent() {
 
 async function doLogout() {
   await api.logout()
+  employeeId.value=employeeName.value=''
+  changingPassword.value=false
   employeeRequest++
   targetRun.value=profileTarget.value=''
   selected.value=[]
@@ -350,11 +356,17 @@ async function doLogout() {
           </button>
         </nav>
         <div class="account">
-          <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':role==='employee'?'员工':'财务'}}</span>
+          <div class="account-identity">
+            <strong v-if="employeeName" class="account-name" :title="employeeName">{{employeeName}}</strong>
+            <span class="badge">{{role==='admin'?'管理员':role==='hr'?'人事':role==='employee'?'员工':'财务'}}</span>
+          </div>
+          <button v-if="employeeId" type="button" class="text-btn" @click="changingPassword=true">修改密码</button>
           <button v-if="needPassword" class="text-btn" @click="doLogout" title="退出登录"><Icon name="exit"/>退出</button>
         </div>
       </div>
     </header>
+    <ChangePasswordDialog v-if="changingPassword" @close="changingPassword=false"
+      @saved="changingPassword=false;notify('登录密码已修改')" />
     <main class="shell">
       <nav v-if="currentSection==='send'" class="payroll-nav" aria-label="工资条发送子导航">
         <button v-for="page in payrollPages.filter(x=>role==='admin'||x.id==='send'||(role==='finance'&&x.id==='history'))"  :key="page.id" :disabled="stage>=4"

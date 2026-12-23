@@ -99,7 +99,7 @@ test('conflicting employee number, inactive contact and duplicate address block 
   const initial=await call('contacts')
   const dir=await call('departments',{revision:initial.revision,name:'技术部'})
   const person={name:'甲',empNo:'002',department:'技术部',email:'b@example.org',active:true,phone:'10000000001'}
-  const added=await call('contacts',{...person,revision:dir.revision})
+  const added=await call('contacts',{...person,revision:dir.revision,initialPassword:'onboarding-test-pass'})
   await upload(pay)
   assert.equal(store.employees[0].empNo, '001')
   await call('batch', { ...(await current()), approve: true }, 400)
@@ -488,7 +488,7 @@ test('employee removal requires confirmation, protects history and invalidates a
 test('attendance round trip: imported punches, anomalies and monthly lock',async()=>{
   const {default:ExcelJS}=await import('exceljs')
   const dir=await call('contacts')
-  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org'})
+  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org',initialPassword:'onboarding-test-pass'})
   const person=added.contacts[0].id
   const path='attendance/2024-04'
   const before=await current()
@@ -789,7 +789,7 @@ test('attendance scope follows the latest file while the full roster remains ava
   const path='attendance/2024-11'
   let dir=await call('contacts')
   for(const empNo of ['002','003']){
-    dir=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤'+empNo,empNo,active:true,email:empNo+'@example.org'})
+    dir=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤'+empNo,empNo,active:true,email:empNo+'@example.org',initialPassword:'onboarding-test-pass'})
   }
   const second=dir.contacts.find(c=>c.empNo==='002').id
   let v=await call(path)
@@ -835,7 +835,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   const reviewer = directory.contacts.find(p => p.empNo === '003')
   const dept = await call('departments',{revision:directory.revision,name:'独立测试部'})
   const updated = await call('contacts',{revision:dept.revision,department:'独立测试部',
-    name:'跨部门测试',empNo:'L004',active:true,email:'l004@example.org'})
+    name:'跨部门测试',empNo:'L004',active:true,email:'l004@example.org',initialPassword:'onboarding-test-pass'})
   const outsider = updated.contacts.find(p => p.empNo === 'L004')
   for (const person of [employee, reviewer, outsider])
     await call('contacts/' + person.id + '/login', {
@@ -905,7 +905,32 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   assert.equal(savedReviewers.reviewers[employee.department], undefined)
   const settings = await call('contacts/' + employee.id + '/login')
   assert.equal(settings.username, 'self.002')
+  assert.equal(settings.defaultUsername, employee.empNo)
   assert.equal(settings.enabled, true)
+  const latest = await call('contacts')
+  const savedEmployee = latest.contacts.find(c => c.id === employee.id)
+  const updatedProfile = await call('contacts', { ...savedEmployee, revision: latest.revision, useEmployeeNumber: true, position: '测试岗位' })
+  assert.equal(updatedProfile.contacts.find(c => c.id === employee.id).position, '测试岗位')
+  assert.equal((await call('contacts/' + employee.id + '/login')).username, employee.empNo)
+  assert.equal((await call('auth/login', { username: employee.empNo, password:'employee-example-password' })).ok, true)
+  const profile = await call('auth/state')
+  assert.equal(profile.employeeId, employee.id)
+  assert.equal(profile.employeeName, employee.name)
+  const oldSession = cookie
+  await call('auth/password', { currentPassword:'incorrect-password', newPassword:'employee-new-password' }, 400)
+  await call('auth/password', { currentPassword:'employee-example-password', newPassword:'short' }, 400)
+  await call('auth/password', {
+    employeeId: reviewer.id, currentPassword:'employee-example-password', newPassword:'employee-new-password',
+  })
+  assert.notEqual(cookie, oldSession)
+  assert.equal((await call('auth/state')).employeeId, employee.id)
+  cookie = oldSession
+  await call('auth/password', { currentPassword:'employee-new-password', newPassword:'another-new-password' }, 401)
+  assert.equal((await call('auth/login', { username:employee.empNo, password:'employee-example-password' })).ok,false)
+  assert.equal((await call('auth/login', { username:employee.empNo, password:'employee-new-password' })).ok,true)
+  await signIn(reviewer)
+  cookie = adminCookie
+  await call('auth/password', { currentPassword:'test-secret', newPassword:'another-new-password' },403)
 })
 
 test('精确请假时间按工作时段计算，保留其余工时，并兼容历史半天记录', async () => {

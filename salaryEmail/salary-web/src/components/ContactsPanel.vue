@@ -145,21 +145,22 @@ function edit(c?:Contact) {
     position:c.position ?? c.extra?.['岗位'] ?? ''} :
     {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true}
 }
-function save(continuePay=false) {
+function save(continuePay=false, initialPassword?:string) {
   const person = draft.value
   if(!person)return
   run(async()=>{
-    let result = await api.saveContact(person,data.value.revision)
+    const useEmployeeNumber = !!props.canManageLogin && person.active
+    let result = await api.saveContact(person,data.value.revision,undefined,initialPassword,useEmployeeNumber)
     if(result.confirmRevision){
       if(!confirm('这次修改会影响当前工资条，继续将取消本批次确认及预约，并重新匹配相关员工。确定保存吗？'))return
-      result=await api.saveContact(person,data.value.revision,result.confirmRevision)
+      result=await api.saveContact(person,data.value.revision,result.confirmRevision,initialPassword,useEmployeeNumber)
       if(result.confirmRevision)throw Error('工资条已变动，请重新核对')
     }
     data.value=result
     close()
     status.value=department.value=query.value=''
     page.value=Math.floor(result.contacts.findIndex(c=>c.empNo===person.empNo.trim())/size)+1
-    message.value='已保存 '+person.name+' 的资料'
+    message.value='已保存 '+person.name+' 的资料'+(initialPassword?'，登录密码已保存':'')
     emit('changed')
     const saved=result.contacts.find(c=>c.empNo===person.empNo.trim())
     if(continuePay && props.canPay && saved?.active)emit('profile',saved.id)
