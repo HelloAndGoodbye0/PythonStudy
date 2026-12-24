@@ -32,7 +32,7 @@ const page=computed<Page>({
   get:()=>props.onlyProfiles?'profiles':props.page||'generate',
   set:(value)=>{if(value!=='profiles')emit('update:page',value)}
 })
-const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'公司扣款设置',leavePay:'请假计薪规则',history:'工资记录'}
+const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'社保与自定义扣款',leavePay:'请假计薪规则',history:'工资记录'}
 const calcHints:Record<PayrollPage,string>={
   generate:'锁定考勤后核算工资，核对并锁定工资条后即可发送',
   insurance:'公司统一扣款与个人例外，修改后需重新核算草稿',

@@ -117,7 +117,7 @@ async function savePenalties() {
       body: JSON.stringify({ rules: payload }),
     })
     syncPenaltyInputs()
-    message.value = '考勤扣款规则已保存，所有月份沿用；修改后已生成工资条需重新生成。'
+    message.value = '考勤异常扣款规则已保存，所有月份沿用；修改后已生成工资条需重新生成。'
   } catch (e: any) {
     penaltyError.value = e.message
   }
@@ -149,7 +149,7 @@ onMounted(load)
   <form class="card" @submit.prevent="savePenalties">
     <div class="panel-head">
       <div>
-        <h3>考勤扣款规则</h3>
+        <h3>考勤异常扣款规则</h3>
         <small>配置一次后所有月份沿用，无需每月重复设置；月份锁定后仍可修改。迟到默认按分段累计费率计算，超过免扣分钟后按次数追加；旷工按薪资时薪 × 旷工工时计算。规则在锁定考勤时快照，修改后已生成工资条需重新生成。</small>
       </div>
     </div>

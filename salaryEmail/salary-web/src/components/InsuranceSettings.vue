@@ -94,7 +94,7 @@ async function save() {
 <template>
   <details open class="card insurance">
     <summary>
-      公司统一扣款设置
+      社保与自定义扣款
       <small>{{
         policy?.rules.length ? policy.month + ' 起执行 ' + policy.rules.length + ' 项' : '未启用统一扣款'
       }}</small>

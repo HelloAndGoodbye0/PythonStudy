@@ -242,11 +242,11 @@ function change(p: Period, b: any): string {
     return '更新考勤规则和工作日历，重新核对异常'
   }
   if (b.action === 'penaltyRules') {
-    ensure(b.rules && typeof b.rules === 'object', '请填写考勤扣款规则')
+    ensure(b.rules && typeof b.rules === 'object', '请填写考勤异常扣款规则')
     const rules = normalizePenaltyRules(b.rules, randomUUID(), new Date().toISOString())
     store.saveAttendancePenaltyRules(rules)
     p.penaltyRules = rules
-    return '更新公司统一考勤扣款规则'
+    return '更新公司统一考勤异常扣款规则'
   }
   if (b.action === 'lock') {
     ensure(scope.people.length, '没有员工可供结算')
@@ -366,25 +366,25 @@ export function registerAttendance(
 ) {
   app.get('/api/attendance/overtime-config', (_req, res) => {
     if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
-      return res.status(403).json({ error: '仅管理员或人事可查看加班时长设置' })
+      return res.status(403).json({ error: '仅管理员或人事可查看加班时长规则' })
     res.json(store.overtimeConfig() ?? defaultOvertimeConfig)
   })
   app.get('/api/attendance/penalty-rules', (_req, res) => {
     if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
-      return res.status(403).json({ error: '仅管理员或人事可查看考勤扣款规则' })
+      return res.status(403).json({ error: '仅管理员或人事可查看考勤异常扣款规则' })
     res.json(globalPenaltyRules())
   })
   app.post('/api/attendance/penalty-rules', (req, res) => {
     if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
-      return res.status(403).json({ error: '仅管理员或人事可维护考勤扣款规则' })
-    ensure(req.body?.rules && typeof req.body.rules === 'object', '请填写考勤扣款规则')
+      return res.status(403).json({ error: '仅管理员或人事可维护考勤异常扣款规则' })
+    ensure(req.body?.rules && typeof req.body.rules === 'object', '请填写考勤异常扣款规则')
     const rules = normalizePenaltyRules(req.body.rules, randomUUID(), new Date().toISOString())
     store.saveAttendancePenaltyRules(rules)
     res.json(rules)
   })
   app.post('/api/attendance/overtime-config', (req, res) => {
     if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
-      return res.status(403).json({ error: '仅管理员或人事可维护加班时长配置' })
+      return res.status(403).json({ error: '仅管理员或人事可维护加班时长规则' })
     const current = store.overtimeConfig() ?? defaultOvertimeConfig
     ensure(current.revision === req.body?.revision, '设置已更新，请刷新后重试')
     const validated = validateOvertimeConfig(req.body)

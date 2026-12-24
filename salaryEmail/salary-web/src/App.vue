@@ -164,7 +164,7 @@ const sections = [
   {id:'leave',title:'审批',icon:'calendar'},
   {id:'payroll',title:'薪资核算',icon:'wallet'},
   {id:'send',title:'工资条',icon:'send'},
-  {id:'config',title:'设置',icon:'settings'},
+  {id:'config',title:'规则设置',icon:'settings'},
 ] as const
 const visibleSections = computed(() => sections.filter(x => {
   if (role.value === 'admin') return x.id !== 'myattendance'
@@ -173,9 +173,9 @@ const visibleSections = computed(() => sections.filter(x => {
   return x.id !== 'config'
 }))
 const settingsPages = [
-  {id:'penalty',title:'考勤扣款规则',icon:'settings'},
-  {id:'annual',title:'年假额度设置',icon:'calendar'},
-  {id:'overtime',title:'加班时长设置',icon:'clock'}
+  {id:'penalty',title:'考勤异常扣款规则',icon:'settings'},
+  {id:'annual',title:'年假额度规则',icon:'calendar'},
+  {id:'overtime',title:'加班时长规则',icon:'clock'}
 ] as const
 type SettingsPage = typeof settingsPages[number]['id']
 const settingsPage = ref<SettingsPage>('penalty')
@@ -187,7 +187,7 @@ const currentSection = computed(() => tab.value === 'config' ? 'config'
   : ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
 const payrollCalcPages = [
   {id:'generate',title:'月度工资核算',icon:'wallet'},
-  {id:'insurance',title:'公司扣款设置',icon:'settings'},
+  {id:'insurance',title:'社保与自定义扣款',icon:'settings'},
   {id:'leavePay',title:'请假计薪规则',icon:'calendar'},
   {id:'history',title:'工资记录',icon:'history'}
 ] as const

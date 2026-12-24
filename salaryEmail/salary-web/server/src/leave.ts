@@ -189,7 +189,7 @@ export function registerLeave(app: Express) {
   })
   app.get('/api/leave/quota-config', (_req, res) => {
     if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
-      return res.status(403).json({ error: '仅管理员或人事可查看年假额度设置' })
+      return res.status(403).json({ error: '仅管理员或人事可查看年假额度规则' })
     res.json(leaveQuotaConfig())
   })
   app.post('/api/leave/quota/hire-date', (req, res) => {

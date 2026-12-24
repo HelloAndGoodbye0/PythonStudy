@@ -27,7 +27,7 @@ function save() {
       <p class="muted">
         仅对 {{ p.month }} 生效。使用同日班次，按北京时间计算。四次打卡按午休中点区分上下午；超过迟到转旷工阈值且有下午打卡记旷工半天，否则记旷工全天。
       </p>
-      <p class="muted mini">公司统一的考勤扣款规则在「设置 → 考勤扣款规则」维护。</p>
+      <p class="muted mini">公司统一的考勤异常扣款规则在「规则设置 → 考勤异常扣款规则」维护。</p>
       <div class="cols">
         <div>
           <div class="inputs">

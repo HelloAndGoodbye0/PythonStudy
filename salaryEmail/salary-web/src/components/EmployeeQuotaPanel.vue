@@ -101,7 +101,7 @@ onMounted(load)
           <select v-model="year" :disabled="busy" @change="load"><option v-for="y in years" :key="y" :value="y">{{ y }}</option></select>
         </label>
       </div>
-      <p class="muted mini">年假按「设置 → 年假额度设置」的分档与每天折算小时数（当前 {{ overview?.config.hoursPerDay ?? 8 }} 小时/天）计算；入职日期新增员工时自动记录创建当天，历史员工可在此补录。</p>
+      <p class="muted mini">年假按「规则设置 → 年假额度规则」的分档与每天折算小时数（当前 {{ overview?.config.hoursPerDay ?? 8 }} 小时/天）计算；入职日期新增员工时自动记录创建当天，历史员工可在此补录。</p>
       <div class="table-wrap">
         <table class="grid overview-grid">
           <thead>

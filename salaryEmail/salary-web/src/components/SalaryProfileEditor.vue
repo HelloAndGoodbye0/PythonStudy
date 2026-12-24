@@ -259,7 +259,7 @@ onBeforeUnmount(() => modal.value?.close())
           <summary>{{previewMonth}} · {{policy?.rules.length||0}} 项 · {{companyTotal===null?'需核对':('¥'+yuan(companyTotal))}}　{{insurance.length?'查看个人设置':'按公司标准 · 展开调整'}}</summary>
         <label>查看公司标准月份 <input type="month" v-model="previewMonth"/></label>
         <p class="hint">留空的基数或比例自动沿用公司标准。个人例外随本档案生效，查看月份仅用于预览。</p>
-        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请前往「公司扣款设置」。</p>
+        <p class="hint" v-if="!policy?.rules.length">该月未启用公司标准，请前往「薪资核算 → 社保与自定义扣款」。</p>
         <div v-for="r in policy?.rules" :key="r.key" class="personal">
          <b>{{r.key}}</b>
          <button v-if="incompatible(r)" type="button" class="text-btn" @click="setMode(r.key,'company')">计算方式已变化，重置为公司标准</button>
