@@ -1213,6 +1213,21 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     assert.equal((await call('auth/state')).role, 'employee')
     assert.equal((await call('leave/quota')).mine.days, 1)
     assert.equal((await call('leave/requests')).annualQuota.days, 1)
+    const { defaults } = await import('../shared/attendance.ts')
+    const limitedMonth = year + '-12'
+    const from = limitedMonth + '-01'
+    const to = limitedMonth + '-02'
+    store.saveAttendance(limitedMonth, {
+      month: limitedMonth, people: [{ ...person, from: to, to }],
+      rules: defaults, calendar: { [from]: true, [to]: true },
+      punches: [], leaves: [], resolutions: [], events: [], version: 0,
+    })
+    const limitedLeave = { from, to, startTime: '09:00', endTime: '18:00', type: '年假' }
+    assert.equal((await call('leave/duration?' + new URLSearchParams(limitedLeave))).minutes, 480)
+    await call('leave/requests', limitedLeave, 201)
+    assert.equal((await call('leave/quota')).mine.usedMinutes, 480)
+    const limitedRequest = (await call('leave/requests')).requests.find(r => r.employeeId === person.id)
+    await call('leave/requests/' + limitedRequest.id, { action: 'withdraw' })
     const apply = date => call('leave/requests', {
       from: date, to: date, startHalf: 'am', endHalf: 'pm', type: '年假',
     }, 201)

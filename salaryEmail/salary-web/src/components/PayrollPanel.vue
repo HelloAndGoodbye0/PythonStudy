@@ -30,6 +30,9 @@ watch(()=>props.onlyProfiles,(value)=>{if(value)page.value='profiles'})
 const month = ref('')
 const run = ref<PayrollRun | null>(null)
 const attendance = ref<AttendanceView | null>(null)
+const attendanceLoading = ref(false)
+const attendanceError = ref('')
+let attendanceRequest = 0
 const emit = defineEmits<{ (e:'attendance'):void; (e: 'loaded',month:string): void; (e:'month',month:string):void }>()
 
 const yuan = (cents: number) => (cents / 100).toFixed(2)
@@ -144,7 +147,10 @@ const totals = computed(() => ({
   present: summary.value.reduce((n, a) => n + a.present, 0),
   pending: summary.value.reduce((n, a) => n + a.pending, 0),
 }))
-const readyToGenerate = computed(() => !!month.value && !!attendance.value?.period.locked && !missingProfiles.value.length)
+const pendingLeaveSync = computed(() => attendance.value?.pendingLeaveSync ?? 0)
+const readyToGenerate = computed(() =>
+  !!attendance.value?.period.locked && attendance.value.period.month === month.value &&
+  !attendanceLoading.value && !pendingLeaveSync.value && !missingProfiles.value.length && !zeroDays.value.length)
 
 watch([query, department, status], () => (pageNo.value = 1))
 watch(month, () => {
@@ -158,17 +164,19 @@ watch(month, () => {
 watch(contacts, (list) => { if (!newFor.value && list.length) newFor.value = list[0].id })
 
 async function loadAttendance() {
-  if (!month.value) {
-    attendance.value = null
-    return
-  }
-  const target=month.value
+  const request = ++attendanceRequest
+  const target = month.value
+  attendance.value = null
+  attendanceError.value = ''
+  attendanceLoading.value = !!target
+  if (!target) return
   try {
-    attendance.value=null
-    const value=await req<AttendanceView>('/api/attendance/'+target)
-    if(target===month.value)attendance.value=value
+    const value = await req<AttendanceView>('/api/attendance/' + target)
+    if (request === attendanceRequest && target === month.value) attendance.value = value
   } catch {
-    if(target===month.value)attendance.value = null
+    if (request === attendanceRequest && target === month.value) attendanceError.value = '读取本月考勤失败，请重试。'
+  } finally {
+    if (request === attendanceRequest) attendanceLoading.value = false
   }
 }
 
@@ -268,18 +276,22 @@ async function toggleHistory(contact: Contact) {
 }
 
 async function generate(newVersion = false) {
-  if (!month.value) return
+  if (busy.value || !readyToGenerate.value) return
+  const target = month.value
+  const excludedEmployees = excluded.value
   busy.value = true
   error.value = message.value = ''
   try {
-    if(excluded.value.length&&!confirm('确认跳过以下在职员工？\n'+excluded.value.map(c=>c.empNo+' '+c.name).join('、')))return
-    const next = await api.generatePayroll(month.value, newVersion,excluded.value.map(c=>c.id))
-    run.value = next
-    page.value = 'generate'
-    message.value = next.reused ? '已载入本月草稿，可继续核对' : `已生成 ${next.month} 第 ${next.version} 版草稿`
+    if (excludedEmployees.length && !confirm('确认跳过以下在职员工？\n' + excludedEmployees.map(c=>c.empNo+' '+c.name).join('、'))) return
+    const next = await api.generatePayroll(target, newVersion, excludedEmployees.map(c=>c.id))
+    if (month.value === target && next.month === target && page.value === 'generate') {
+      run.value = next
+      message.value = next.reused ? '已载入本月草稿，可继续核对' : `已生成 ${next.month} 第 ${next.version} 版草稿`
+    }
     runs.value = (await api.payrollRuns()).runs
+    if (month.value !== target && page.value === 'generate') run.value = latestRun()
   } catch (e: any) {
-    error.value = e.message
+    if (month.value === target) error.value = e.message
   } finally {
     busy.value = false
   }
@@ -335,12 +347,15 @@ async function removeAdjustment(row: PayrollRow, key: string) {
   }
 }
 async function lock() {
-  if (!run.value || !confirm('确认锁定本期工资条？锁定后需生成新版本才能修改。')) return
+  const current = run.value
+  if (busy.value || current?.month !== month.value || pendingLeaveSync.value ||
+      !confirm('确认锁定本期工资条？锁定后需生成新版本才能修改。')) return
   busy.value = true
   error.value = message.value = ''
   try {
-    await api.lockPayroll(run.value.id)
-    run.value = await api.payrollRun(run.value.id)
+    await api.lockPayroll(current.id)
+    const updated = await api.payrollRun(current.id)
+    if (month.value === current.month) run.value = updated
     runs.value = (await api.payrollRuns()).runs
     message.value = '工资条已锁定，可到「工资条发送」使用'
   } catch (e: any) {
@@ -350,11 +365,13 @@ async function lock() {
   }
 }
 async function use() {
-  if (!run.value || !confirm('将本期工资条载入「工资条发送」？当前待发送工资条会被替换。')) return
+  const current = run.value
+  if (busy.value || current?.month !== month.value || pendingLeaveSync.value ||
+      !confirm('将本期工资条载入「工资条发送」？当前待发送工资条会被替换。')) return
   busy.value = true
   error.value = message.value = ''
   try {
-    const r = await api.usePayroll(run.value.id)
+    const r = await api.usePayroll(current.id)
     message.value = `已载入 ${r.count} 人工资条，请到「工资条发送」核对并发送`
     emit('loaded',r.month)
   } catch (e: any) {
@@ -492,7 +509,7 @@ onMounted(async()=>{
           <p>缺少档案时可直接补齐。修改档案或公司扣款后，请重新核算草稿。</p>
         </div>
         <label class="month-pick">工资月份
-          <select v-model="month">
+          <select v-model="month" :disabled="busy">
             <option value="">请选择</option>
             <option v-if="month&&!months.includes(month)" :value="month">{{month}} · 未锁定</option>
             <option v-for="m in months" :key="m" :value="m">{{ m }}</option>
@@ -500,14 +517,23 @@ onMounted(async()=>{
         </label>
       </div>
       <div v-if="!month" class="empty">请选择已锁定出勤数据的月份。</div>
+      <div v-else-if="attendanceLoading || (!attendance && busy)" class="empty" role="status">正在读取 {{ month }} 的考勤数据…</div>
+      <div v-else-if="attendanceError || !attendance" class="alerts" role="alert">
+        {{ attendanceError || '暂未取得本月考勤数据。' }}
+        <button class="text-btn" @click="loadAttendance">重新读取考勤</button>
+      </div>
       <template v-else>
         <div class="metrics payroll-metrics">
           <button disabled><i><Icon name="users" :size="22" /></i><span>出勤人数<strong>{{ totals.people }}<small>人</small></strong></span></button>
           <button disabled class="success"><i><Icon name="check" :size="22" /></i><span>实到 / 应出勤<strong>{{ totals.present }}<small>/ {{ totals.expected }} 天</small></strong></span></button>
           <button disabled class="pending"><i><Icon name="alert" :size="22" /></i><span>待核对异常<strong>{{ totals.pending }}<small>项</small></strong></span></button>
-          <button disabled><i><Icon name="calendar" :size="22" /></i><span>考勤状态<strong>{{ attendance?.pendingLeaveSync ? '请假待同步' : attendance?.period.locked ? '已锁定' : '未锁定' }}</strong></span></button>
+          <button disabled><i><Icon name="calendar" :size="22" /></i><span>考勤状态<strong>{{ pendingLeaveSync ? '请假待同步' : attendance.period.locked ? '已锁定' : '未锁定' }}</strong></span></button>
         </div>
-        <div v-if="!attendance?.period.locked" class="alerts">
+        <div v-if="pendingLeaveSync" class="alerts" role="status">
+          {{ month }} 有 {{ pendingLeaveSync }} 条请假变更待同步。请先解锁并重新锁定考勤，再核算工资条。
+          <button class="text-btn" @click="emit('attendance')">查看本月考勤 →</button>
+        </div>
+        <div v-else-if="!attendance.period.locked" class="alerts">
           该月出勤数据尚未锁定，请先核对异常并锁定。<button class="text-btn" @click="emit('attendance')">查看本月考勤 →</button>
         </div>
         <div v-else-if="missingProfiles.length" class="alerts">
@@ -528,7 +554,7 @@ onMounted(async()=>{
         </div>
 
         <div v-if="!run&&readyToGenerate" class="empty">核对上方出勤数据后，点击「根据出勤生成工资条」。</div>
-        <template v-if="run">
+        <template v-if="run?.month === month">
           <div class="run-head">
             <div>
               <b>{{ run.month }} · 第 {{ run.version }} 版</b>
@@ -537,8 +563,8 @@ onMounted(async()=>{
             </div>
             <div class="run-actions">
               <button class="btn" :disabled="busy||!!exporting" @click="exportExcel(run)"><Icon name="download" :size="16"/>{{exporting===run.id?'导出中…':'导出 Excel'}}</button>
-              <span v-if="run.blocked">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy" @click="lock">锁定工资条</button>
-              <button v-else class="btn primary" :disabled="busy" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
+              <span v-if="run.blocked && !pendingLeaveSync">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy || !!pendingLeaveSync" @click="lock">锁定工资条</button>
+              <button v-else class="btn primary" :disabled="busy || !!pendingLeaveSync" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
             </div>
           </div>
           <div class="table-wrap">

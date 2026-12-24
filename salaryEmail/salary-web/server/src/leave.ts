@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Express, Response } from 'express'
-import { approvedLeaveRows, changedLockedLeaveRequests, leaveBoundary, leaveRowsForMonth, leaveTypes, type LeaveRequest } from '../../shared/leave'
+import { approvedLeaveRows, changedLockedLeaveRequests, leaveBoundary, leaveMinutesForMonth, leaveTypes, type LeaveRequest } from '../../shared/leave'
 import { dates, defaults, minutes, workday, type Period } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import {
@@ -72,10 +72,7 @@ function effectiveLeaveMinutes(request: LeaveRequest, person: Contact, periods: 
   let total = 0
   while (month.toISOString().slice(0, 7) <= request.to.slice(0, 7)) {
     const key = month.toISOString().slice(0, 7)
-    const period = periods.get(key)
-    const rosterPerson = period?.people.find(row => row.id === person.id) ?? person
-    const schedule = { month: key, rules: period?.rules ?? defaults, calendar: period?.calendar ?? {}, people: [rosterPerson] }
-    total += leaveRowsForMonth(schedule, request).reduce((sum, row) => sum + Math.round(row.hours * 60), 0)
+    total += leaveMinutesForMonth(request, key, person, periods.get(key), defaults)
     month.setUTCMonth(month.getUTCMonth() + 1)
   }
   return total

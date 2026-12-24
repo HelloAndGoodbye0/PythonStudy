@@ -1,4 +1,4 @@
-import { approvedLeaveRows, type LeaveRequest } from './leave'
+import { leaveMinutesForMonth, type LeaveRequest } from './leave'
 import type { Period, Shift } from './attendance'
 import type { Contact } from './types'
 
@@ -114,20 +114,17 @@ export function annualLeaveUsedMinutes(
     .filter(r => r.employeeId === employeeId && r.type === '年假' &&
       ['pending', 'approved', 'cancel_pending'].includes(r.status) &&
       r.from.slice(0, 4) <= year && r.to.slice(0, 4) >= year)
-    .map(r => r.status === 'pending' ? { ...r, status: 'approved' as const } : r)
-  if (!active.length) return 0
+  const person = contacts.find(contact => contact.id === employeeId)
+  if (!active.length || !person) return 0
   const first = active.reduce((min, r) => r.from < min ? r.from : min, active[0].from).slice(0, 7)
   const last = active.reduce((max, r) => r.to > max ? r.to : max, active[0].to).slice(0, 7)
   let used = 0
   for (let m = 1; m <= 12; m++) {
     const month = `${year}-${String(m).padStart(2, '0')}`
     if (month < first || month > last) continue
-    const p = periodOf(month)
-    const context: Period = {
-      month, people: contacts, rules: p?.rules ?? defaultRules, calendar: p?.calendar ?? {},
-      punches: [], leaves: [], resolutions: [], events: [], version: 0,
-    }
-    used += approvedLeaveRows(context, active).reduce((sum, row) => sum + row.hours * 60, 0)
+    const period = periodOf(month)
+    used += active.reduce((sum, request) =>
+      sum + leaveMinutesForMonth(request, month, person, period, defaultRules), 0)
   }
-  return Math.round(used)
+  return used
 }

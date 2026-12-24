@@ -1,4 +1,4 @@
-import type { LeaveRecord, Period, Shift } from './attendance'
+import type { LeaveRecord, Period, Person, Shift } from './attendance'
 import { dates, employed, minutes, workday } from './attendance'
 
 export const leaveTypes = ['年假', '事假', '病假', '调休', '婚假', '其他'] as const
@@ -73,6 +73,14 @@ export function leaveRowsForMonth(period: Pick<Period, 'month' | 'rules' | 'cale
 export function approvedLeaveRows(period: Period, requests: LeaveRequest[]): LeaveRecord[] {
   return requests.filter(request => request.status === 'approved' || request.status === 'cancel_pending')
     .flatMap(request => leaveRowsForMonth(period, request))
+}
+
+export function leaveMinutesForMonth(
+  request: LeaveRequest, month: string, person: Person, period: Period | undefined, defaultRules: Shift,
+) {
+  const rosterPerson = period?.people.find(row => row.id === person.id) ?? person
+  const schedule = { month, rules: period?.rules ?? defaultRules, calendar: period?.calendar ?? {}, people: [rosterPerson] }
+  return leaveRowsForMonth(schedule, request).reduce((total, row) => total + Math.round(row.hours * 60), 0)
 }
 
 // 按锁定快照中的员工范围比较请假，返回需要同步的申请 ID。
