@@ -72,6 +72,12 @@ const statuses: Record<LeaveRequest['status'], string> = {
   cancel_pending: '撤销待审批', cancelled: '已撤销',
 }
 const waiting = computed(() => data.value.requests.filter(r => r.canReview && ['pending', 'cancel_pending'].includes(r.status)))
+/** 申请页按所选假别给出轻量额度提示，额度总览统一放在「我的工作台」 */
+const quotaHint = computed(() => {
+  if (page.value !== 'apply' || form.value.type !== '年假' || !data.value.annualQuota) return ''
+  const q = data.value.annualQuota
+  return `${q.year} 年度年假：已用 ${q.usedDays} 天，剩余 ${q.remainingDays} 天（${q.hoursPerDay} 小时/天；次年 1 月重置）`
+})
 const rows = computed(() => {
   if (page.value === 'mine') return data.value.requests.filter(r => r.employeeId === props.employeeId)
   if (page.value === 'review') return waiting.value
@@ -135,9 +141,6 @@ function updateRequest() {
       <button v-for="tab in tabs" :key="tab.id" :aria-current="page===tab.id?'page':undefined"
         :disabled="busy" @click="page=tab.id;decision=undefined;error=notice=''">{{ tab.name }}</button>
     </nav>
-    <p v-if="data.annualQuota && (employeeId || page==='apply' || page==='mine')" class="setup-note">
-      {{ data.annualQuota.year }} 年度年假额度 {{ data.annualQuota.days }} 天，已用 {{ data.annualQuota.usedDays }} 天，剩余 {{ data.annualQuota.remainingDays }} 天（{{ data.annualQuota.hoursPerDay }} 小时/天；次年 1 月重置）。
-    </p>
     <p v-if="data.isBackupApprover && (page==='review'||page==='all')" class="setup-note">
       备用审批人：仅在部门负责人本人请假，或负责人未设置 / 停用 / 未开通账号时参与审批。
     </p>
@@ -153,6 +156,7 @@ function updateRequest() {
               <select v-model="form.type"><option v-for="type in leaveTypes" :key="type">{{ type }}</option></select>
             </label>
           </div>
+          <p v-if="quotaHint" class="mini muted">{{ quotaHint }}</p>
           <div class="time-range">
             <fieldset class="time-group">
               <legend>开始</legend>

@@ -21,6 +21,20 @@ type TodayInfo = {
 const todayInfo = ref<TodayInfo>()
 const myRequests = ref<LeaveRequest[]>([])
 const annualQuota = ref<AnnualQuotaSummary | null>(null)
+/** 个人假期额度卡片（员工、人事、财务、管理员通用），后续接入调休等额度时继续追加 */
+const quotaCards = computed(() => {
+  const cards: { label: string; main: string; detail: string; icon: string }[] = []
+  if (annualQuota.value) {
+    const q = annualQuota.value
+    cards.push({
+      label: `${q.year} 年年假`,
+      main: `剩余 ${q.remainingDays} 天`,
+      detail: `已用 ${q.usedDays} 天 · 全年 ${q.days} 天`,
+      icon: 'calendar',
+    })
+  }
+  return cards
+})
 const now = new Date(Date.now() + 8 * 3600000)
 const today = now.toISOString().slice(0, 10)
 const greeting = computed(() => {
@@ -78,13 +92,14 @@ async function load(target = month.value) {
   loading.value = true
   error.value = ''
   const payrollAccess = props.role === 'admin' || props.role === 'finance'
-  const [a, l, dir, p, pr, prof] = await Promise.allSettled([
+  const [a, l, dir, p, pr, prof, q] = await Promise.allSettled([
     req<View>('/api/attendance/' + target),
     req<LeaveList>('/api/leave/requests'),
     api.contacts(),
     payrollAccess ? api.payrollRuns(target) : Promise.resolve(null),
     payrollAccess ? api.payrollProgress() : Promise.resolve(null),
     payrollAccess ? api.payrollProfiles() : Promise.resolve(null),
+    req<{ year: string; mine: AnnualQuotaSummary | null }>('/api/leave/quota'),
   ])
   if (id !== requestId) return
   if (a.status === 'fulfilled') attendance.value = a.value
@@ -93,7 +108,8 @@ async function load(target = month.value) {
   if (p.status === 'fulfilled' && p.value) runs.value = p.value.runs
   if (pr.status === 'fulfilled' && pr.value) progress.value = pr.value
   if (prof.status === 'fulfilled' && prof.value) profiles.value = prof.value.profiles
-  const failed = [a, l, dir, p, pr, prof].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
+  if (q.status === 'fulfilled') annualQuota.value = q.value.mine
+  const failed = [a, l, dir, p, pr, prof, q].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
   if (failed) error.value = failed.reason?.message || '读取本月概览失败，请刷新重试'
   loading.value = false
 }
@@ -274,10 +290,10 @@ function openAction(action: DeskAction) {
           </p>
           <p v-if="todayInfo.leave.length">已批准请假 · {{ todayInfo.leave.map(l => l.type + ' ' + l.hours + ' 小时').join('、') }}</p>
         </article>
-        <article v-if="annualQuota" class="personal-card">
-          <span class="card-label"><Icon name="calendar" />{{ annualQuota.year }} 年年假</span>
-          <h3>剩余 {{ annualQuota.remainingDays }} 天</h3>
-          <p>已用 {{ annualQuota.usedDays }} 天 · 全年 {{ annualQuota.days }} 天</p>
+        <article v-for="card in quotaCards" :key="card.label" class="personal-card">
+          <span class="card-label"><Icon :name="card.icon" />{{ card.label }}</span>
+          <h3>{{ card.main }}</h3>
+          <p>{{ card.detail }}</p>
         </article>
       </div>
 
@@ -348,6 +364,14 @@ function openAction(action: DeskAction) {
         </button>
       </section>
 
+      <section v-if="quotaCards.length" class="employee-overview desk-quota" aria-label="个人年假额度">
+        <article v-for="card in quotaCards" :key="card.label" class="personal-card">
+          <span class="card-label"><Icon :name="card.icon" />{{ card.label }}</span>
+          <h3>{{ card.main }}</h3>
+          <p>{{ card.detail }}</p>
+        </article>
+      </section>
+
       <section v-if="leaveData.hasApprovalAccess" class="work-list" aria-labelledby="approval-heading">
         <h3 id="approval-heading">请假待办</h3>
         <button v-if="waitingApprovals.length" class="task-row" @click="openAction(reviewAction)">
@@ -394,6 +418,7 @@ button.flow-card:hover{border-color:#149383;background:#f5fcf9}
 .next-card h3,.personal-card h3{margin:5px 0;font-size:21px;color:#145047}
 .work-list{margin-top:22px}
 .work-list h3,.recent h3{margin:0 0 9px;font-size:16px;color:#203544}
+.desk-quota{margin-top:22px}
 .task-row{width:100%;display:flex;align-items:center;gap:12px;padding:12px 15px;color:inherit;font:inherit;text-align:left;border:1px solid var(--border);border-radius:12px;background:#fff;cursor:pointer}
 .task-row + .task-row{margin-top:8px}
 .task-row:hover{border-color:#149383;background:#f7fcfa}
@@ -404,7 +429,7 @@ button.flow-card:hover{border-color:#149383;background:#f5fcf9}
 .task-link{color:#086e62;font-size:13px}
 .no-approvals{padding:11px 14px;border:1px solid var(--border);border-radius:12px;background:#fff}
 .employee-actions{display:flex;flex-wrap:wrap;gap:9px;margin-bottom:16px}
-.employee-overview{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
+.employee-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
 .personal-card,.recent{border:1px solid var(--border);border-radius:14px;background:#fff;padding:16px 20px}
 .today-card{background:#eaf7f2;border-color:#c8e8dc}
 .card-label{display:flex;align-items:center;gap:7px}
