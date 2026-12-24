@@ -4,12 +4,13 @@ import { api, req } from '../api'
 import type { View } from '../../shared/attendance'
 import { profileFor, type PayrollRun, type SalaryProfile } from '../../shared/salary'
 import type { AnnualQuotaSummary, LeaveList, LeaveRequest } from '../../shared/leave'
+import type { CompLeaveBalance } from '../../shared/overtime'
 import type { Directory } from '../../shared/types'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ role: string; employeeId?: string; employeeName?: string }>()
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary' | 'review' | 'mine' | 'apply' | 'import'): void
+  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary' | 'review' | 'mine' | 'apply' | 'import' | 'overtime'): void
 }>()
 const month = defineModel<string>('month', { required: true })
 type TodayInfo = {
@@ -21,7 +22,8 @@ type TodayInfo = {
 const todayInfo = ref<TodayInfo>()
 const myRequests = ref<LeaveRequest[]>([])
 const annualQuota = ref<AnnualQuotaSummary | null>(null)
-/** 个人假期额度卡片（员工、人事、财务、管理员通用），后续接入调休等额度时继续追加 */
+const compQuota = ref<CompLeaveBalance | null>(null)
+/** 个人假期额度卡片（员工、人事、财务、管理员通用），后续接入其他额度时继续追加 */
 const quotaCards = computed(() => {
   const cards: { label: string; main: string; detail: string; icon: string }[] = []
   if (annualQuota.value) {
@@ -31,6 +33,15 @@ const quotaCards = computed(() => {
       main: `剩余 ${q.remainingDays} 天`,
       detail: `已用 ${q.usedDays} 天 · 全年 ${q.days} 天`,
       icon: 'calendar',
+    })
+  }
+  if (compQuota.value && (compQuota.value.earnedMinutes > 0 || compQuota.value.usedMinutes > 0)) {
+    const c = compQuota.value
+    cards.push({
+      label: '调休',
+      main: `剩余 ${c.remainingHours} 小时`,
+      detail: `已折算 ${c.earnedHours} 小时 · 已用 ${c.usedHours} 小时`,
+      icon: 'clock',
     })
   }
   return cards
@@ -73,12 +84,13 @@ async function loadEmployee() {
     const [m, r, q] = await Promise.all([
       req<{ today: TodayInfo }>('/api/leave/my-attendance'),
       req<LeaveList>('/api/leave/requests'),
-      req<{ year: string; mine: AnnualQuotaSummary | null }>('/api/leave/quota'),
+      req<{ year: string; mine: AnnualQuotaSummary | null; comp: CompLeaveBalance | null }>('/api/leave/quota'),
     ])
     todayInfo.value = m.today
     leaveData.value = r
     myRequests.value = r.requests.filter(item => item.employeeId === props.employeeId)
     annualQuota.value = q.mine
+    compQuota.value = q.comp
   } catch (e: any) {
     error.value = e.message || '读取个人数据失败，请刷新重试'
   } finally {
@@ -99,7 +111,7 @@ async function load(target = month.value) {
     payrollAccess ? api.payrollRuns(target) : Promise.resolve(null),
     payrollAccess ? api.payrollProgress() : Promise.resolve(null),
     payrollAccess ? api.payrollProfiles() : Promise.resolve(null),
-    req<{ year: string; mine: AnnualQuotaSummary | null }>('/api/leave/quota'),
+    req<{ year: string; mine: AnnualQuotaSummary | null; comp: CompLeaveBalance | null }>('/api/leave/quota'),
   ])
   if (id !== requestId) return
   if (a.status === 'fulfilled') attendance.value = a.value
@@ -108,7 +120,10 @@ async function load(target = month.value) {
   if (p.status === 'fulfilled' && p.value) runs.value = p.value.runs
   if (pr.status === 'fulfilled' && pr.value) progress.value = pr.value
   if (prof.status === 'fulfilled' && prof.value) profiles.value = prof.value.profiles
-  if (q.status === 'fulfilled') annualQuota.value = q.value.mine
+  if (q.status === 'fulfilled') {
+    annualQuota.value = q.value.mine
+    compQuota.value = q.value.comp ?? null
+  }
   const failed = [a, l, dir, p, pr, prof, q].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
   if (failed) error.value = failed.reason?.message || '读取本月概览失败，请刷新重试'
   loading.value = false
@@ -274,6 +289,7 @@ function openAction(action: DeskAction) {
     </header>
     <div class="employee-actions" aria-label="个人快捷操作">
       <button class="btn primary" @click="emit('navigate', 'leave', undefined, 'apply')">提交请假</button>
+      <button class="btn" @click="emit('navigate', 'leave', undefined, 'overtime')">提交加班</button>
       <button class="btn" @click="emit('navigate', 'leave', undefined, 'mine')">我的申请</button>
       <button class="btn" @click="emit('navigate', 'myattendance')">我的考勤</button>
     </div>

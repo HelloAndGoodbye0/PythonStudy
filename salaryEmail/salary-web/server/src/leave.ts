@@ -7,6 +7,7 @@ import {
   annualLeaveUsedMinutes, defaultLeaveQuotaConfig, quotaDaysFor, quotaMinutesFor,
   validateLeaveQuotaConfig, type LeaveQuotaConfig,
 } from '../../shared/leaveQuota'
+import { compLeaveBalance } from '../../shared/overtime'
 import { store } from './store'
 
 function ensure(condition: unknown, message: string): asserts condition {
@@ -17,7 +18,7 @@ function manager(res: Response) {
   return res.locals.role === 'admin' || res.locals.role === 'hr'
 }
 
-function hasApprovalAccess(res: Response) {
+export function hasApprovalAccess(res: Response) {
   if (manager(res)) return true
   const employee = store.contacts.find(c => c.id === res.locals.employeeId && c.active)
   if (!employee || !store.leaveAccount(employee.id)) return false
@@ -25,14 +26,14 @@ function hasApprovalAccess(res: Response) {
   return reviewer?.primary === employee.id || reviewer?.backup === employee.id
 }
 
-function isBackupApprover(res: Response) {
+export function isBackupApprover(res: Response) {
   const employee = store.contacts.find(c => c.id === res.locals.employeeId && c.active)
   if (!employee || !store.leaveAccount(employee.id)) return false
   const reviewer = store.leaveReviewers()[employee.department]
   return reviewer?.backup === employee.id && reviewer.primary !== employee.id
 }
 
-function canReview(res: Response, request: LeaveRequest) {
+export function canReview(res: Response, request: { employeeId: string; department: string }) {
   const id = res.locals.employeeId
   if (id === request.employeeId) return false
   if (manager(res)) return true
@@ -43,12 +44,12 @@ function canReview(res: Response, request: LeaveRequest) {
   return reviewer?.backup === id && store.contacts.some(c => c.id === id && c.active && c.department === request.department)
 }
 
-function describeActor(res: Response) {
+export function describeActor(res: Response) {
   const contact = store.contacts.find(c => c.id === res.locals.employeeId)
   return contact ? contact.name + ' · ' + contact.empNo : res.locals.role === 'hr' ? '人事' : '管理员'
 }
 
-function validDate(value: unknown): value is string {
+export function validDate(value: unknown): value is string {
   return typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value) && dates(value.slice(0, 7)).includes(value)
 }
 
@@ -145,12 +146,28 @@ function checkAnnualQuota(request: LeaveRequest, hireDate?: string) {
   }
 }
 
+function compQuotaFor(employeeId: string) {
+  const periods = store.allAttendance()
+  return compLeaveBalance(employeeId, store.overtimeRequests(), store.leaveRequests(),
+    m => periods.find(p => p.month === m), defaults, store.contacts)
+}
+
+function checkCompQuota(request: LeaveRequest) {
+  if (request.type !== '调休') return
+  const periods = store.allAttendance()
+  const existing = store.leaveRequests().filter(row => row.id !== request.id)
+  const balance = compLeaveBalance(request.employeeId, store.overtimeRequests(), existing,
+    m => periods.find(p => p.month === m), defaults, store.contacts, [request])
+  if (balance.usedMinutes > balance.earnedMinutes)
+    throw Error(`调休额度不足：已折算 ${balance.earnedHours} 小时，已用（含本次）${balance.usedHours} 小时`)
+}
+
 export function registerLeave(app: Express) {
   app.get('/api/leave/quota', (req, res) => {
     const id = res.locals.employeeId
     const year = String(new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7).slice(0, 4))
-    if (!id) return res.json({ year, mine: null, config: leaveQuotaConfig() })
-    res.json({ year, mine: quotaSummary(id, year, leaveQuotaConfig()),
+    if (!id) return res.json({ year, mine: null, comp: null, config: leaveQuotaConfig() })
+    res.json({ year, mine: quotaSummary(id, year, leaveQuotaConfig()), comp: compQuotaFor(id),
       ...(res.locals.role === 'employee' ? {} : { config: leaveQuotaConfig() }) })
   })
   app.get('/api/leave/quota/overview', (req, res) => {
@@ -260,6 +277,7 @@ export function registerLeave(app: Express) {
       annualQuota: res.locals.employeeId
         ? quotaSummary(res.locals.employeeId, new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4), leaveQuotaConfig())
         : null,
+      compQuota: res.locals.employeeId ? compQuotaFor(res.locals.employeeId) : null,
       requests: requests.map(r => {
         const person = people.get(r.employeeId)
         return {
@@ -302,6 +320,7 @@ export function registerLeave(app: Express) {
     ensure(effectiveLeaveMinutes(request, person, attendanceByMonth()) > 0, noEffectiveLeave)
     ensure(!conflicting(request, store.leaveRequests()), '该时段已存在请假申请')
     checkAnnualQuota(request, person.hireDate)
+    checkCompQuota(request)
     store.saveLeaveRequest(request)
     res.status(201).json({ ok: true })
   })
@@ -330,6 +349,7 @@ export function registerLeave(app: Express) {
         ensure(person, '员工已停用或删除')
         ensure(effectiveLeaveMinutes(request, person, attendanceByMonth()) > 0, noEffectiveLeave)
         checkAnnualQuota(request, person.hireDate)
+        checkCompQuota(request)
         ensure(!conflicting(request, store.leaveRequests()), '该时段已存在其他申请')
       }
       request.status = action === 'approve' ? (cancellation ? 'cancelled' : 'approved')

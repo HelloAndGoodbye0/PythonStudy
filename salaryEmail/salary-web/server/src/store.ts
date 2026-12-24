@@ -1,4 +1,5 @@
 import type { LeaveRequest, LeaveReviewer } from '../../shared/leave'
+import type { OvertimeRequest } from '../../shared/overtime'
 import { DatabaseSync } from 'node:sqlite'
 import { monthOf } from './check'
 import fs from 'node:fs'
@@ -114,6 +115,7 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   CREATE TABLE IF NOT EXISTS department_access(department TEXT PRIMARY KEY, role TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS leave_reviewers(department TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS leave_requests(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS overtime_requests(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS attendance(period TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS attendance_config(key TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
@@ -326,6 +328,9 @@ export const store = {
     for (const request of this.leaveRequests()) {
       if (request.department === from) this.saveLeaveRequest({ ...request, department: to })
     }
+    for (const request of this.overtimeRequests()) {
+      if (request.department === from) this.saveOvertimeRequest({ ...request, department: to })
+    }
   },
   leaveRequests(): LeaveRequest[] {
     return sql.prepare('SELECT data FROM leave_requests ORDER BY rowid DESC').all()
@@ -333,6 +338,14 @@ export const store = {
   },
   saveLeaveRequest(request: LeaveRequest) {
     sql.prepare('INSERT INTO leave_requests VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+      .run(request.id, JSON.stringify(request))
+  },
+  overtimeRequests(): OvertimeRequest[] {
+    return sql.prepare('SELECT data FROM overtime_requests ORDER BY rowid DESC').all()
+      .map(row => JSON.parse(String(row.data)))
+  },
+  saveOvertimeRequest(request: OvertimeRequest) {
+    sql.prepare('INSERT INTO overtime_requests VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
       .run(request.id, JSON.stringify(request))
   },
   attendance(key:string):import('../../shared/attendance').Period|undefined {

@@ -11,6 +11,7 @@ import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApprove
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
 import { formatBeijingTime } from '../../shared/beijingTime'
 import { registerLeave } from './leave'
+import { registerOvertime } from './overtime'
 import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
 import { batchIssue } from './payrollSource'
@@ -702,6 +703,7 @@ app.get('/api/logs/export', (_req, res) => {
 // ------------------------------------------------------------------ 员工通讯录
 registerDirectory(app)
 registerLeave(app)
+registerOvertime(app)
 registerAttendance(app, upload.single('file'), decodeUploadName)
 registerPayroll(app)
 

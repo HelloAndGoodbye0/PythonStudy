@@ -1,5 +1,6 @@
 import type { LeaveRecord, Period, Person, Shift } from './attendance'
 import { dates, employed, minutes, workday } from './attendance'
+import type { CompLeaveBalance } from './overtime'
 
 export const leaveTypes = ['年假', '事假', '病假', '调休', '婚假', '其他'] as const
 export type LeaveRequest = {
@@ -36,6 +37,7 @@ export type LeaveList = {
   hasApprovalAccess: boolean
   isBackupApprover: boolean
   annualQuota: AnnualQuotaSummary | null
+  compQuota?: CompLeaveBalance | null
   requests: (LeaveRequest & { canReview: boolean; lockedMonths: string[]; effectiveMinutes?: number })[]
   historical: (LeaveRecord & { name: string })[]
 }

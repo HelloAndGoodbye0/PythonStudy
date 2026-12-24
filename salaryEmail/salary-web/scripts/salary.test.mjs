@@ -1309,6 +1309,80 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
   }
 })
 
+test('加班申请、审批、1:1 折算调休与调休超额拦截', async () => {
+  const adminCookie = cookie
+  try {
+    const year = String(new Date(Date.now() + 8 * 3600000).getUTCFullYear())
+    const month = year + '-11'
+    const workdayDate = month + '-10'
+    const restdayDate = month + '-11'
+    const { defaults } = await import('../shared/attendance.ts')
+    const directory = await call('contacts')
+    const dept = directory.contacts.find(c => c.active).department
+    const created = await call('contacts', {
+      revision: directory.revision, name: '加班测试', empNo: 'OT001',
+      active: true, email: 'ot001@example.org', department: dept,
+      initialPassword: 'overtime-test-password',
+    })
+    const person = created.contacts.find(c => c.empNo === 'OT001')
+    store.saveAttendance(month, {
+      month, people: [{ ...person, from: '2000-01-01' }], rules: defaults,
+      calendar: { [workdayDate]: true, [restdayDate]: false },
+      punches: [], leaves: [], resolutions: [], events: [], version: 0,
+    })
+    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    assert.equal((await call('auth/state')).role, 'employee')
+    const duration = (date, startTime, endTime) =>
+      call('overtime/duration?' + new URLSearchParams({ date, startTime, endTime }))
+    assert.equal((await duration(workdayDate, '18:30', '20:30')).minutes, 120)
+    assert.equal((await duration(restdayDate, '10:00', '12:00')).minutes, 120)
+    assert.equal((await duration(workdayDate, '22:00', '01:00')).minutes, 180)
+    assert.equal((await duration(workdayDate, '14:00', '16:00')).minutes, 0)
+    assert.deepEqual((await call('leave/quota')).comp, {
+      earnedMinutes: 0, usedMinutes: 0, remainingMinutes: 0,
+      earnedHours: 0, usedHours: 0, remainingHours: 0,
+    })
+    const compLeave = (date, startTime, endTime) => call('leave/requests', {
+      from: date, to: date, startTime, endTime, type: '调休',
+    }, 201)
+    await assert.rejects(compLeave(month + '-12', '09:00', '11:00'), /调休额度不足/)
+    const overtime = { date: workdayDate, startTime: '18:30', endTime: '20:30', reason: '发版' }
+    await call('overtime/requests', overtime, 201)
+    await call('overtime/requests', overtime, 400)
+    await call('overtime/requests', { ...overtime, date: restdayDate, startTime: '08:00', endTime: '22:00' }, 400)
+    await call('overtime/requests/' + (await call('overtime/requests')).requests[0].id, { action: 'approve' }, 409)
+    assert.equal((await call('leave/quota')).comp.earnedMinutes, 0)
+    cookie = adminCookie
+    const [pending] = (await call('overtime/requests')).requests.filter(r => r.employeeId === person.id)
+    assert.equal(pending.minutes, 120)
+    await call('overtime/requests/' + pending.id, { action: 'approve' })
+    cookie = ''
+    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    assert.equal((await call('leave/quota')).comp.earnedHours, 2)
+    assert.equal((await call('overtime/requests')).compQuota.remainingHours, 2)
+    await compLeave(month + '-12', '09:00', '11:00')
+    assert.deepEqual((await call('leave/quota')).comp, {
+      earnedMinutes: 120, usedMinutes: 120, remainingMinutes: 0,
+      earnedHours: 2, usedHours: 2, remainingHours: 0,
+    })
+    await assert.rejects(compLeave(month + '-16', '09:00', '10:00'), /调休额度不足/)
+    cookie = adminCookie
+    const [pendingLeave] = (await call('leave/requests')).requests.filter(r => r.employeeId === person.id)
+    await call('leave/requests/' + pendingLeave.id, { action: 'reject' })
+    await call('overtime/requests/' + pending.id, { action: 'withdraw' }, 409)
+    assert.equal((await call('overtime/requests')).requests.find(r => r.id === pending.id).status, 'approved')
+    cookie = ''
+    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    await call('overtime/requests', { ...overtime, date: restdayDate, startTime: '10:00', endTime: '11:30' }, 201)
+    const [restOvertime] = (await call('overtime/requests')).requests.filter(r => r.date === restdayDate)
+    assert.equal(restOvertime.minutes, 90)
+    await call('overtime/requests/' + restOvertime.id, { action: 'withdraw' })
+    assert.equal((await call('overtime/requests')).requests.find(r => r.id === restOvertime.id).status, 'withdrawn')
+  } finally {
+    cookie = adminCookie
+  }
+})
+
 test('login throttling and invalid certificate setting protection',async()=>{
   for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
   await call('auth/login',{username:'admin',password:'wrong'},400)

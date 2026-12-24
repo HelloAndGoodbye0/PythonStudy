@@ -39,6 +39,7 @@ const guided=ref(false)
 const profileTarget=ref('')
 const contactsPage=ref<'employees'|'salary'>('employees')
 const leavePage=ref<'review'|'mine'|'apply'>()
+const leaveKind=ref<'leave'|'overtime'>('leave')
 function openProfile(id:string){
   navigate('contacts')
   contactsPage.value='salary'
@@ -52,10 +53,13 @@ function goToPayroll(run?: { id: string; month: string }) {
   workMonth.value=run.month
   payrollTarget.value=run.id
 }
-function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'|'mine'|'apply'|'import'){
+function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'|'mine'|'apply'|'import'|'overtime'){
   navigate(id)
   if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
-  if(id==='leave' && (subpage==='review'||subpage==='mine'||subpage==='apply'))leavePage.value=subpage
+  if(id==='leave'){
+    if(subpage==='overtime'){leaveKind.value='overtime';leavePage.value='apply'}
+    else if(subpage==='review'||subpage==='mine'||subpage==='apply'){leaveKind.value='leave';leavePage.value=subpage}
+  }
   guided.value=subpage!=='import'
   if(id==='send'){
     targetRun.value=runId||''
@@ -137,7 +141,7 @@ const sections = [
   {id:'contacts',title:'员工管理',icon:'users'},
   {id:'attendance',title:'考勤管理',icon:'clock'},
   {id:'myattendance',title:'我的考勤',icon:'clock'},
-  {id:'leave',title:'请假管理',icon:'calendar'},
+  {id:'leave',title:'审批',icon:'calendar'},
   {id:'payroll',title:'薪资管理',icon:'wallet'},
   {id:'send',title:'工资条发送',icon:'send'},
 ] as const
@@ -165,6 +169,7 @@ function navigate(id:Tab){
   profileTarget.value=''
   contactsPage.value='employees'
   leavePage.value=undefined
+  leaveKind.value='leave'
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   const blocked =
     (role.value === 'employee' && !['home', 'myattendance', 'leave'].includes(id)) ||
@@ -407,6 +412,10 @@ async function doLogout() {
         <button :aria-current="contactsPage==='employees'?'page':undefined" @click="contactsPage='employees';profileTarget=''"><Icon name="users" :size="16"/>员工档案</button>
         <button :aria-current="contactsPage==='salary'?'page':undefined" @click="contactsPage='salary'"><Icon name="wallet" :size="16"/>薪资档案</button>
       </nav>
+      <nav v-if="currentSection==='leave'" class="payroll-nav" aria-label="审批子导航">
+        <button :aria-current="leaveKind==='leave'?'page':undefined" @click="leaveKind='leave';leavePage=undefined"><Icon name="calendar" :size="16"/>请假</button>
+        <button :aria-current="leaveKind==='overtime'?'page':undefined" @click="leaveKind='overtime';leavePage=undefined"><Icon name="clock" :size="16"/>加班</button>
+      </nav>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
       <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资条发送'}}</b>
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
@@ -519,7 +528,7 @@ async function doLogout() {
     </template>
 
     <MyAttendance v-else-if="tab==='myattendance'" />
-    <LeavePanel v-else-if="tab==='leave'" :role="role" :employee-id="employeeId"
+    <LeavePanel v-else-if="tab==='leave'" :key="leaveKind" :kind="leaveKind" :role="role" :employee-id="employeeId"
       :initial-page="leavePage" @open-attendance="openAttendanceMonth" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" :role="role" v-else-if="tab === 'attendance'" />

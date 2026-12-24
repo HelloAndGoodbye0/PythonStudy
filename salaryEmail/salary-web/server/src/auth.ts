@@ -126,7 +126,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (['/auth/state', '/auth/login', '/auth/logout'].includes(req.path)) return next()
   if (!role) return res.status(401).json({ error: '未登录或登录已过期' })
   if (role === 'admin') return next()
-  if (user.employeeId && (req.path.startsWith('/leave/') || (req.method === 'POST' && req.path === '/auth/password'))) return next()
+  if (user.employeeId && ((req.path.startsWith('/leave/') || req.path.startsWith('/overtime/')) ||
+    (req.method === 'POST' && req.path === '/auth/password'))) return next()
   const attendance = req.path.startsWith('/attendance/')
   const historyRead = req.method === 'GET' && /^\/history(?:\/[^/]+)?$/.test(req.path)
   if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()
