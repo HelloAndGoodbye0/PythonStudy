@@ -529,6 +529,36 @@ onMounted(async()=>{
           </select>
         </label>
       </div>
+      <details class="card formula-card">
+        <summary>工资计算说明 · 实发总计 = 应发合计 − 扣款合计</summary>
+        <div class="formula-body">
+          <p class="formula-line"><b>应发合计</b> = 基本工资 + 全勤奖 + 自定义薪资项目 + 本期调整项（正数）</p>
+          <p class="formula-line"><b>扣款合计</b> = 社保等固定 / 比例扣款 + 请假扣款 + 缺勤扣薪 + 考勤异常扣款 + 本期调整项（负数）</p>
+          <div class="formula-grid">
+            <div>
+              <h4>1. 取数与标准工时</h4>
+              <p>按员工及「生效月份 ≤ 工资月份」取最近一份薪资档案，只计算本月考勤快照中参与核算的员工。日标准工时 = 当月班次（下班 − 上班 − 午休），默认 480 分钟 / 8 小时；月标准工时 = 应出勤天数 × 日标准工时。</p>
+            </div>
+            <div>
+              <h4>2. 基本工资按计薪方式折算</h4>
+              <ul>
+                <li><b>固定月薪</b>：基本工资不随出勤天数折算，缺勤与请假通过「缺勤扣薪 / 请假扣款」单独扣除。</li>
+                <li><b>按到岗天数折算</b>：基本工资 × 实到天数 ÷ 应出勤天数。</li>
+                <li><b>日薪 × 到岗天数</b>：日薪 × 实到天数；<b>时薪 × 正常工时</b>：时薪 × 正常工时（分钟）÷ 60。</li>
+                <li><b>按出勤工时折算</b>：基本工资 × 实到工时 ÷ 月标准工时。</li>
+              </ul>
+            </div>
+            <div>
+              <h4>3. 请假与全勤奖</h4>
+              <p>按「规则设置 → 请假计薪规则」把已批准请假折算为带薪天数 / 工时计入实到；无薪部分按「请假分钟 × (1 − 计薪比例)」统一生成「请假扣款」，从基本工资及勾选计入缺勤基数的薪资项目中扣减，不与「缺勤扣薪」重复。实到等于应出勤，且无缺勤、迟到、早退、缺卡、补签及影响全勤的请假时，发放全勤奖。</p>
+            </div>
+            <div>
+              <h4>4. 扣款与本期调整</h4>
+              <p>社保等扣款按「薪资核算 → 社保与自定义扣款」当月政策与个人档案计算（固定金额或个人基数 × 比例）；固定月薪的「缺勤扣薪」= (基本工资 + 计入缺勤基数的项目) × 已确认缺勤分钟 ÷ 月标准工时（不含已按考勤异常规则扣款的分钟）；考勤异常扣款按「规则设置 → 考勤异常扣款规则」计算。草稿「本期调整项」正数计入应发、负数计入扣款。金额以分逐项计算，点击「查看明细」可核对每人逐项金额与备注。</p>
+            </div>
+          </div>
+        </div>
+      </details>
       <div v-if="!month" class="empty">请选择已锁定出勤数据的月份。</div>
       <div v-else-if="attendanceLoading || (!attendance && busy)" class="empty" role="status">正在读取 {{ month }} 的考勤数据…</div>
       <div v-else-if="attendanceError || !attendance" class="alerts" role="alert">
@@ -737,6 +767,20 @@ onMounted(async()=>{
 </template>
 
 <style scoped>
+.formula-card{padding:0;margin-bottom:16px;overflow:hidden}
+.formula-card summary{padding:12px 18px;color:var(--primary);font-size:13px;font-weight:600;display:flex;align-items:center;gap:10px;list-style:none}
+.formula-card summary::-webkit-details-marker{display:none}
+.formula-card summary:before{content:'?';display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#e3f7f0;color:var(--primary);font-size:12px;flex:none}
+.formula-body{padding:0 18px 16px;border-top:1px solid #e3ecf1}
+.formula-line{margin:12px 0 0;font-size:13px;color:#192c40;line-height:1.7}
+.formula-line b{color:var(--primary)}
+.formula-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin-top:14px}
+.formula-grid>div{background:#f7fafb;border:1px solid #e3ecf1;border-radius:10px;padding:12px 14px;min-width:0}
+.formula-grid h4{margin:0 0 6px;font-size:13px;color:#192c40}
+.formula-grid p,.formula-grid ul{margin:0;font-size:12px;line-height:1.75;color:#506175}
+.formula-grid ul{padding-left:18px}
+.formula-grid li+li{margin-top:4px}
+@media(max-width:850px){.formula-grid{grid-template-columns:1fr}}
 .payroll small{display:block;color:var(--muted);margin-top:4px}
 .payroll .panel-head h3{margin:0}
 .payroll .new-employee{min-width:180px;max-width:220px}

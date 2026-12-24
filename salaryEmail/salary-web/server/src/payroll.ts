@@ -151,6 +151,7 @@ function buildRow(
       missedCount: a.missedCount,
       makeupCount: a.makeupCount ?? 0,
       policyAbsent: a.policyAbsent ?? 0,
+      policyAbsentPartial: a.policyAbsentPartial ?? 0,
       lateEvents: a.lateEvents ?? [],
       leaveCount: a.leaveCount ?? 0,
       ...(leavePay ? {leavePay} : {}),

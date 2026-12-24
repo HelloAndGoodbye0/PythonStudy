@@ -833,6 +833,105 @@ test('请假计薪按计薪方式只扣一次，带薪假可保留全勤奖', as
   assert.equal(partialDaily.items.find(i=>i.key==='请假扣款')?.value,'40.00')
 })
 
+test('旷工扣款不与非固定月薪的出勤折算重复扣减', async () => {
+  const { calculateRow } = await import('../shared/salary.ts')
+  const { defaultPenaltyRules } = await import('../shared/attendancePenalty.ts')
+  const { defaults, analyze } = await import('../shared/attendance.ts')
+  const penaltyRules = defaultPenaltyRules('absent-check', '2026-12-24')
+  const centsOf = (result, key) => Math.round(Number(result.items.find(i => i.key === key)?.value ?? 0) * 100)
+  const calc = (method, baseCents, attendance) => calculateRow({
+    profile: { method, baseCents, fullAttendanceCents: 0, incomes: [], deductions: [] },
+    attendance: {
+      expected: 22, present: 22, worked: 22 * 480, absent: 0, pending: 0,
+      lateCount: 0, earlyCount: 0, ...attendance,
+    },
+    adjustments: [],
+    standardMinutes: 480,
+    penaltyRules,
+  })
+
+  // 按工时 / 时薪折算：旷工分钟已从实到工时中扣掉，不再叠加旷工扣款
+  const hoursHalf = calc('hours', 660000, {
+    worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
+  })
+  assert.equal(centsOf(hoursHalf, '旷工扣款'), 0)
+  assert.equal(hoursHalf.netCents, 645000)
+
+  const hourlyFull = calc('hourly', 4000, {
+    present: 21, worked: 21 * 480, absent: 480, policyAbsent: 480, policyAbsentPartial: 0,
+  })
+  assert.equal(centsOf(hourlyFull, '旷工扣款'), 0)
+  assert.equal(hourlyFull.netCents, 672000)
+
+  // 按天 / 日薪折算：全天旷工已少算 1 天，不重复扣；半天旷工当天仍算到岗，单独扣半天工资
+  const daysFull = calc('days', 660000, {
+    present: 21, worked: 21 * 480, absent: 480, policyAbsent: 480, policyAbsentPartial: 0,
+  })
+  assert.equal(centsOf(daysFull, '旷工扣款'), 0)
+  assert.equal(daysFull.netCents, 630000)
+
+  const daysHalf = calc('days', 660000, {
+    worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
+  })
+  assert.equal(centsOf(daysHalf, '旷工扣款'), 15120)
+  assert.equal(daysHalf.netCents, 644880)
+
+  const dailyFull = calc('daily', 30000, {
+    present: 21, worked: 21 * 480, absent: 480, policyAbsent: 480, policyAbsentPartial: 0,
+  })
+  assert.equal(centsOf(dailyFull, '旷工扣款'), 0)
+  assert.equal(dailyFull.netCents, 630000)
+
+  const dailyHalf = calc('daily', 30000, {
+    worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
+  })
+  assert.equal(centsOf(dailyHalf, '旷工扣款'), 15120)
+  assert.equal(dailyHalf.netCents, 644880)
+
+  // 固定月薪口径不变：缺勤扣薪排除制度旷工，由旷工扣款单独扣一次
+  const fixedHalf = calc('fixed', 660000, {
+    worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
+  })
+  assert.equal(centsOf(fixedHalf, '缺勤扣薪'), 0)
+  assert.equal(centsOf(fixedHalf, '旷工扣款'), 15120)
+  assert.equal(fixedHalf.netCents, 644880)
+
+  // 考勤分析正确区分旷工半天与全天，人工核对后清零
+  const period = (times, resolutions = []) => ({
+    rules: structuredClone(defaults),
+    calendar: {},
+    month: '2026-12',
+    people: [{ id: 'A', empNo: 'A1', name: '甲', department: '测试部' }],
+    punches: times.map(time => ({ person: 'A', date: '2026-12-01', time, source: '测试' })),
+    resolutions,
+  })
+  const day = analyze(period(['09:31', '14:00', '18:00']), '2026-12-31').summary[0]
+  assert.equal(day.policyAbsent, 240)
+  assert.equal(day.policyAbsentPartial, 240)
+  const fullDay = analyze(period(['09:31']), '2026-12-31').summary[0]
+  assert.equal(fullDay.policyAbsent, 480)
+  assert.equal(fullDay.policyAbsentPartial, 0)
+  const resolved = analyze(period(['09:31', '14:00', '18:00'], [
+    { person: 'A', date: '2026-12-01', kind: '确认出勤' },
+  ]), '2026-12-31').summary[0]
+  assert.equal(resolved.policyAbsentPartial, 0)
+})
+
+test('迟到分段累计费率尊重免扣分钟', async () => {
+  const { calculateAttendancePenalties, defaultPenaltyRules } = await import('../shared/attendancePenalty.ts')
+  const standard = defaultPenaltyRules('late-free', '2026-12-24').items[0]
+  const withFree = { ...standard, free: 10 }
+  const penalty = (rule, late) => calculateAttendancePenalties(
+    { late, lateCount: 1, early: 0, earlyCount: 0, missedCount: 0 },
+    { revision: 'r', updatedAt: '2026-12-24', items: [rule] },
+  )[0]
+  assert.equal(penalty(withFree, 5), undefined)
+  assert.equal(penalty(withFree, 20), undefined)
+  assert.equal(penalty(withFree, 40).cents, 5000)
+  assert.match(penalty(withFree, 40).note, /免 10 分钟/)
+  assert.equal(penalty(standard, 64).cents, 23000)
+})
+
 test('请假计薪规则为公司统一配置，规则变化后须重新核算', async () => {
   await call('auth/login',{username:'admin',password:'payroll-secret'})
   const {defaults, analyze} = await import('../shared/attendance.ts')

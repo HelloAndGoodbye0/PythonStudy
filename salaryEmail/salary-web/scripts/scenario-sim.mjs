@@ -334,7 +334,9 @@ function theoryOf(s) {
   const eventPenalty = t.lateEvents ? eventCount(t.lateEvents) : 0
   const minuteRateCents = method === 'hourly' ? Math.round(base / 60)
     : method === 'daily' ? Math.round(base / 480) : Math.round(base / (expectedDays * 480))
-  const absentPenalty = (t.policyAbsent ?? 0) * minuteRateCents
+  const uncoveredPolicyAbsent = method === 'fixed' ? (t.policyAbsent ?? 0)
+    : (method === 'days' || method === 'daily') ? (t.policyAbsentPartial ?? 0) : 0
+  const absentPenalty = uncoveredPolicyAbsent * minuteRateCents
   const full = t.full ? fullCents : 0
   return {
     leaveDeduction, absentDeduction, latePenalty, eventPenalty, absentPenalty, full,

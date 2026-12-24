@@ -283,7 +283,7 @@ function progressiveRate(rule: PenaltyRule, quantity: number) {
     if (!minutes) continue
     const rate = tiers[i].rateCents ?? 0
     cents += Math.round(minutes * rate)
-    parts.push(`${minutes}×${yuan(rate)}`)
+    if (rate) parts.push(`${minutes}×${yuan(rate)}`)
   }
   return { cents, note: parts.join(' + ') }
 }
@@ -334,10 +334,10 @@ export function calculateAttendancePenalties(
     let cents = 0
     let note = ''
     if (mode === 'progressiveRate') {
-      if (!value) continue
-      const result = progressiveRate(rule, value)
+      if (!quantity) continue
+      const result = progressiveRate(rule, quantity)
       cents = result.cents
-      note = `累计迟到 ${value} 分钟 · ${result.note}`
+      note = `累计迟到 ${value} 分钟 · 免 ${rule.free} 分钟 · ${result.note}`
     } else if (mode === 'eventCount') {
       const source = Array.isArray(attendance.lateEvents) ? attendance.lateEvents : []
       const estimated = !source.length && values.lateCount > 0 && values.lateMinutes > 0

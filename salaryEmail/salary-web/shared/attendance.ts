@@ -184,6 +184,8 @@ export type Daily = {
   pending: boolean
   absent: number
   policyAbsent: number
+  /** 旷工半天但当天仍有出勤的分钟数：按天/按日薪折算时不会被实到天数扣掉，需单独扣款 */
+  policyAbsentPartial: number
 }
 export type Summary = Person & {
   expected: number
@@ -199,6 +201,7 @@ export type Summary = Person & {
   leaveCount: number
   absent: number
   policyAbsent: number
+  policyAbsentPartial: number
   pending: number
 }
 export type Analysis = { daily: Daily[]; summary: Summary[]; pending: number }
@@ -245,6 +248,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       leaveCount: leaveIndex.get(person.id) ?? 0,
       absent: 0,
       policyAbsent: 0,
+      policyAbsentPartial: 0,
       pending: 0,
     }
     for (const date of month) {
@@ -263,6 +267,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         makeupCount: makeupIndex.get(key) ?? 0,
         absent: 0,
         policyAbsent: 0,
+        policyAbsentPartial: 0,
         status: '',
         pending: false,
       }
@@ -324,6 +329,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
             const missedWorkMinutes = groupByHalf ? (afternoonPunch ? length(part) : need) : absentMinutes
             row.absent += missedWorkMinutes
             row.policyAbsent += absentMinutes
+            if (afternoonPunch) row.policyAbsentPartial += absentMinutes
             flags.push(afternoonPunch ? '旷工半天' : '旷工全天')
             if (groupByHalf) {
               // 四次打卡班次的下午工时由下午打卡单独核算。
@@ -360,13 +366,14 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       if (needsReview) flags.unshift('请假变更，需重新核对')
       if (fix?.kind === '确认出勤') {
         row.worked = need
-        row.absent = row.policyAbsent = 0
+        row.absent = row.policyAbsent = row.policyAbsentPartial = 0
         row.late = row.early = 0
         row.missedCount = 0
       }
       if (fix?.kind === '确认缺勤') {
         row.worked = 0
         row.absent = need
+        row.policyAbsent = row.policyAbsentPartial = 0
         row.late = row.early = 0
         row.missedCount = 0
       }
@@ -375,7 +382,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         row.absent = fix.absent ?? 0
         row.late = fix.late ?? 0
         row.early = fix.early ?? 0
-        row.policyAbsent = 0
+        row.policyAbsent = row.policyAbsentPartial = 0
         row.missedCount = 0
       }
       if (onDutyLate && !fix) row.onDutyLate = true
@@ -394,6 +401,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       s.worked += row.worked
       s.absent += row.absent
       s.policyAbsent += row.policyAbsent
+      s.policyAbsentPartial += row.policyAbsentPartial
       s.late += row.late
       s.early += row.early
       if (row.late) {

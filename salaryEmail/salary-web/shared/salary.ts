@@ -97,6 +97,8 @@ export interface AttendanceSlice {
   leaveDetails?: PayrollLeaveDetail[]
   pending: number
   policyAbsent?: number
+  /** 旷工半天但当天仍有出勤的分钟数，按天/按日薪折算时单独扣款 */
+  policyAbsentPartial?: number
 }
 
 export interface PayrollAdjustment {
@@ -302,8 +304,14 @@ export function calculateRow(input: {
       : profile.method === 'daily'
         ? Math.round(profile.baseCents / 480)
         : Math.round(profile.baseCents / (attendance.expected * 480))
+  // 按工时/时薪折算已从实到工时中扣掉全部旷工分钟，按天/日薪折算只扣掉全天旷工的天数；
+  // 仅把未被折算覆盖的旷工分钟交给「旷工扣款」，避免同一时段重复扣减。
+  const uncoveredPolicyAbsent =
+    profile.method === 'fixed' ? policyAbsent
+      : profile.method === 'days' || profile.method === 'daily' ? Math.max(0, attendance.policyAbsentPartial ?? 0)
+        : 0
   for (const penalty of calculateAttendancePenalties(
-    { ...attendance, absent: policyAbsent, minuteRateCents },
+    { ...attendance, absent: uncoveredPolicyAbsent, minuteRateCents },
     penaltyRules,
   )) {
     deduction.push({ key: penalty.key, cents: penalty.cents, note: penalty.note })
