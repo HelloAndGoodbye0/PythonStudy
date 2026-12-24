@@ -111,6 +111,7 @@ export type Preview = {
 export type View = {
   hasRoster: boolean
   rosterChanged: boolean
+  pendingLeaveSync: number
   period: Period
   analysis: Analysis
   mapping?: Record<string, string>
@@ -125,7 +126,7 @@ export function dates(month: string) {
 export function minutes(t: string) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? +t.slice(0, 2) * 60 + +t.slice(3) : NaN
 }
-export function workday(p: Period, date: string) {
+export function workday(p: Pick<Period, 'rules' | 'calendar'>, date: string) {
   return p.calendar[date] ?? p.rules.weekdays.includes(new Date(date + 'T00:00:00Z').getUTCDay())
 }
 export function employed(c: Person, d: string) {
@@ -144,6 +145,29 @@ function cut(ranges: Range[], a: number, b: number): Range[] {
     x >= b || y <= a ? [[x, y]] : [...(x < a ? [[x, a] as Range] : []), ...(y > b ? [[b, y] as Range] : [])],
   )
 }
+function remainingShift(shift: Range[], approved: LeaveRecord[]) {
+  return approved.reduce<Range[]>((ranges, leave) => {
+    if (leave.timeRange) return cut(ranges, ...leave.timeRange)
+    if (leave.halves?.am) ranges = cut(ranges, ...shift[0])
+    if (leave.halves?.pm) ranges = cut(ranges, ...shift[1])
+    return ranges
+  }, shift)
+}
+export function exceedsRemainingShift(fix: Resolution, requiredMinutes: number) {
+  return fix.kind === '自定义核对' && (
+    (fix.worked ?? 0) + (fix.absent ?? 0) > requiredMinutes ||
+    (fix.late ?? 0) > requiredMinutes || (fix.early ?? 0) > requiredMinutes
+  )
+}
+export function hasOverlappingLeaveResolution(period: Period) {
+  const included = new Set(period.snapshot?.summary.map(row => row.id))
+  const shift = windows(period.rules)
+  return period.resolutions.some(fix => {
+    if (fix.kind !== '自定义核对' || !included.has(fix.person)) return false
+    const approved = (period.approvedLeaves ?? []).filter(row => row.person === fix.person && row.date === fix.date)
+    return approved.length > 0 && exceedsRemainingShift(fix, length(remainingShift(shift, approved)))
+  })
+}
 export type Daily = {
   person: string
   date: string
@@ -154,6 +178,7 @@ export type Daily = {
   late: number
   onDutyLate?: boolean
   approvedLeave?: string[]
+  requiredMinutes?: number
   early: number
   missedCount: number
   makeupCount: number
@@ -249,12 +274,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       }
       if (work) s.expected++
       const approved = approvedByDay.get(key) ?? []
-      const required = work ? approved.reduce<Range[]>((ranges, leave) => {
-        if (leave.timeRange) return cut(ranges, ...leave.timeRange)
-        if (leave.halves?.am) ranges = cut(ranges, ...shift[0])
-        if (leave.halves?.pm) ranges = cut(ranges, ...shift[1])
-        return ranges
-      }, shift) : []
+      const required = work ? remainingShift(shift, approved) : []
       if (approved.length) row.approvedLeave = approved.map(leave => {
         if (leave.timeRange) {
           const [from, to] = leave.timeRange.map(n =>
@@ -268,6 +288,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       const flags: string[] = []
       let onDutyLate = false
       const need = length(required)
+      row.requiredMinutes = need
       const clocks = times.map((t) => minutes(t.slice(0, 5)))
       if (!need) {
         if (times.length && !approved.length) flags.push('休息日打卡')
@@ -334,7 +355,10 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
         if (!row.worked && !row.policyAbsent && !flags.includes('缺卡')) flags.push('未覆盖班次')
       }
       const ongoing = date === today && nowMinutes < shift[1][1]
-      const fix = resolved.get(key)
+      const resolution = resolved.get(key)
+      const needsReview = approved.length > 0 && !!resolution && exceedsRemainingShift(resolution, need)
+      const fix = needsReview ? undefined : resolution
+      if (needsReview) flags.unshift('请假变更，需重新核对')
       if (fix?.kind === '确认出勤') {
         row.worked = need
         row.absent = row.policyAbsent = 0

@@ -36,7 +36,7 @@ export type LeaveList = {
   hasApprovalAccess: boolean
   isBackupApprover: boolean
   annualQuota: AnnualQuotaSummary | null
-  requests: (LeaveRequest & { canReview: boolean; lockedMonths: string[] })[]
+  requests: (LeaveRequest & { canReview: boolean; lockedMonths: string[]; effectiveMinutes?: number })[]
   historical: (LeaveRecord & { name: string })[]
 }
 
@@ -45,32 +45,34 @@ export function leaveBoundary(request: LeaveRequest, side: 'start' | 'end', rule
   return request.endTime ?? (request.endHalf === 'am' ? rules.lunch : rules.end)
 }
 
-export function approvedLeaveRows(period: Period, requests: LeaveRequest[]): LeaveRecord[] {
-  return requests.flatMap(request => {
-    if (request.status !== 'approved' && request.status !== 'cancel_pending') return []
-    const person = period.people.find(person => person.id === request.employeeId)
-    if (!person) return []
-    return dates(period.month).flatMap<LeaveRecord>(date => {
-      if (date < request.from || date > request.to || !workday(period, date) || !employed(person, date)) return []
-      const rules = period.rules
-      if (request.startTime && request.endTime) {
-        const start = date === request.from ? minutes(request.startTime) : minutes(rules.start)
-        const end = date === request.to ? minutes(request.endTime) : minutes(rules.end)
-        const windows = [[minutes(rules.start), minutes(rules.lunch)], [minutes(rules.resume), minutes(rules.end)]]
-        const covered = windows.reduce((total, [a, b]) => total + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0)
-        if (!covered) return []
-        const timeRange: [number, number] = [Math.max(start, windows[0][0]), Math.min(end, windows[1][1])]
-        return [{ id: request.id + ':' + date, person: person.id, date, type: request.type, hours: covered / 60, reason: '', timeRange }]
-      }
-      const halves = {
-        am: date !== request.from || request.startHalf === 'am',
-        pm: date !== request.to || request.endHalf === 'pm',
-      }
-      const hours = ((halves.am ? minutes(rules.lunch) - minutes(rules.start) : 0) +
-        (halves.pm ? minutes(rules.end) - minutes(rules.resume) : 0)) / 60
-      return [{ id: request.id + ':' + date, person: person.id, date, type: request.type, hours, reason: '', halves }]
-    })
+export function leaveRowsForMonth(period: Pick<Period, 'month' | 'rules' | 'calendar' | 'people'>, request: LeaveRequest): LeaveRecord[] {
+  const person = period.people.find(person => person.id === request.employeeId)
+  if (!person) return []
+  return dates(period.month).flatMap<LeaveRecord>(date => {
+    if (date < request.from || date > request.to || !workday(period, date) || !employed(person, date)) return []
+    const rules = period.rules
+    if (request.startTime && request.endTime) {
+      const start = date === request.from ? minutes(request.startTime) : minutes(rules.start)
+      const end = date === request.to ? minutes(request.endTime) : minutes(rules.end)
+      const windows = [[minutes(rules.start), minutes(rules.lunch)], [minutes(rules.resume), minutes(rules.end)]]
+      const covered = windows.reduce((total, [a, b]) => total + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0)
+      if (!covered) return []
+      const timeRange: [number, number] = [Math.max(start, windows[0][0]), Math.min(end, windows[1][1])]
+      return [{ id: request.id + ':' + date, person: person.id, date, type: request.type, hours: covered / 60, reason: '', timeRange }]
+    }
+    const halves = {
+      am: date !== request.from || request.startHalf === 'am',
+      pm: date !== request.to || request.endHalf === 'pm',
+    }
+    const hours = ((halves.am ? minutes(rules.lunch) - minutes(rules.start) : 0) +
+      (halves.pm ? minutes(rules.end) - minutes(rules.resume) : 0)) / 60
+    return [{ id: request.id + ':' + date, person: person.id, date, type: request.type, hours, reason: '', halves }]
   })
+}
+
+export function approvedLeaveRows(period: Period, requests: LeaveRequest[]): LeaveRecord[] {
+  return requests.filter(request => request.status === 'approved' || request.status === 'cancel_pending')
+    .flatMap(request => leaveRowsForMonth(period, request))
 }
 
 // 按锁定快照中的员工范围比较请假，返回需要同步的申请 ID。

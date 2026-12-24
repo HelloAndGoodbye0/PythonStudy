@@ -14,7 +14,7 @@ import {
 } from '../../shared/attendance'
 import { defaultPenaltyRules, normalizePenaltyRules, type PenaltyRules } from '../../shared/attendancePenalty'
 import { clock, punchKey, readAttendance, workbook } from './attendanceFiles'
-import { approvedLeaveRows } from '../../shared/leave'
+import { approvedLeaveRows, changedLockedLeaveRequests } from '../../shared/leave'
 import { store } from './store'
 
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
@@ -118,6 +118,7 @@ function view(raw: Period) {
   return {
     hasRoster: raw.people.length > 0,
     rosterChanged,
+    pendingLeaveSync: raw.locked ? changedLockedLeaveRequests(raw, store.leaveRequests()).size : 0,
     period: {
       ...p,
       snapshot: undefined,
@@ -143,7 +144,7 @@ function fingerprint(p: Period) {
     month: p.month,
     rules: { ...rules, weekdays: [...rules.weekdays].sort() },
     calendar: dates(p.month).map(day => workday(p, day)),
-    daily: sorted(snapshot.daily.map(({ onDutyLate, ...row }) => row)),
+    daily: sorted(snapshot.daily.map(({ onDutyLate, requiredMinutes, ...row }) => row)),
     summary: sorted(snapshot.summary),
     leaves: sorted(scope.leaves.map(l => [l.person, l.date, l.hours, l.type])),
     resolutions: sorted(scope.resolutions.map(r => [r.person, r.date, r.kind, r.worked, r.late, r.early, r.absent])),
@@ -288,17 +289,17 @@ function change(p: Period, b: any): string {
     const fix: Resolution = { person: person.id, date: d, kind: b.kind }
     let detail = ''
     if (b.kind === '自定义核对') {
-      const standard = minutes(p.rules.lunch) - minutes(p.rules.start) + minutes(p.rules.end) - minutes(p.rules.resume)
+      const remaining = row.requiredMinutes ?? 0
       const names = { worked: '出勤', late: '迟到', early: '早退', absent: '缺勤' } as const
       const values = {} as Record<keyof typeof names, number>
       for (const key of Object.keys(names) as (keyof typeof names)[]) {
         const value = b[key]
-        ensure(Number.isInteger(value) && value >= 0 && value <= standard,
-          '自定义核对的' + names[key] + '分钟须为 0 到 ' + standard + ' 之间的整数')
+        ensure(Number.isInteger(value) && value >= 0 && value <= remaining,
+          '自定义核对的' + names[key] + '分钟须为 0 到 ' + remaining + ' 之间的整数')
         values[key] = value
       }
-      ensure(values.worked + values.absent <= standard,
-        '自定义出勤与缺勤分钟之和不能超过日标准工时 ' + standard + ' 分钟')
+      ensure(values.worked + values.absent <= remaining,
+        '自定义出勤与缺勤分钟之和不能超过当天剩余应出勤 ' + remaining + ' 分钟')
       Object.assign(fix, values)
       detail = ` 出勤 ${values.worked} / 迟到 ${values.late} / 早退 ${values.early} / 缺勤 ${values.absent} 分`
     }

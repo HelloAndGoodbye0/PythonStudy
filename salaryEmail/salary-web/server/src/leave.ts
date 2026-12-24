@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Express, Response } from 'express'
-import { approvedLeaveRows, changedLockedLeaveRequests, leaveBoundary, leaveTypes, type LeaveRequest } from '../../shared/leave'
+import { approvedLeaveRows, changedLockedLeaveRequests, leaveBoundary, leaveRowsForMonth, leaveTypes, type LeaveRequest } from '../../shared/leave'
 import { dates, defaults, minutes, workday, type Period } from '../../shared/attendance'
+import type { Contact } from '../../shared/types'
 import {
   annualLeaveUsedMinutes, defaultLeaveQuotaConfig, quotaDaysFor, quotaMinutesFor,
   validateLeaveQuotaConfig, type LeaveQuotaConfig,
@@ -50,6 +51,41 @@ function describeActor(res: Response) {
 function validDate(value: unknown): value is string {
   return typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value) && dates(value.slice(0, 7)).includes(value)
 }
+
+function leaveInterval(input: Record<string, unknown>): Pick<LeaveRequest, 'from' | 'to' | 'startTime' | 'endTime' | 'startHalf' | 'endHalf'> {
+  const { from, to, startTime, endTime, startHalf, endHalf } = input
+  ensure(validDate(from) && validDate(to) && from <= to, '请选择有效的请假日期')
+  ensure(Date.parse(to) - Date.parse(from) <= 365 * 86400000, '一次申请最多可跨 366 天')
+  if (startTime !== undefined || endTime !== undefined) {
+    ensure(typeof startTime === 'string' && Number.isFinite(minutes(startTime)) &&
+      typeof endTime === 'string' && Number.isFinite(minutes(endTime)), '请选择有效的开始和结束时间')
+    ensure(from !== to || startTime < endTime, '结束时间必须晚于开始时间')
+    return { from, to, startTime, endTime }
+  }
+  ensure((startHalf === 'am' || startHalf === 'pm') && (endHalf === 'am' || endHalf === 'pm') &&
+    !(from === to && startHalf === 'pm' && endHalf === 'am'), '请选择有效的请假时段')
+  return { from, to, startHalf, endHalf }
+}
+
+function effectiveLeaveMinutes(request: LeaveRequest, person: Contact, periods: Map<string, Period>) {
+  const month = new Date(request.from.slice(0, 7) + '-01T00:00:00Z')
+  let total = 0
+  while (month.toISOString().slice(0, 7) <= request.to.slice(0, 7)) {
+    const key = month.toISOString().slice(0, 7)
+    const period = periods.get(key)
+    const rosterPerson = period?.people.find(row => row.id === person.id) ?? person
+    const schedule = { month: key, rules: period?.rules ?? defaults, calendar: period?.calendar ?? {}, people: [rosterPerson] }
+    total += leaveRowsForMonth(schedule, request).reduce((sum, row) => sum + Math.round(row.hours * 60), 0)
+    month.setUTCMonth(month.getUTCMonth() + 1)
+  }
+  return total
+}
+
+function attendanceByMonth() {
+  return new Map(store.allAttendance().map(period => [period.month, period]))
+}
+
+const noEffectiveLeave = '所选时段没有可计入考勤的工作时间，请核对日期和班次'
 
 function conflicting(candidate: LeaveRequest, all: LeaveRequest[]) {
   const start = (r: LeaveRequest) => r.from + leaveBoundary(r, 'start', store.attendance(r.from.slice(0, 7))?.rules ?? defaults)
@@ -219,46 +255,54 @@ export function registerLeave(app: Express) {
     const changedByMonth = periods.map(period => ({
       month: period.month, changed: changedLockedLeaveRequests(period, allRequests),
     }))
+    const schedules = attendanceByMonth()
+    const people = new Map(store.contacts.map(person => [person.id, person]))
     res.json({
       hasApprovalAccess: hasApprovalAccess(res),
       isBackupApprover: isBackupApprover(res),
       annualQuota: res.locals.employeeId
         ? quotaSummary(res.locals.employeeId, new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4), leaveQuotaConfig())
         : null,
-      requests: requests.map(r => ({
-        ...r,
-        canReview: canReview(res, r),
-        lockedMonths: changedByMonth.filter(row => row.changed.has(r.id)).map(row => row.month),
-      })),
+      requests: requests.map(r => {
+        const person = people.get(r.employeeId)
+        return {
+          ...r,
+          canReview: canReview(res, r),
+          lockedMonths: changedByMonth.filter(row => row.changed.has(r.id)).map(row => row.month),
+          effectiveMinutes: r.status === 'pending' && person ? effectiveLeaveMinutes(r, person, schedules) : undefined,
+        }
+      }),
       historical: manager(res) ? periods.flatMap(p => (p.leaves ?? []).map(row => ({
         ...row, name: p.people.find(person => person.id === row.person)?.name || row.person,
       }))) : [],
     })
   })
 
+  app.get('/api/leave/duration', (req, res) => {
+    const person = store.contacts.find(c => c.active && c.id === res.locals.employeeId)
+    ensure(person?.department, '请使用有所属部门的员工账号填写请假')
+    const interval = leaveInterval(req.query)
+    const request: LeaveRequest = {
+      ...interval, id: '', employeeId: person.id, name: person.name, department: person.department,
+      type: '', reason: '', status: 'pending', history: [],
+    }
+    res.json({ minutes: effectiveLeaveMinutes(request, person, attendanceByMonth()) })
+  })
+
   app.post('/api/leave/requests', (req, res) => {
     const person = store.contacts.find(c => c.active && c.id === res.locals.employeeId)
     ensure(person && person.department, '请使用有所属部门的员工账号提交')
-    const { from, to, startTime, endTime, startHalf, endHalf, type } = req.body ?? {}
+    const { type } = req.body ?? {}
     const reason = String(req.body?.reason ?? '').trim()
-    ensure(validDate(from) && validDate(to) && from <= to, '请选择有效的请假日期')
-    ensure(Date.parse(to) - Date.parse(from) <= 365 * 86400000, '一次申请最多可跨 366 天')
-    const exactTime = startTime !== undefined || endTime !== undefined
-    if (exactTime) {
-      ensure(typeof startTime === 'string' && Number.isFinite(minutes(startTime)) &&
-        typeof endTime === 'string' && Number.isFinite(minutes(endTime)), '请选择有效的开始和结束时间')
-      ensure(from !== to || startTime < endTime, '结束时间必须晚于开始时间')
-    } else {
-      ensure((startHalf === 'am' || startHalf === 'pm') && (endHalf === 'am' || endHalf === 'pm') &&
-        !(from === to && startHalf === 'pm' && endHalf === 'am'), '请选择有效的请假时段')
-    }
+    const interval = leaveInterval(req.body ?? {})
     ensure(leaveTypes.includes(type), '请选择假别')
     ensure(reason.length <= 400, '请假事由最多 400 字')
     const request: LeaveRequest = {
       id: randomUUID(), employeeId: person.id, name: person.name, department: person.department,
-      type, from, to, ...(exactTime ? { startTime, endTime } : { startHalf, endHalf }), reason, status: 'pending',
+      ...interval, type, reason, status: 'pending',
       history: [{ at: new Date().toISOString(), actor: describeActor(res), action: '提交请假', note: '' }],
     }
+    ensure(effectiveLeaveMinutes(request, person, attendanceByMonth()) > 0, noEffectiveLeave)
     ensure(!conflicting(request, store.leaveRequests()), '该时段已存在请假申请')
     checkAnnualQuota(request, person.hireDate)
     store.saveLeaveRequest(request)
@@ -288,6 +332,7 @@ export function registerLeave(app: Express) {
       if (action === 'approve' && !cancellation) {
         const person = store.contacts.find(c => c.id === request.employeeId && c.active)
         ensure(person, '员工已停用或删除')
+        ensure(effectiveLeaveMinutes(request, person, attendanceByMonth()) > 0, noEffectiveLeave)
         checkAnnualQuota(request, person.hireDate)
         ensure(!conflicting(request, store.leaveRequests()), '该时段已存在其他申请')
       }

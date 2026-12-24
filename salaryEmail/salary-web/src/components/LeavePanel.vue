@@ -25,6 +25,36 @@ const invalidTime = computed(() => {
   const { from, to, startTime, endTime } = application.value
   return timeSelected.value && from + startTime >= to + endTime
 })
+const durationUrl = computed(() => {
+  if (!timeSelected.value || invalidTime.value) return ''
+  const { from, to, startTime, endTime } = application.value
+  return '/api/leave/duration?' + new URLSearchParams({ from, to, startTime, endTime })
+})
+const effectiveMinutes = ref<number>()
+const checkingDuration = ref(false)
+watch(durationUrl, (url, _, onCleanup) => {
+  effectiveMinutes.value = undefined
+  checkingDuration.value = !!url
+  if (!url) return
+  const controller = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const result = await req<{ minutes: number }>(url, { signal: controller.signal })
+      if (!controller.signal.aborted) effectiveMinutes.value = result.minutes
+    } catch {
+      // 提交时仍由服务端按最新班次校验，并显示具体错误。
+    } finally {
+      if (!controller.signal.aborted) checkingDuration.value = false
+    }
+  }, 250)
+  onCleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+})
+function durationLabel(value: number) {
+  return '计入考勤 ' + Math.floor(value / 60) + ' 小时' + (value % 60 ? ' ' + value % 60 + ' 分钟' : '')
+}
 function requestTime(request: Pick<LeaveRequest,'from'|'to'|'startTime'|'endTime'|'startHalf'|'endHalf'>) {
   const start = request.startTime ?? (request.startHalf === 'pm' ? '下午' : '上午')
   const end = request.endTime ?? (request.endHalf === 'am' ? '上午' : '下午')
@@ -82,7 +112,7 @@ async function post(path: string, body: object, feedback: string, after?: () => 
   finally { busy.value = false }
 }
 function submit() {
-  if (invalidTime.value || !timeSelected.value) return
+  if (invalidTime.value || !timeSelected.value || effectiveMinutes.value === 0) return
   return post('/api/leave/requests', application.value, '申请已提交', () => {
     form.value.reason = ''
     start.value = { hour: '', minute: '00' }
@@ -162,11 +192,15 @@ function updateRequest() {
           <p id="leave-time-hint" :class="invalidTime?'alerts':'muted mini'" aria-live="polite">
             {{invalidTime?'结束日期和时间必须晚于开始日期和时间。':'时间采用 24 小时制，考勤按所选时段与实际班次的重叠时间计算。'}}
           </p>
+          <p v-if="checkingDuration || effectiveMinutes !== undefined" :class="effectiveMinutes===0?'alerts':'mini muted'" role="status">
+            {{ checkingDuration ? '正在核对班次…' : effectiveMinutes === 0
+              ? '所选时段没有可计入考勤的工作时间，请核对日期和班次。' : durationLabel(effectiveMinutes!) }}
+          </p>
           <label class="field">请假事由（选填）<textarea v-model.trim="form.reason" rows="3" maxlength="400"
             placeholder="简要说明请假原因"/></label>
           <div class="application-actions">
             <span v-if="timeSelected && !invalidTime" class="mini muted">{{requestTime(application)}}</span>
-            <button class="btn primary" :disabled="busy||invalidTime">提交申请</button>
+            <button class="btn primary" :disabled="busy||invalidTime||checkingDuration||effectiveMinutes===0">提交申请</button>
           </div>
         </form>
         <template v-else>
@@ -180,6 +214,9 @@ function updateRequest() {
             <span class="spacer"/>
             <span class="badge" :class="r.status==='approved'?'success':r.status.endsWith('pending')?'warn':''">{{ statuses[r.status] }}</span>
           </div>
+          <p v-if="r.effectiveMinutes !== undefined" :class="r.effectiveMinutes===0?'alerts':'mini muted'">
+            {{ r.effectiveMinutes === 0 ? '按当前班次无有效请假工时。请驳回申请并提醒员工重新选择时段。' : durationLabel(r.effectiveMinutes) }}
+          </p>
           <p v-if="r.reason" class="note">{{ r.reason }}</p>
           <div v-if="r.lockedMonths.length" class="alerts sync-months">
             <strong>待同步考勤</strong>
@@ -195,7 +232,7 @@ function updateRequest() {
           </details>
           <div class="toolbar" v-if="decision?.id!==r.id">
             <template v-if="r.canReview && ['pending','cancel_pending'].includes(r.status)">
-              <button class="btn primary" :disabled="busy" @click="decision={id:r.id,action:'approve',label:r.status==='pending'?'批准请假':'同意撤销',note:''}">{{r.status==='pending'?'批准请假':'同意撤销'}}</button>
+              <button class="btn primary" :disabled="busy || r.effectiveMinutes===0" @click="decision={id:r.id,action:'approve',label:r.status==='pending'?'批准请假':'同意撤销',note:''}">{{r.status==='pending'?'批准请假':'同意撤销'}}</button>
               <button class="btn" :disabled="busy" @click="decision={id:r.id,action:'reject',label:'驳回',note:''}">驳回</button>
             </template>
             <button v-if="r.employeeId===employeeId && r.status==='pending'" class="btn" :disabled="busy" @click="decision={id:r.id,action:'withdraw',label:'撤回申请',note:''}">撤回申请</button>

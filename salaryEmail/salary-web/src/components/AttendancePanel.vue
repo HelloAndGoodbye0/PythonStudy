@@ -278,6 +278,7 @@ const editable = computed(() => !props.readonly && !p.value?.locked)
 const validPunches = computed(() => p.value?.punches.filter((v) => !v.voidReason).length || 0)
 const zeroDays = computed(() => a.value?.summary.filter((s) => !s.expected).length || 0)
 const statusText = computed(() => {
+  if (state.value?.pendingLeaveSync) return '请假待同步'
   if (p.value?.locked) return '已锁定'
   if (!p.value?.people.length) return '待导入'
   if (a.value?.pending) return '待核对'
@@ -285,6 +286,10 @@ const statusText = computed(() => {
   return month.value >= now.toISOString().slice(0, 7) ? '待月结' : '可锁定'
 })
 const guidance = computed(() => {
+  const pending = state.value?.pendingLeaveSync
+  if (pending) return `有 ${pending} 条请假变更待同步。${props.readonly
+    ? '请联系人事或管理员解锁、核对并重新锁定考勤。'
+    : '请解锁月份，核对更新后的考勤并重新锁定，再重新算薪。'}`
   if (p.value?.locked)
     return (
       '版本 V' +
@@ -300,6 +305,9 @@ const guidance = computed(() => {
   if (statusText.value === '待月结') return '暂无待核对异常，月份结束后才能锁定。'
   return '异常已处理完毕，请核对当月名单和汇总后锁定。'
 })
+const remainingMinutes = computed(() => selected.value?.requiredMinutes ?? standardMinutes.value)
+const customOverLimit = computed(() => action.value === 'resolve' && form.value.kind === '自定义核对' &&
+  Number(form.value.worked) + Number(form.value.absent) > remainingMinutes.value)
 </script>
 <template>
   <section class="attendance">
@@ -326,20 +334,21 @@ const guidance = computed(() => {
             "
           />
         </label>
-        <span v-if="p" class="badge" :class="p.locked ? 'success' : 'warn'">{{ statusText }}</span>
+        <span v-if="p" class="badge" :class="p.locked && !state?.pendingLeaveSync ? 'success' : 'warn'">{{ statusText }}</span>
         <span v-if="readonly" class="muted">只读</span>
         <span class="spacer" />
         <button class="text-btn" :disabled="busy" @click="load">
           <Icon name="refresh" :size="15" />刷新
         </button>
         <template v-if="p && a">
-          <button v-if="canPay && p.locked" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往薪资管理 →</button>
+          <button v-if="canPay && p.locked && !state?.pendingLeaveSync" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往薪资管理 →</button>
           <a v-if="p.people.length" class="btn sm" :href="url + '/export'">{{
             p.locked ? '导出 Excel' : '导出草稿'
           }}</a>
           <button
             v-if="!readonly && p.locked"
             class="btn sm unlock"
+            :class="{ primary: state?.pendingLeaveSync }"
             :disabled="busy"
             @click="open('unlock', '解锁本月考勤')"
           >
@@ -371,7 +380,7 @@ const guidance = computed(() => {
       <template v-if="p">
         <div class="month-summary">
           <strong v-if="p.people.length">{{ p.people.length }} 人 · {{ validPunches }} 条有效打卡</strong>
-          <span>{{ guidance }}</span>
+          <span :class="{ alerts: state?.pendingLeaveSync }" aria-live="polite">{{ guidance }}</span>
         </div>
         <div v-if="p.importFile || p.punches.length" class="current-file" role="status">
           <span>当前导入文件</span>
@@ -726,8 +735,8 @@ const guidance = computed(() => {
                 </select></label
               >
               <div class="kind-help wide">
-                <small v-if="selected.work"><b>确认出勤：</b>按整段班次计入工时，清除迟到早退。</small>
-                <small v-if="selected.work"><b>确认缺勤：</b>按缺勤处理，工时为 0。</small>
+                <small v-if="selected.work"><b>确认出勤：</b>按剩余应出勤时间计入工时，清除迟到早退。</small>
+                <small v-if="selected.work"><b>确认缺勤：</b>将剩余应出勤时间计为缺勤，工时为 0。</small>
                 <small v-if="selected.work"><b>自定义核对：</b>按填写的分钟数覆盖当天核算，适用于部分请假、外勤等混合异常。</small>
                 <small
                   v-if="!selected.work || (selected.worked && !selected.status.includes('缺卡'))"
@@ -736,12 +745,14 @@ const guidance = computed(() => {
               </div>
               <template v-if="form.kind === '自定义核对' && selected.work">
                 <div class="wide custom-grid">
-                  <label>实际出勤（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.worked" /></label>
-                  <label>迟到（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.late" /></label>
-                  <label>早退（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.early" /></label>
-                  <label>缺勤（分钟）<input type="number" min="0" :max="standardMinutes" v-model.number="form.absent" /></label>
+                  <label>实际出勤（分钟）<input type="number" min="0" :max="remainingMinutes" required v-model.number="form.worked" /></label>
+                  <label>迟到（分钟）<input type="number" min="0" :max="remainingMinutes" required v-model.number="form.late" /></label>
+                  <label>早退（分钟）<input type="number" min="0" :max="remainingMinutes" required v-model.number="form.early" /></label>
+                  <label>缺勤（分钟）<input type="number" min="0" :max="remainingMinutes" required v-model.number="form.absent" /></label>
                 </div>
-                <small class="wide">按填写值覆盖当天核算；出勤与缺勤之和不超过 {{ standardMinutes }} 分钟，缺勤按「缺勤扣薪」处理，迟到与早退按考勤扣款规则计算，已批准请假仍单独计薪。</small>
+                <small class="wide" :class="{ alerts: customOverLimit }" aria-live="polite">
+                  {{ selected.approvedLeave?.length ? '扣除已批准的请假后，' : '' }}当天剩余应出勤 {{ remainingMinutes }} 分钟。出勤与缺勤之和不得超过此上限。
+                </small>
               </template>
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
@@ -758,8 +769,8 @@ const guidance = computed(() => {
             >
               取消
             </button>
-            <button class="btn" :class="{primary:action!=='resolve'||page!==3||daily.length<=1}" :disabled="busy || !!existingMakeup || !!quotaExhausted || wrongMakeupType">确认{{ heading }}</button>
-            <button v-if="page===3 && action==='resolve' && daily.length>1" class="btn primary" value="next" :disabled="busy">保存并核对下一条（剩 {{ daily.length-1 }} 条）</button>
+            <button class="btn" :class="{primary:action!=='resolve'||page!==3||daily.length<=1}" :disabled="busy || !!existingMakeup || !!quotaExhausted || wrongMakeupType || customOverLimit">确认{{ heading }}</button>
+            <button v-if="page===3 && action==='resolve' && daily.length>1" class="btn primary" value="next" :disabled="busy || customOverLimit">保存并核对下一条（剩 {{ daily.length-1 }} 条）</button>
           </div>
         </form>
       </dialog>

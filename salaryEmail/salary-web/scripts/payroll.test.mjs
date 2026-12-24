@@ -839,6 +839,7 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   p.snapshot=analyze(p,'2025-10-01')
   store.saveAttendance(month,p)
   await call('payroll/profiles',{employeeId:person.id,effectiveFrom:month,base:'6600',method:'fixed',fullAttendance:'200'})
+  assert.match((await call('payroll/generate',{month},400)).error,/请假计薪规则/)
   const endpoint='payroll/leave-pay'
   const rules=leaveTypes.map(type=>({type,mode:type==='事假'?'ratio':'paid',percent:50,affectsFullAttendance:type==='事假'}))
   await call(endpoint,{rules:rules.slice(1)},400)

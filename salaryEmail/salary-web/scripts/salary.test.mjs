@@ -870,6 +870,12 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   await call('payroll/runs', undefined, 403)
   await call('contacts/' + employee.id + '/login', undefined, 403)
   const application = { from:'2025-01-02', to:'2025-01-03', startTime:'09:00', endTime:'12:00', type:'事假' }
+  const weekend = { ...application, from:'2025-01-04', to:'2025-01-04' }
+  assert.equal((await call('leave/duration?' + new URLSearchParams(weekend))).minutes, 0)
+  assert.match((await call('leave/requests', weekend, 400)).error, /没有可计入考勤的工作时间/)
+  const lunch = { ...application, to:application.from, startTime:'12:00', endTime:'13:00' }
+  assert.match((await call('leave/requests', lunch, 400)).error, /没有可计入考勤的工作时间/)
+  assert.equal((await call('leave/duration?' + new URLSearchParams(application))).minutes, 660)
   await call('leave/requests',{ ...application, to:application.from, endTime:'08:59' },400)
   await call('leave/requests', application, 201)
   await call('leave/requests', application, 400)
@@ -887,6 +893,12 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   assert.equal(reviewerList.hasApprovalAccess, true)
   assert.equal(reviewerList.isBackupApprover, false)
   assert.equal(reviewerList.requests[0].canReview, true)
+  assert.equal(reviewerList.requests[0].effectiveMinutes, 660)
+  const originalPeriod = store.attendance(month)
+  store.saveAttendance(month, { ...originalPeriod, calendar:{ '2025-01-02':false, '2025-01-03':false } })
+  assert.equal((await call('leave/requests')).requests[0].effectiveMinutes, 0)
+  assert.match((await call(change, { action:'approve' },400)).error, /没有可计入考勤的工作时间/)
+  store.saveAttendance(month, originalPeriod)
   await call(change, { action:'approve' })
   cookie = adminCookie
   const attendance = 'attendance/' + month
@@ -917,7 +929,9 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   cookie = adminCookie
   assert.equal((await call(attendance)).analysis.daily[1].status, '已请假')
   view = await call(attendance)
+  assert.equal(view.pendingLeaveSync, 1)
   view = await call(attendance, { action:'unlock', version:view.period.version })
+  assert.equal(view.pendingLeaveSync, 0)
   assert.equal(view.analysis.daily[1].status, '无打卡')
   await call('contacts/' + reviewer.id + '/login', { username: 'SELF.002' }, 400)
   const directoryAfter = await call('contacts')
@@ -973,6 +987,12 @@ test('精确请假时间按工作时段计算，保留其余工时，并兼容�
   assert.equal(row.worked,330)
   assert.equal(row.pending,false)
   assert.equal(row.status,'已请假')
+  assert.equal(row.requiredMinutes,330)
+  const overLimit = { ...period, resolutions:[{ person:'test', date, kind:'自定义核对', worked:0, absent:480 }] }
+  const flagged = analyze(overLimit,'2025-02-01').daily[2]
+  assert.equal(flagged.pending,true)
+  assert.match(flagged.status,/需重新核对/)
+  assert.equal(flagged.absent,0)
   const legacy = approvedLeaveRows(period,[{ ...request, startHalf:'am', endHalf:'am' }])
   assert.deepEqual(legacy[0].halves,{am:true,pm:false})
   assert.equal(Math.round(legacy[0].hours * 60),180)

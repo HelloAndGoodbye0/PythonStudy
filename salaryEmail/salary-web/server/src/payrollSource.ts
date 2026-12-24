@@ -1,5 +1,5 @@
 import { changedLockedLeaveRequests } from '../../shared/leave'
-import type { Period } from '../../shared/attendance'
+import { hasOverlappingLeaveResolution, type Period } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
 import { store } from './store'
 
@@ -14,9 +14,13 @@ export function sameAttendance(run: PayrollRun, p: Period | undefined) {
 
 export function lockedLeaveIssue(period: Period | undefined) {
   if (!period?.locked || !period.snapshot) return ''
-  return changedLockedLeaveRequests(period, store.leaveRequests()).size
-    ? '存在待同步的请假变更，请解锁并重新锁定考勤后重新算薪'
-    : ''
+  if (changedLockedLeaveRequests(period, store.leaveRequests()).size)
+    return '存在待同步的请假变更，请解锁并重新锁定考勤后重新算薪'
+  if (hasOverlappingLeaveResolution(period))
+    return '请假时长与自定义考勤核对重叠，请解锁考勤并重新核对'
+  if (period.approvedLeaves?.length && !store.globalLeavePayPolicy())
+    return '本月有已批准的请假，请先在薪资管理中设置「请假计薪规则」'
+  return ''
 }
 
 export function leavePayPolicyChanged(run: PayrollRun, period: Period | undefined) {
