@@ -166,13 +166,29 @@ function updateRequest() {
 }
 
 // 加班申请：与请假共用审批人、状态流转与留痕，批准后 1:1 计入调休额度
-const otForm = ref({ date: today, startTime: '18:30', endTime: '', reason: '' })
+const otForm = ref({ from: today, to: today, reason: '' })
+const otStart = ref({ hour: '', minute: '00' })
+const otEnd = ref({ hour: '', minute: '00' })
+watch(() => otForm.value.from, from => { if (from > otForm.value.to) otForm.value.to = from })
+const otApplication = computed(() => ({
+  ...otForm.value,
+  startTime: otStart.value.hour ? otStart.value.hour + ':' + otStart.value.minute : '',
+  endTime: otEnd.value.hour ? otEnd.value.hour + ':' + otEnd.value.minute : '',
+}))
+const otTimeSelected = computed(() => {
+  const { from, to, startTime, endTime } = otApplication.value
+  return !!(from && to && startTime && endTime)
+})
+const otInvalidTime = computed(() => {
+  const { from, to, startTime, endTime } = otApplication.value
+  return otTimeSelected.value && from + startTime >= to + endTime
+})
 const otMinutes = ref<number>()
 const otChecking = ref(false)
 const otDurationUrl = computed(() => {
-  const { date, startTime, endTime } = otForm.value
-  if (!date || !startTime || !endTime) return ''
-  return '/api/overtime/duration?' + new URLSearchParams({ date, startTime, endTime })
+  if (!otTimeSelected.value || otInvalidTime.value) return ''
+  const { from, to, startTime, endTime } = otApplication.value
+  return '/api/overtime/duration?' + new URLSearchParams({ from, to, startTime, endTime })
 })
 watch(otDurationUrl, (url, _, onCleanup) => {
   otMinutes.value = undefined
@@ -198,11 +214,15 @@ const otHint = computed(() => {
   const c = overtime.value.compQuota
   return c ? `当前调休余额 ${c.remainingHours} 小时（已折算 ${c.earnedHours} 小时 · 已用 ${c.usedHours} 小时）` : ''
 })
+function otRequestTime(r: OvertimeRequest) {
+  return requestTime({ from: r.date, to: r.toDate || r.date, startTime: r.startTime, endTime: r.endTime })
+}
 function submitOvertime() {
-  if (!otMinutes.value) return
-  return post('/api/overtime/requests', otForm.value, '加班申请已提交', () => {
+  if (otInvalidTime.value || !otTimeSelected.value || !otMinutes.value) return
+  return post('/api/overtime/requests', otApplication.value, '加班申请已提交', () => {
     otForm.value.reason = ''
-    otForm.value.endTime = ''
+    otStart.value = { hour: '', minute: '00' }
+    otEnd.value = { hour: '', minute: '00' }
     page.value = 'mine'
   })
 }
@@ -356,15 +376,42 @@ function updateOvertime() {
         <div class="time-range">
           <fieldset class="time-group">
             <legend>开始</legend>
-            <label class="field">加班日期<input type="date" required v-model="otForm.date" min="2000-01-01" max="2099-12-31"/></label>
-            <label class="field">开始时间<input type="time" required v-model="otForm.startTime"/></label>
+            <label class="field">开始日期<input type="date" required v-model="otForm.from" min="2000-01-01" max="2099-12-31"/></label>
+            <div class="field">
+              <span>开始时间</span>
+              <div class="clock-picker">
+                <select v-model="otStart.hour" required aria-label="开始小时（24 小时制）">
+                  <option value="" disabled>时</option>
+                  <option v-for="hour in hours" :key="hour" :value="hour">{{ hour }}</option>
+                </select>
+                <span aria-hidden="true">:</span>
+                <select v-model="otStart.minute" aria-label="开始分钟">
+                  <option v-for="minute in minutesList" :key="minute" :value="minute">{{ minute }}</option>
+                </select>
+              </div>
+            </div>
           </fieldset>
           <fieldset class="time-group">
             <legend>结束</legend>
-            <label class="field">结束时间（可跨次日）<input type="time" required v-model="otForm.endTime"/></label>
-            <p class="mini muted">工作日仅计班次结束后时长，休息日计全部时长；单次最多 12 小时。</p>
+            <label class="field">结束日期<input type="date" required v-model="otForm.to" :min="otForm.from" max="2099-12-31"/></label>
+            <div class="field">
+              <span>结束时间</span>
+              <div class="clock-picker">
+                <select v-model="otEnd.hour" required aria-label="结束小时（24 小时制）" :aria-invalid="otInvalidTime" aria-describedby="ot-time-hint">
+                  <option value="" disabled>时</option>
+                  <option v-for="hour in hours" :key="hour" :value="hour">{{ hour }}</option>
+                </select>
+                <span aria-hidden="true">:</span>
+                <select v-model="otEnd.minute" aria-label="结束分钟" :aria-invalid="otInvalidTime" aria-describedby="ot-time-hint">
+                  <option v-for="minute in minutesList" :key="minute" :value="minute">{{ minute }}</option>
+                </select>
+              </div>
+            </div>
           </fieldset>
         </div>
+        <p id="ot-time-hint" :class="otInvalidTime?'alerts':'muted mini'" aria-live="polite">
+          {{ otInvalidTime ? '结束日期和时间必须晚于开始日期和时间。' : '时间采用 24 小时制，可跨次日；工作日仅计班次结束后时长，休息日计全部时长，单次最多 12 小时。' }}
+        </p>
         <p v-if="otChecking || otMinutes !== undefined" :class="otMinutes===0?'alerts':'mini muted'" role="status">
           {{ otChecking ? '正在核对班次…' : otMinutes === 0
             ? '所选时段没有可计入加班的工时，请核对日期和班次。'
@@ -373,8 +420,8 @@ function updateOvertime() {
         <label class="field">加班事由（选填）<textarea v-model.trim="otForm.reason" rows="3" maxlength="400"
           placeholder="简要说明加班原因"/></label>
         <div class="application-actions">
-          <span v-if="otForm.date && otForm.startTime && otForm.endTime" class="mini muted">{{ otForm.date }} {{ otForm.startTime }}–{{ otForm.endTime }}</span>
-          <button class="btn primary" :disabled="busy||otChecking||!otMinutes">提交申请</button>
+          <span v-if="otTimeSelected && !otInvalidTime" class="mini muted">{{ requestTime(otApplication) }}</span>
+          <button class="btn primary" :disabled="busy||otInvalidTime||otChecking||!otMinutes">提交申请</button>
         </div>
       </form>
       <template v-else>
@@ -383,7 +430,7 @@ function updateOvertime() {
           <div class="panel-head">
             <div>
               <h3>{{ r.name }} · 加班 {{ durationLabel(r.minutes) }}</h3>
-              <small>{{ r.department }} · {{ r.date }} {{ r.startTime }}–{{ r.endTime }}</small>
+              <small>{{ r.department }} · {{ otRequestTime(r) }}</small>
             </div>
             <span class="spacer"/>
             <span class="badge" :class="r.status==='approved'?'success':r.status==='pending'?'warn':''">{{ otStatuses[r.status] }}</span>

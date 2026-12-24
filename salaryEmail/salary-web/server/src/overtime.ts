@@ -17,16 +17,25 @@ function validTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(minutes(value))
 }
 
-function computeMinutes(date: string, startTime: string, endTime: string, person: ReturnType<typeof store.contacts.find>) {
+function computeMinutes(
+  date: string, startTime: string, endTime: string,
+  person: ReturnType<typeof store.contacts.find>,
+  toDate = date, strict = false,
+) {
   ensure(person && person.department, '请使用有所属部门的员工账号提交')
-  ensure(validDate(date) && validTime(startTime) && validTime(endTime), '请选择有效的加班日期和时间')
-  return overtimeMinutes(date, startTime, endTime, person, store.attendance(date.slice(0, 7)), defaults)
+  ensure(validDate(date) && validDate(toDate) && toDate >= date &&
+    validTime(startTime) && validTime(endTime), '请选择有效的加班日期和时间')
+  if (strict) ensure(date + startTime < toDate + endTime, '结束日期和时间必须晚于开始日期和时间')
+  return overtimeMinutes(date, startTime, endTime, person, store.attendance(date.slice(0, 7)), defaults, toDate)
 }
 
 export function registerOvertime(app: Express) {
   app.get('/api/overtime/duration', (req, res) => {
     const person = store.contacts.find(c => c.active && c.id === res.locals.employeeId)
-    const value = computeMinutes(String(req.query.date ?? ''), String(req.query.startTime ?? ''), String(req.query.endTime ?? ''), person)
+    const from = String(req.query.from ?? req.query.date ?? '')
+    const to = String(req.query.to ?? from)
+    const value = computeMinutes(from, String(req.query.startTime ?? ''), String(req.query.endTime ?? ''),
+      person, to, req.query.to !== undefined)
     res.json({ minutes: value })
   })
 
@@ -47,18 +56,22 @@ export function registerOvertime(app: Express) {
   app.post('/api/overtime/requests', (req, res) => {
     const person = store.contacts.find(c => c.active && c.id === res.locals.employeeId)
     ensure(person && person.department, '请使用有所属部门的员工账号提交')
-    const { date, startTime, endTime } = req.body ?? {}
+    const from = String(req.body?.from ?? req.body?.date ?? '')
+    const to = String(req.body?.to ?? from)
+    const startTime = req.body?.startTime
+    const endTime = req.body?.endTime
     const reason = String(req.body?.reason ?? '').trim()
     ensure(reason.length <= 400, '加班事由最多 400 字')
-    const value = computeMinutes(date, startTime, endTime, person)
+    const value = computeMinutes(from, startTime, endTime, person, to, req.body?.to !== undefined)
     ensure(value > 0, '所选时段没有可计入加班的工时，请核对日期、班次和起止时间')
     ensure(value <= 720, '单次加班最多 12 小时，请拆分申请')
-    const duplicate = store.overtimeRequests().some(r => r.employeeId === person.id && r.date === date &&
+    const duplicate = store.overtimeRequests().some(r => r.employeeId === person.id && r.date === from &&
       ['pending', 'approved'].includes(r.status))
     ensure(!duplicate, '该日期已存在待审批或已批准的加班申请')
     const request: OvertimeRequest = {
       id: randomUUID(), employeeId: person.id, name: person.name, department: person.department,
-      date, startTime, endTime, minutes: value, reason, status: 'pending',
+      date: from, ...(to !== from ? { toDate: to } : {}),
+      startTime: String(startTime), endTime: String(endTime), minutes: value, reason, status: 'pending',
       history: [{ at: new Date().toISOString(), actor: describeActor(res), action: '提交加班', note: '' }],
     }
     store.saveOvertimeRequest(request)

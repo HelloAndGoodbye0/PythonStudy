@@ -1334,10 +1334,15 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     assert.equal((await call('auth/state')).role, 'employee')
     const duration = (date, startTime, endTime) =>
       call('overtime/duration?' + new URLSearchParams({ date, startTime, endTime }))
+    const rangeDuration = (from, to, startTime, endTime) =>
+      call('overtime/duration?' + new URLSearchParams({ from, to, startTime, endTime }))
     assert.equal((await duration(workdayDate, '18:30', '20:30')).minutes, 120)
     assert.equal((await duration(restdayDate, '10:00', '12:00')).minutes, 120)
     assert.equal((await duration(workdayDate, '22:00', '01:00')).minutes, 180)
     assert.equal((await duration(workdayDate, '14:00', '16:00')).minutes, 0)
+    assert.equal((await rangeDuration(workdayDate, workdayDate, '18:30', '20:30')).minutes, 120)
+    assert.equal((await rangeDuration(workdayDate, month + '-11', '22:00', '01:00')).minutes, 180)
+    await assert.rejects(rangeDuration(workdayDate, workdayDate, '22:00', '01:00'), /结束日期和时间必须晚于开始日期和时间/)
     assert.deepEqual((await call('leave/quota')).comp, {
       earnedMinutes: 0, usedMinutes: 0, remainingMinutes: 0,
       earnedHours: 0, usedHours: 0, remainingHours: 0,
@@ -1373,11 +1378,19 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     assert.equal((await call('overtime/requests')).requests.find(r => r.id === pending.id).status, 'approved')
     cookie = ''
     await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
-    await call('overtime/requests', { ...overtime, date: restdayDate, startTime: '10:00', endTime: '11:30' }, 201)
+    await call('overtime/requests', { from: restdayDate, to: restdayDate, startTime: '10:00', endTime: '11:30' }, 201)
     const [restOvertime] = (await call('overtime/requests')).requests.filter(r => r.date === restdayDate)
     assert.equal(restOvertime.minutes, 90)
+    assert.equal(restOvertime.toDate, undefined)
     await call('overtime/requests/' + restOvertime.id, { action: 'withdraw' })
     assert.equal((await call('overtime/requests')).requests.find(r => r.id === restOvertime.id).status, 'withdrawn')
+    await call('overtime/requests', {
+      from: month + '-12', to: month + '-13', startTime: '22:00', endTime: '01:00', reason: '夜间发版',
+    }, 201)
+    const [crossOvertime] = (await call('overtime/requests')).requests.filter(r => r.date === month + '-12')
+    assert.equal(crossOvertime.minutes, 180)
+    assert.equal(crossOvertime.toDate, month + '-13')
+    await call('overtime/requests/' + crossOvertime.id, { action: 'withdraw' })
   } finally {
     cookie = adminCookie
   }

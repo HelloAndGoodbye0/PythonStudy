@@ -8,6 +8,8 @@ export type OvertimeRequest = {
   name: string
   department: string
   date: string
+  /** 结束日期，跨次日时存在；旧申请无此字段，按结束时间不晚于开始时间视为跨午夜 */
+  toDate?: string
   startTime: string
   endTime: string
   /** 有效加班分钟，按 1:1 折算调休 */
@@ -37,17 +39,20 @@ export type OvertimeList = {
  * 计算有效加班分钟：
  * - 工作日仅统计制度下班时间之后的时长（自动扣除班次内时段）；
  * - 休息日 / 非在职日统计全部时长；
- * - 结束时间不晚于开始时间视为跨午夜，归属加班开始日。
+ * - 传入 toDate 时按开始 / 结束日期计算跨度；旧调用无 toDate 时，结束时间不晚于开始时间视为跨午夜，归属加班开始日。
  */
 export function overtimeMinutes(
   date: string, startTime: string, endTime: string,
   person: Person, period: Period | undefined, defaultRules: Shift,
+  toDate = date,
 ) {
   const start = minutes(startTime)
   const rawEnd = minutes(endTime)
   if (!Number.isFinite(start) || !Number.isFinite(rawEnd)) return 0
-  const end = rawEnd <= start ? rawEnd + 1440 : rawEnd
-  if (end - start > 1440) return 0
+  const dayDiff = Math.round((Date.parse(toDate + 'T00:00:00Z') - Date.parse(date + 'T00:00:00Z')) / 86400000)
+  if (!Number.isFinite(dayDiff) || dayDiff < 0) return 0
+  const end = rawEnd + (dayDiff || (rawEnd <= start ? 1 : 0)) * 1440
+  if (end <= start || end - start > 1440) return 0
   const rules = period?.rules ?? defaultRules
   const isWorkday = workday({ rules, calendar: period?.calendar ?? {} }, date)
   if (!isWorkday || !employed(person, date)) return end - start
