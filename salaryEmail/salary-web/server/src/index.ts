@@ -612,7 +612,11 @@ app.get('/api/schedule', (_req, res) => res.json(scheduleState()))
 
 app.put('/api/schedule', (req, res) => {
   try {
-    if (req.body.enabled !== false) requireApproved(req.body.revision)
+    if (req.body.enabled !== false) {
+      requireApproved(req.body.revision)
+      const { smtpUser, smtpPass, smtpHost } = loadSettings()
+      if (!smtpUser || !smtpPass || !smtpHost) throw Error('请先在邮件设置中配置发件邮箱，再启用预约')
+    }
     res.json(saveSchedule(req.body ?? {}))
   } catch (e: any) {
     res.status(400).json({ error: e?.message ?? String(e) })
@@ -623,6 +627,8 @@ app.post(
   '/api/schedule/run',
   wrap(async (req, res) => {
     requireApproved(req.body.revision)
+    const { smtpUser, smtpPass, smtpHost } = loadSettings()
+    if (!smtpUser || !smtpPass || !smtpHost) throw Error('请先在邮件设置中配置发件邮箱，再发送工资条')
     const result = await runScheduled('手动')
     res.json({ ...scheduleState(), result })
   }),

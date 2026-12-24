@@ -24,12 +24,13 @@ const profiles = ref<SalaryProfile[]>([])
 const contacts = ref<Contact[]>([])
 const months = ref<string[]>([])
 const runs = ref<PayrollRun[]>([])
-const props=defineProps<{initialMonth?:string;target?:string;onlyProfiles?:boolean}>()
+const props=defineProps<{initialMonth?:string;initialRunId?:string;target?:string;onlyProfiles?:boolean}>()
 const page=ref<Page>(props.onlyProfiles||props.target?'profiles':'generate')
 watch(()=>props.onlyProfiles,(value)=>{if(value)page.value='profiles'})
 const month = ref('')
 const run = ref<PayrollRun | null>(null)
 const attendance = ref<AttendanceView | null>(null)
+const leavePayConfigured = ref(false)
 const attendanceLoading = ref(false)
 const attendanceError = ref('')
 let attendanceRequest = 0
@@ -148,9 +149,11 @@ const totals = computed(() => ({
   pending: summary.value.reduce((n, a) => n + a.pending, 0),
 }))
 const pendingLeaveSync = computed(() => attendance.value?.pendingLeaveSync ?? 0)
+const requiresLeavePay = computed(() => !!attendance.value?.period.approvedLeaves?.length && !leavePayConfigured.value)
 const readyToGenerate = computed(() =>
   !!attendance.value?.period.locked && attendance.value.period.month === month.value &&
-  !attendanceLoading.value && !pendingLeaveSync.value && !missingProfiles.value.length && !zeroDays.value.length)
+  !attendanceLoading.value && !pendingLeaveSync.value && !requiresLeavePay.value &&
+  !missingProfiles.value.length && !zeroDays.value.length)
 
 watch([query, department, status], () => (pageNo.value = 1))
 watch(month, () => {
@@ -198,12 +201,14 @@ async function load() {
   busy.value = true
   error.value = message.value = ''
   try {
-    const [p, c, m, r, insurance] = await Promise.all([
+    const [p, c, m, r, insurance, leavePay] = await Promise.all([
       api.payrollProfiles(),
       props.onlyProfiles ? {months:[]} : api.payrollMonths(),
       props.onlyProfiles ? {runs:[]} : api.payrollRuns(),
       api.contacts(),req<Policy[]>("/api/payroll/insurance"),
+      props.onlyProfiles ? null : req('/api/payroll/leave-pay'),
     ])
+    leavePayConfigured.value=!!leavePay
     policies.value=insurance
     profiles.value = p.profiles
     months.value = c.months
@@ -211,7 +216,7 @@ async function load() {
     contacts.value = r.contacts
     const refreshAttendance=!!month.value
     if(!month.value)month.value=props.initialMonth||months.value[0]||''
-    run.value=latestRun()
+    run.value=(!refreshAttendance && monthRuns.value.find(item=>item.id===props.initialRunId)) || latestRun()
     if (!newFor.value && r.contacts.length) newFor.value = r.contacts[0].id
     if(refreshAttendance&&!props.onlyProfiles)await loadAttendance()
   } catch (e: any) {
@@ -501,7 +506,7 @@ onMounted(async()=>{
     </template>
 
     <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>
-    <LeavePaySettings v-else-if="page==='leavePay'" />
+    <LeavePaySettings v-else-if="page==='leavePay'" @saved="load" />
     <template v-else-if="page === 'generate'">
       <div class="guide-line">
         <div>
@@ -525,7 +530,7 @@ onMounted(async()=>{
       <template v-else>
         <div class="metrics payroll-metrics">
           <button disabled><i><Icon name="users" :size="22" /></i><span>出勤人数<strong>{{ totals.people }}<small>人</small></strong></span></button>
-          <button disabled class="success"><i><Icon name="check" :size="22" /></i><span>实到 / 应出勤<strong>{{ totals.present }}<small>/ {{ totals.expected }} 天</small></strong></span></button>
+          <button disabled class="success"><i><Icon name="check" :size="22" /></i><span>累计实到 / 应出勤<strong>{{ totals.present }}<small>/ {{ totals.expected }} 人天</small></strong></span></button>
           <button disabled class="pending"><i><Icon name="alert" :size="22" /></i><span>待核对异常<strong>{{ totals.pending }}<small>项</small></strong></span></button>
           <button disabled><i><Icon name="calendar" :size="22" /></i><span>考勤状态<strong>{{ pendingLeaveSync ? '请假待同步' : attendance.period.locked ? '已锁定' : '未锁定' }}</strong></span></button>
         </div>
@@ -535,6 +540,10 @@ onMounted(async()=>{
         </div>
         <div v-else-if="!attendance.period.locked" class="alerts">
           该月出勤数据尚未锁定，请先核对异常并锁定。<button class="text-btn" @click="emit('attendance')">查看本月考勤 →</button>
+        </div>
+        <div v-else-if="requiresLeavePay" class="alerts" role="status">
+          本月有已批准的请假。请设置各假别的计薪规则后再生成工资条。
+          <button class="text-btn" @click="page='leavePay'">去设置请假计薪规则 →</button>
         </div>
         <div v-else-if="missingProfiles.length" class="alerts">
           以下员工缺少 {{ month }} 可用的薪资档案，请先建档：
@@ -563,8 +572,8 @@ onMounted(async()=>{
             </div>
             <div class="run-actions">
               <button class="btn" :disabled="busy||!!exporting" @click="exportExcel(run)"><Icon name="download" :size="16"/>{{exporting===run.id?'导出中…':'导出 Excel'}}</button>
-              <span v-if="run.blocked && !pendingLeaveSync">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy || !!pendingLeaveSync" @click="lock">锁定工资条</button>
-              <button v-else class="btn primary" :disabled="busy || !!pendingLeaveSync" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
+              <span v-if="run.blocked && !pendingLeaveSync && !requiresLeavePay">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="lock">锁定工资条</button>
+              <button v-else class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
             </div>
           </div>
           <div class="table-wrap">

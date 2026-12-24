@@ -4,7 +4,7 @@ import { api } from '../api'
 import type { ScheduleState } from '../../shared/types'
 import { formatBeijingTime } from '../../shared/beijingTime'
 
-const props = defineProps<{ revision: string }>()
+const props = defineProps<{ revision: string; smtpReady: boolean }>()
 const emit = defineEmits<{
   (e: 'error', v: string): void
   (e: 'done'): void
@@ -49,6 +49,7 @@ function stopTimer() {
 onUnmounted(stopTimer)
 
 async function save() {
+  if (!props.smtpReady && (form.value.enabled || !st.value?.enabled)) return
   saving.value = true
   try {
     const day = form.value.day === 'last' ? 'last' : Number(form.value.day)
@@ -86,6 +87,7 @@ function tip(text: string, ok = true) {
 
 /** 立即按当前配置跑一次（等价于定时任务到点） */
 async function runNow() {
+  if (!props.smtpReady) return
   if (!confirm('立即发送本批次所有未提交的工资条？现有预约将取消。')) return
   running.value = true
   try {
@@ -123,7 +125,7 @@ const lastText = computed(() =>
 
     <div class="toolbar">
       <label class="check">
-        <input v-model="form.enabled" type="checkbox" />
+        <input v-model="form.enabled" type="checkbox" :disabled="!smtpReady && !form.enabled" />
         启用预约发送
       </label>
       <span class="mini muted">下一次（北京时间）</span>
@@ -135,9 +137,9 @@ const lastText = computed(() =>
       <span class="mini muted">时</span>
       <input v-model.number="form.minute" type="number" min="0" max="59" style="width: 68px" />
       <span class="mini muted">分</span>
-      <button class="btn sm primary" :disabled="saving" @click="save">保存</button>
+      <button class="btn sm primary" :disabled="saving || (!smtpReady && (form.enabled || !st?.enabled))" @click="save">保存</button>
       <span class="spacer" />
-      <button class="btn sm" :disabled="running || st?.running" @click="runNow">
+      <button class="btn sm" :disabled="!smtpReady || running || st?.running" @click="runNow">
         {{ st?.running ? '发送中…' : '立即执行一次' }}
       </button>
     </div>

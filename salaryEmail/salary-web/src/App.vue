@@ -45,6 +45,13 @@ function openProfile(id:string){
   profileTarget.value=id
 }
 const targetRun=ref('')
+const payrollTarget=ref('')
+function goToPayroll(run?: { id: string; month: string }) {
+  navigate('payroll')
+  if (!run) return
+  workMonth.value=run.month
+  payrollTarget.value=run.id
+}
 function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'|'mine'|'apply'|'import'){
   navigate(id)
   if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
@@ -154,6 +161,7 @@ const metrics=computed(()=>{
 function navigate(id:Tab){
   guided.value=false
   targetRun.value=''
+  payrollTarget.value=''
   profileTarget.value=''
   contactsPage.value='employees'
   leavePage.value=undefined
@@ -417,7 +425,7 @@ async function doLogout() {
             <p>可继续处理现有工资条，或在下方选择另一份已锁定工资条。</p></div>
           <button class="btn" @click="workMonth=batch.month||workMonth;step(2)">继续处理当前工资条 →</button>
         </div>
-        <PayrollPicker :month="workMonth" :target="targetRun" @loaded="onPayrollPicked" @navigate="navigate('payroll')" @error="notify($event, 'err')" />
+        <PayrollPicker :month="workMonth" :target="targetRun" @loaded="onPayrollPicked" @navigate="goToPayroll" @error="notify($event, 'err')" />
       </template>
 
       <template v-if="stage===2&&batch">
@@ -476,11 +484,16 @@ async function doLogout() {
       <details class="card later" :open="scheduleOpen" @toggle="scheduleOpen=($event.target as HTMLDetailsElement).open">
         <summary>预约发送全部员工（可选）<template v-if="scheduled"> · 已预约<span v-if="!scheduleOpen"> {{ formatBeijingTime(scheduled) }}（北京时间）</span></template></summary>
         <p>预约按整张工资条发送，不使用上面的勾选名单。发件服务器已接受的邮件会自动跳过。</p>
-        <button v-if="!batch.approved||dirty" class="btn" @click="prepare([],true)">核对全员信息并设置预约</button>
+        <p v-if="!smtpReady">配置发件邮箱后才能预约。
+          <button v-if="role==='admin'" class="text-btn" @click="openSettings">去邮件设置 →</button>
+          <span v-else>请联系管理员配置。</span>
+        </p>
+        <button v-if="smtpReady&&(!batch.approved||dirty)" class="btn" @click="prepare([],true)">核对全员信息并设置预约</button>
       <SchedulePanel
         v-if="batch?.approved && !dirty"
         :key="batch.revision"
         :revision="batch.revision"
+        :smtp-ready="smtpReady"
         @scheduled="scheduled=$event"
         @done="onSent"
         @error="notify($event, 'err')"
@@ -510,7 +523,7 @@ async function doLogout() {
       :initial-page="leavePage" @open-attendance="openAttendanceMonth" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" :role="role" v-else-if="tab === 'attendance'" />
-    <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
+    <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" :initial-run-id="payrollTarget" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
       <ContactsPanel :can-manage-login="role==='admin'" v-if="contactsPage==='employees'||role==='hr'" :month="workMonth" :can-pay="role!=='hr'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
       <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />

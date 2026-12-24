@@ -7,7 +7,7 @@ import Icon from './Icon.vue'
 const props=defineProps<{month:string; target?:string}>()
 const emit = defineEmits<{
   loaded: [run: { month: string; version: number; count: number }]
-  navigate: []
+  navigate: [run?: PayrollRun]
   error: [string]
 }>()
 const runs = ref<PayrollRun[]>([])
@@ -92,7 +92,7 @@ onMounted(load)
                 <button v-else-if="r.status === 'locked'" class="btn primary sm" :disabled="busy" @click="pick(r)">
                   {{ usingId === r.id ? '载入中…' : '选择并载入' }}
                 </button>
-                <button v-else class="text-btn" :disabled="busy" @click="emit('navigate')">去锁定</button>
+                <button v-else class="text-btn" :disabled="busy" @click="emit('navigate', r)">去锁定</button>
               </td>
             </tr>
           </tbody>

@@ -215,7 +215,13 @@ function updateRequest() {
             <span class="badge" :class="r.status==='approved'?'success':r.status.endsWith('pending')?'warn':''">{{ statuses[r.status] }}</span>
           </div>
           <p v-if="r.effectiveMinutes !== undefined" :class="r.effectiveMinutes===0?'alerts':'mini muted'">
-            {{ r.effectiveMinutes === 0 ? '按当前班次无有效请假工时。请驳回申请并提醒员工重新选择时段。' : durationLabel(r.effectiveMinutes) }}
+            {{ r.effectiveMinutes === 0
+              ? (r.employeeId===employeeId
+                ? '当前时段无有效请假工时，请撤回申请后重新选择时段。'
+                : r.canReview
+                  ? '当前时段无有效请假工时，请驳回申请并提醒员工重新选择时段。'
+                  : '当前时段无有效请假工时。')
+              : durationLabel(r.effectiveMinutes) }}
           </p>
           <p v-if="r.reason" class="note">{{ r.reason }}</p>
           <div v-if="r.lockedMonths.length" class="alerts sync-months">

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { req } from '../api'
 import { leaveTypes } from '../../shared/leave'
 import type { LeavePayPolicy, LeavePayRule } from '../../shared/leavePay'
+const emit = defineEmits<{ saved: [] }>()
 
 type DraftRule = Omit<LeavePayRule, 'mode' | 'percent'> & { mode: LeavePayRule['mode'] | ''; percent: number | '' }
 const policy = ref<LeavePayPolicy | null>(null)
@@ -38,6 +39,7 @@ async function save() {
     })
     loadDraft()
     message.value = '已保存为公司统一配置，所有月份沿用。若已有含请假且未锁定的工资条，请重新核算。'
+    emit('saved')
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
