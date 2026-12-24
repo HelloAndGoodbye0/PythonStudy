@@ -4,13 +4,11 @@ import { req } from '../api'
 import { dates, minutes, makeupSlot, type View, type Daily } from '../../shared/attendance'
 import AttendanceImport from './AttendanceImport.vue'
 import AttendanceSettings from './AttendanceSettings.vue'
-import AnnualLeaveQuota from './AnnualLeaveQuota.vue'
-import OvertimeConfig from './OvertimeConfig.vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ readonly?: boolean; initialMonth?: string; guided?:boolean; canPay?:boolean; role?: string }>()
 const emit=defineEmits<{month:[string];payroll:[]}>()
-const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置', '年假额度配置', '加班时长配置']
+const pages = ['导入打卡记录', '考勤概览', '员工月历', '异常处理', '月度汇总', '考勤设置']
 const page = ref(0)
 const now = new Date(Date.now() + 8 * 3600000)
 const month = ref(props.initialMonth || now.toISOString().slice(0, 7))
@@ -95,7 +93,7 @@ const punches = computed(
 const summary = computed(() => a.value?.summary.filter((v) => hit(v.id)) || [])
 const count = computed(
   () =>
-    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0, 0, 0][page.value],
+    [punches.value.length, 0, daily.value.length, daily.value.length, summary.value.length, 0][page.value],
 )
 const size = 31
 function slice<T>(rows: T[]) {
@@ -312,7 +310,7 @@ const customOverLimit = computed(() => action.value === 'resolve' && form.value.
 </script>
 <template>
   <section class="attendance">
-    <section v-if="page !== 6 && page !== 7" class="month-head">
+    <section class="month-head">
       <div class="bar controls">
         <label class="month-picker"
           >考勤月份
@@ -409,9 +407,7 @@ const customOverLimit = computed(() => action.value === 'resolve' && form.value.
     <p v-if="error && !dialog?.open" class="alerts" role="alert">{{ error }}</p>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <div v-if="busy && !p" class="empty">正在读取考勤…</div>
-    <AnnualLeaveQuota v-if="page === 6" :role="role || 'admin'" />
-    <OvertimeConfig v-else-if="page === 7" :role="role || 'admin'" />
-    <template v-if="p && a && page !== 6 && page !== 7">
+    <template v-if="p && a">
       <p class="alerts" v-if="state?.rosterChanged">
         当前在职档案与本月名单有差异。请先核对人员，确需加入本月时到「考勤设置」同步。
       </p>
@@ -463,7 +459,6 @@ const customOverLimit = computed(() => action.value === 'resolve' && form.value.
         v-else-if="page === 5"
         :key="p.version"
         :p="p"
-        :analysis="a"
         :busy="busy || !!readonly"
         @save="save"
       />

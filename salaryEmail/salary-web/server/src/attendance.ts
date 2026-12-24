@@ -359,7 +359,22 @@ export function registerAttendance(
   decodeUploadName: (name: string) => string,
 ) {
   app.get('/api/attendance/overtime-config', (_req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可查看加班时长设置' })
     res.json(store.overtimeConfig() ?? defaultOvertimeConfig)
+  })
+  app.get('/api/attendance/penalty-rules', (_req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可查看考勤扣款规则' })
+    res.json(globalPenaltyRules())
+  })
+  app.post('/api/attendance/penalty-rules', (req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可维护考勤扣款规则' })
+    ensure(req.body?.rules && typeof req.body.rules === 'object', '请填写考勤扣款规则')
+    const rules = normalizePenaltyRules(req.body.rules, randomUUID(), new Date().toISOString())
+    store.saveAttendancePenaltyRules(rules)
+    res.json(rules)
   })
   app.post('/api/attendance/overtime-config', (req, res) => {
     if (res.locals.role !== 'admin' && res.locals.role !== 'hr')

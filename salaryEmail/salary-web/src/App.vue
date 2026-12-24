@@ -19,6 +19,9 @@ import AttendancePanel from './components/AttendancePanel.vue'
 import PayrollPanel from './components/PayrollPanel.vue'
 import ContactsPanel from './components/ContactsPanel.vue'
 import EmployeeQuotaPanel from './components/EmployeeQuotaPanel.vue'
+import PenaltyRulesSettings from './components/PenaltyRulesSettings.vue'
+import AnnualLeaveQuota from './components/AnnualLeaveQuota.vue'
+import OvertimeConfig from './components/OvertimeConfig.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
 import CheckPanel from './components/CheckPanel.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
@@ -131,7 +134,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'leave' | 'myattendance' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings'
+type Tab = 'leave' | 'myattendance' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings' | 'config'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -161,8 +164,27 @@ const sections = [
   {id:'leave',title:'审批',icon:'calendar'},
   {id:'payroll',title:'薪资核算',icon:'wallet'},
   {id:'send',title:'工资条',icon:'send'},
+  {id:'config',title:'设置',icon:'settings'},
 ] as const
-const currentSection = computed(() => ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
+const visibleSections = computed(() => sections.filter(x => {
+  if (role.value === 'admin') return x.id !== 'myattendance'
+  if (role.value === 'employee') return ['home', 'myattendance', 'leave'].includes(x.id)
+  if (role.value === 'hr') return ['home', 'contacts', 'attendance', 'myattendance', 'leave', 'config'].includes(x.id)
+  return x.id !== 'config'
+}))
+const settingsPages = [
+  {id:'penalty',title:'考勤扣款规则',icon:'settings'},
+  {id:'annual',title:'年假额度设置',icon:'calendar'},
+  {id:'overtime',title:'加班时长设置',icon:'clock'}
+] as const
+type SettingsPage = typeof settingsPages[number]['id']
+const settingsPage = ref<SettingsPage>('penalty')
+function switchSettingsPage(page: SettingsPage) {
+  navigate('config')
+  settingsPage.value = page
+}
+const currentSection = computed(() => tab.value === 'config' ? 'config'
+  : ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
 const payrollCalcPages = [
   {id:'generate',title:'月度工资核算',icon:'wallet'},
   {id:'insurance',title:'公司扣款设置',icon:'settings'},
@@ -198,7 +220,7 @@ function navigate(id:Tab){
     (role.value === 'employee' && !['home', 'myattendance', 'leave'].includes(id)) ||
     (role.value === 'admin' && id === 'myattendance') ||
     (role.value === 'hr' && ['payroll', 'send', 'history', 'settings'].includes(id)) ||
-    (role.value === 'finance' && id === 'settings')
+    (role.value === 'finance' && ['settings', 'config'].includes(id))
   if(blocked){notify('请联系管理员处理','err');return}
   tab.value=id
   if(id==='send')returnToSend.value=false
@@ -409,7 +431,7 @@ async function doLogout() {
     <aside class="sidebar">
       <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
       <nav aria-label="主导航">
-        <template v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['home','contacts','attendance','myattendance','leave'].includes(x.id):true)" :key="entry.id">
+        <template v-for="entry in visibleSections" :key="entry.id">
           <button :disabled="stage>=4" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
             <Icon :name="entry.icon"/>{{entry.title}}
           </button>
@@ -432,6 +454,11 @@ async function doLogout() {
               :disabled="stage>=4" :class="{active:tab===page.id}" :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
               <Icon :name="page.id" :size="15"/>{{page.title}}
             </button>
+          </div>
+          <div v-if="entry.id==='config' && currentSection==='config'" class="nav-sub" role="group" aria-label="设置子导航">
+            <button v-for="page in settingsPages" :key="page.id"
+              :disabled="stage>=4" :class="{active:settingsPage===page.id}" :aria-current="settingsPage===page.id?'page':undefined"
+              @click="switchSettingsPage(page.id)"><Icon :name="page.icon" :size="15"/>{{page.title}}</button>
           </div>
         </template>
       </nav>
@@ -569,8 +596,13 @@ async function doLogout() {
       <EmployeeQuotaPanel v-else-if="contactsPage==='quota'" :role="role" />
       <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />
     </template>
+    <template v-else-if="tab === 'config'">
+      <PenaltyRulesSettings v-if="settingsPage === 'penalty'" />
+      <AnnualLeaveQuota v-else-if="settingsPage === 'annual'" :role="role" />
+      <OvertimeConfig v-else :role="role" />
+    </template>
     <SettingsPanel
-      v-else
+      v-else-if="tab === 'settings'"
       @error="notify($event, 'err')"
       @saved="loadEmployees(); notify('设置已保存，请回到「工资条」核对并发送')"
     />

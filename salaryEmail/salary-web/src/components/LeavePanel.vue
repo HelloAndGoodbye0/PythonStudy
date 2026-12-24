@@ -410,7 +410,7 @@ function updateOvertime() {
           </fieldset>
         </div>
         <p id="ot-time-hint" :class="otInvalidTime?'alerts':'muted mini'" aria-live="polite">
-          {{ otInvalidTime ? '结束日期和时间必须晚于开始日期和时间。' : '时间采用 24 小时制，可跨次日；工作日加班起点与周末不计入时段可在「考勤管理 → 加班时长配置」设置，单次最多 12 小时。' }}
+          {{ otInvalidTime ? '结束日期和时间必须晚于开始日期和时间。' : '时间采用 24 小时制，可跨次日；工作日加班起点与周末不计入时段可在「设置 → 加班时长设置」设置，单次最多 12 小时。' }}
         </p>
         <p v-if="otChecking || otMinutes !== undefined" :class="otMinutes===0?'alerts':'mini muted'" role="status">
           {{ otChecking ? '正在核对班次…' : otMinutes === 0

@@ -138,7 +138,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   )) return next()
   if (
     role === 'finance' &&
-    ((req.method === 'GET' && (attendance || req.path === '/contacts')) ||
+    ((req.method === 'GET' && (attendance && !/^\/attendance\/(?:penalty-rules|overtime-config)$/.test(req.path) || req.path === '/contacts')) ||
       historyRead ||
       /^\/(?:payroll|employees|reports|template-fields|check|simulate|send|test-slip|batch|reconcile|schedule|job|logs)(?:\/|$)/.test(
         req.path,

@@ -1294,7 +1294,9 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     await call('departments/access', { department: '年假财务测试部', role: 'finance' })
     await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
     assert.equal((await call('auth/state')).role, 'finance')
-    await call('leave/quota-config')
+    await call('leave/quota-config', undefined, 403)
+    await call('attendance/overtime-config', undefined, 403)
+    await call('attendance/penalty-rules', undefined, 403)
     await call('leave/quota/overview')
     await call('leave/quota-config', saved, 403)
     await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2016-01-01' }, 403)
@@ -1454,6 +1456,56 @@ test('人事可维护薪资档案但不能进入算薪与工资条发送', async
     await call('employees', undefined, 403)
     await call('payroll/profiles/' + person.id + '/2026-01', undefined, 200, 'DELETE')
     assert.equal((await call('payroll/profiles')).profiles.some(p => p.employeeId === person.id), false)
+  } finally {
+    cookie = adminCookie
+  }
+})
+
+test('设置接口仅管理员与人事可读可写，财务与员工禁止', async () => {
+  const adminCookie = cookie
+  try {
+    const dir = await call('contacts')
+    const dept = '设置权限测试部'
+    await call('departments', { revision: dir.revision, name: dept })
+    const dir2 = await call('contacts')
+    await call('contacts', {
+      revision: dir2.revision, name: '设置权限测试', empNo: 'SET001',
+      active: true, email: 'set001@example.org', department: dept,
+      initialPassword: 'settings-permission-password',
+    })
+    const original = await call('attendance/penalty-rules')
+    assert.ok(Array.isArray(original.items) && original.items.length)
+    cookie = ''
+    await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
+    assert.equal((await call('auth/state')).role, 'employee')
+    await call('attendance/penalty-rules', undefined, 403)
+    await call('attendance/overtime-config', undefined, 403)
+    await call('leave/quota-config', undefined, 403)
+    cookie = adminCookie
+    await call('departments/access', { department: dept, role: 'finance' })
+    cookie = ''
+    await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
+    assert.equal((await call('auth/state')).role, 'finance')
+    await call('attendance/penalty-rules', undefined, 403)
+    await call('attendance/penalty-rules', { rules: original }, 403, 'POST')
+    await call('attendance/overtime-config', undefined, 403)
+    await call('leave/quota-config', undefined, 403)
+    cookie = adminCookie
+    await call('departments/access', { department: dept, role: 'hr' })
+    cookie = ''
+    await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
+    assert.equal((await call('auth/state')).role, 'hr')
+    assert.equal((await call('attendance/penalty-rules')).revision, original.revision)
+    const changed = {
+      ...original,
+      items: original.items.map(i => i.key === '迟到扣款' ? { ...i, enabled: !i.enabled } : i),
+    }
+    const saved = await call('attendance/penalty-rules', { rules: changed }, 200, 'POST')
+    assert.notEqual(saved.revision, original.revision)
+    await call('attendance/overtime-config')
+    await call('leave/quota-config')
+    cookie = adminCookie
+    await call('attendance/penalty-rules', { rules: original }, 200, 'POST')
   } finally {
     cookie = adminCookie
   }
