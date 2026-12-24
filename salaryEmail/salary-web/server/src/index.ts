@@ -9,6 +9,7 @@ import multer from 'multer'
 import { loadSettings, saveSettings, toView, MASK } from './config'
 import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
 import { store, period, statusKey, empNoKey, type LastStatus } from './store'
+import { formatBeijingTime } from '../../shared/beijingTime'
 import { registerLeave } from './leave'
 import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
@@ -567,6 +568,15 @@ app.post('/api/batch', (req, res) => {
   res.json({ ok: true, revision: store.batch!.revision })
 })
 app.post('/api/reconcile', (req, res) => {
+  const { batchId, logId, status } = req.body ?? {}
+  if (status !== 'success' && status !== 'failed') throw Error('请选择核对结果')
+  const actor = res.locals.employeeId ? '员工 ' + res.locals.employeeId : req.ip || 'local'
+  if (batchId !== undefined || logId !== undefined) {
+    if (typeof batchId !== 'string' || typeof logId !== 'string' || !store.archive(batchId))
+      throw Error('请选择原批次的发送记录')
+    store.reconcileDelivery(batchId, logId, status, actor)
+    return res.json({ ok: true })
+  }
   const b = requireApproved(req.body.revision)
   const emp = store.find(req.body.id)
   if (!emp) throw Error('人员不存在')
@@ -576,10 +586,8 @@ app.post('/api/reconcile', (req, res) => {
       (l) =>
         l.status === 'unknown' && ((emp.empNo && emp.empNo === l.empNo) || statusKey(l) === statusKey(emp)),
     )
-  if (l?.status !== 'unknown' || !['success', 'failed'].includes(req.body.status))
-    throw Error('请在原批次核对未知记录')
-  store.record({ ...l, status: req.body.status, error: '人工核对 ' + now() + ' ' + (l.error || '') })
-  store.audit(req.ip || 'local', '人工核对 ' + l.id + ' ' + req.body.status)
+  if (!l) throw Error('请在原批次核对未知记录')
+  store.reconcileDelivery(l.batchId, l.id, status, actor)
   res.json({ ok: true })
 })
 app.get('/api/history', (_req, res) =>
@@ -728,7 +736,7 @@ initScheduler(sendAll)
 const st0 = scheduleState()
 if (st0.enabled)
   console.log(
-    `定时发送已启用：每月 ${st0.day === 'last' ? '最后一天' : st0.day + ' 号'} ${String(st0.hour).padStart(2, '0')}:${String(st0.minute).padStart(2, '0')}，下次 ${st0.nextRun ? new Date(st0.nextRun).toLocaleString('zh-CN') : '—'}`,
+    `预约发送已启用，下次 ${st0.nextRun ? formatBeijingTime(st0.nextRun) : '—'}（北京时间）`,
   )
 
 export const server = app.listen(PORT, host, () => {

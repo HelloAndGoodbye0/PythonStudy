@@ -58,7 +58,7 @@ const { server } = await import('../server/src/index.ts')
 if (!server.listening) await once(server, 'listening')
 after(() => server.close())
 const { store } = await import('../server/src/store.ts')
-const { tick } = await import('../server/src/scheduler.ts')
+const { tick, nextRunAt } = await import('../server/src/scheduler.ts')
 const base = 'http://127.0.0.1:' + server.address().port + '/api/'
 let cookie = ''
 async function call(path, body, status = 200, method = body ? 'POST' : 'GET') {
@@ -140,13 +140,19 @@ test('new period, unknown SMTP outcome, human reconciliation, partial rejection'
   assert.equal(store.logs[0].status, 'unknown')
   assert.equal((await call('history')).batches.find(b=>b.id===store.batch.id).uncertain,1)
   await call('send', { ...req, force: true }, 400)
-  await call('reconcile', { ...req, id: req.ids[0], status: 'failed' })
+  const { id: logId, batchId } = store.logs[0]
+  await call('reconcile', { batchId, logId: 'wrong-record', status: 'failed' }, 400)
+  await call('reconcile', { batchId, logId, status: 'failed' })
+  await call('reconcile', { batchId, logId, status: 'success' }, 400)
+  assert.equal((await call('history/' + batchId)).logs[0].status, 'failed')
   mode = 'bounce'
   await call('send', req)
   assert.equal(store.logs[0].status, 'failed')
   assert.equal(calls, 3)
 })
 test('a due schedule can run once only, and editing invalidates it', async () => {
+  assert.equal(nextRunAt({ ...store.schedule, day: 'last', hour: 22, minute: 45 },
+    new Date('2026-01-31T14:45:00Z')).toISOString(), '2026-02-28T14:45:00.000Z')
   mode = 'ok'
   const req = await current()
   await call('schedule', { ...req, enabled: true }, 200, 'PUT')
@@ -156,6 +162,8 @@ test('a due schedule can run once only, and editing invalidates it', async () =>
   assert.equal(calls, 4)
   assert.equal(store.schedule.enabled, false)
   assert.equal(store.claim(store.batch.due), false)
+  assert.equal(store.claim(store.batch.due, 'different-test-batch'), true)
+  assert.equal(store.claim(store.batch.due, 'different-test-batch'), false)
   const id = store.batch.id
   await call('schedule', { ...req, enabled: true }, 200, 'PUT')
   await call('employees/resolve', {})

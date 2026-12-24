@@ -28,6 +28,8 @@ const auditDate = ref('')
 const page = ref(1)
 const batchPage = ref(1)
 const mailId = ref('')
+const reconciling = ref('')
+const reconcileNotice = ref('')
 const tableArea = ref<HTMLElement>()
 const size = 12
 const states = {
@@ -196,6 +198,7 @@ async function load(id = selected.value) {
   }
 }
 function view(id = '') {
+  reconcileNotice.value = ''
   selected.value = id
   tab.value = 'batches'
   page.value = 1
@@ -205,6 +208,24 @@ function view(id = '') {
   if (id) void load(id)
   else if (busy.value) void load('')
   window.scrollTo(0, 0)
+}
+async function reconcile(log: LogEntry, status: 'success' | 'failed') {
+  const batchId = selected.value
+  if (reconciling.value || log.status !== 'unknown' ||
+      !confirm(`已核对发件服务器记录？将 ${log.name}（${log.email}）的这次发送标记为${status === 'success' ? '已提交' : '未提交'}。`)) return
+  reconciling.value = log.id
+  reconcileNotice.value = ''
+  try {
+    await api.reconcileArchived(batchId, log.id, status)
+    if (selected.value === batchId) {
+      reconcileNotice.value = '发送结果已核对，操作已记入原批次。'
+      await load(batchId)
+    }
+  } catch (e: any) {
+    emit('error', e.message)
+  } finally {
+    reconciling.value = ''
+  }
 }
 function audit(id = '') {
   related.value = id
@@ -409,6 +430,7 @@ onMounted(() => load())
             attempts ? '保留每一次发送尝试，包括重发。' : '每人显示本批次最近一次发送结果。'
           }}已发送表示邮件服务器已接受，仍可能退信。
         </p>
+        <p v-if="reconcileNotice" class="note" role="status">{{ reconcileNotice }}</p>
         <div v-if="total" class="table-wrap" ref="tableArea">
           <table class="grid detail">
             <thead>
@@ -417,7 +439,7 @@ onMounted(() => load())
                 <th v-if="!attempts" style="width: 110px">实发金额（元）</th>
                 <th style="width: 130px">结果</th>
                 <th>原因 / 邮件编号</th>
-                <th style="width: 120px">已发送内容</th>
+                <th style="width: 170px">操作 / 已发送内容</th>
               </tr>
             </thead>
             <tbody>
@@ -451,11 +473,15 @@ onMounted(() => load())
                   <small v-if="e.log">{{ date(e.log.time) }}</small>
                 </td>
                 <td data-label="原因 / 邮件编号" class="wrap">{{ e.log?.error || e.log?.messageId || '—' }}</td>
-                <td data-label="已发送内容" class="mail-cell">
-                  <button v-if="e.log?.hasMail" class="btn sm mail-btn" @click="mailId = e.log.id">
+                <td data-label="操作 / 已发送内容" class="mail-cell">
+                  <template v-if="e.log?.status === 'unknown'">
+                    <button class="text-btn" :disabled="!!reconciling || busy" @click="reconcile(e.log, 'success')">已核实提交</button>
+                    <button class="text-btn" :disabled="!!reconciling || busy" @click="reconcile(e.log, 'failed')">已核实未提交</button>
+                  </template>
+                  <button v-else-if="e.log?.hasMail" class="btn sm mail-btn" @click="mailId = e.log.id">
                     查看已发内容
                   </button>
-                  <small v-else-if="e.log?.status === 'success'">旧记录未保存快照</small>
+                  <small v-else-if="e.log?.status === 'success'">未保存邮件快照</small>
                   <span v-else class="muted">—</span>
                 </td>
               </tr>

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import type { ScheduleState } from '../../shared/types'
+import { formatBeijingTime } from '../../shared/beijingTime'
 
 const props = defineProps<{ revision: string }>()
 const emit = defineEmits<{
@@ -68,8 +69,8 @@ async function save() {
     } else {
       const when = r.day === 'last' ? '下一次最后一天' : `下一次 ${r.day} 号`
       const hm = `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')}`
-      const next = r.nextRun ? new Date(r.nextRun).toLocaleString('zh-CN') : '—'
-      tip(`已保存并启用：${when} ${hm} 自动发送，下次运行 ${next}`)
+      const next = r.nextRun ? formatBeijingTime(r.nextRun) : '—'
+      tip(`已保存并启用：${when} ${hm} 自动发送，下次运行 ${next}（北京时间）`)
     }
   } catch (e: any) {
     tip(e.message, false)
@@ -109,10 +110,10 @@ async function runNow() {
 }
 
 const nextText = computed(() =>
-  st.value?.nextRun ? new Date(st.value.nextRun).toLocaleString('zh-CN') : '—',
+  st.value?.nextRun ? formatBeijingTime(st.value.nextRun) : '—',
 )
 const lastText = computed(() =>
-  st.value?.lastRun ? new Date(st.value.lastRun).toLocaleString('zh-CN') : '从未执行',
+  st.value?.lastRun ? formatBeijingTime(st.value.lastRun) : '从未执行',
 )
 </script>
 
@@ -129,7 +130,7 @@ const lastText = computed(() =>
         <input v-model="form.enabled" type="checkbox" />
         启用定时发送
       </label>
-      <span class="mini muted">下一次</span>
+      <span class="mini muted">下一次（北京时间）</span>
       <select v-model="form.day" style="width: 120px">
         <option v-for="d in 31" :key="d" :value="String(d)">{{ d }} 号</option>
         <option value="last">最后一天</option>
@@ -148,7 +149,7 @@ const lastText = computed(() =>
     <p v-if="msg" class="mini" :class="msgOk ? 'res-ok' : 'res-err'">{{ msg }}</p>
 
     <p class="mini muted">
-      下次运行：<b>{{ nextText }}</b> · 上次运行：{{ lastText }}
+      下次运行：<b>{{ nextText }}</b> · 上次运行：{{ lastText }}（北京时间）
     </p>
     <p v-if="st?.lastResult" class="mini" :class="{ 'res-err': /失败|取消|跳过/.test(st.lastResult) }">
       上次结果：{{ st.lastResult }}

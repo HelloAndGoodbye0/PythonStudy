@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import Icon from './components/Icon.vue'
 import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
+import { formatBeijingTime } from '../shared/beijingTime'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary } from '../shared/types'
 import LeavePanel from './components/LeavePanel.vue'
@@ -441,6 +442,7 @@ async function doLogout() {
           {{ e.name }} · {{ e.email }} 提交结果未知
           <button class="btn sm" @click="reconcile(e.id, 'success')">已核实提交</button>
           <button class="btn sm" @click="reconcile(e.id, 'failed')">已核实未提交</button>
+          <button class="text-btn" @click="navigate('history')">前往批次与审计</button>
         </div>
       </section>
       </template>
@@ -462,7 +464,7 @@ async function doLogout() {
         @resolve="onResolve"
       />
       <details class="card later" :open="scheduleOpen" @toggle="scheduleOpen=($event.target as HTMLDetailsElement).open">
-        <summary>预约发送全部员工（可选）{{scheduled?' · 已预约 '+new Date(scheduled).toLocaleString('zh-CN'):''}}</summary>
+        <summary>预约发送全部员工（可选）{{scheduled?' · 已预约 '+formatBeijingTime(scheduled)+'（北京时间）':''}}</summary>
         <p>预约按整张工资条发送，不使用上面的勾选名单。发件服务器已接受的邮件会自动跳过。</p>
         <button v-if="!batch.approved||dirty" class="btn" @click="prepare([],true)">核对全员信息并设置预约</button>
       <SchedulePanel

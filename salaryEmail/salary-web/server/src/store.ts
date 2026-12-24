@@ -123,7 +123,7 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   CREATE INDEX IF NOT EXISTS delivery_batch ON deliveries(batch);
   CREATE TABLE IF NOT EXISTS audit(time TEXT, actor TEXT, action TEXT, batch TEXT);
   CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS runs(due TEXT PRIMARY KEY, batch TEXT, result TEXT);
+  CREATE TABLE IF NOT EXISTS runs(due TEXT NOT NULL, batch TEXT NOT NULL, result TEXT, PRIMARY KEY(batch, due));
   CREATE TABLE IF NOT EXISTS leave_pay_policies(month TEXT PRIMARY KEY,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS insurance_policies(month TEXT PRIMARY KEY,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS salary_profiles(
@@ -164,6 +164,14 @@ function restore() {
   const row = sql.prepare('SELECT data FROM workspace WHERE id=1').get()
   if (row) db = JSON.parse(String(row.data))
   return !!row
+}
+if (sql.prepare('PRAGMA table_info(runs)').all().some(column => column.name === 'batch' && column.pk === 0)) {
+  transaction(() => sql.exec(`
+    CREATE TABLE runs_by_batch(due TEXT NOT NULL, batch TEXT NOT NULL, result TEXT, PRIMARY KEY(batch, due));
+    INSERT INTO runs_by_batch SELECT due, COALESCE(batch, ''), result FROM runs WHERE due IS NOT NULL;
+    DROP TABLE runs;
+    ALTER TABLE runs_by_batch RENAME TO runs;
+  `))
 }
 let editing = false
 function persist(afterWrite?: () => void) {
@@ -421,13 +429,26 @@ export const store = {
     return sql.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500').all()
   },
   backup,
-  claim(due: string) {
+  claim(due: string, batchId = db.batch?.id || '') {
     return !!sql
       .prepare('INSERT OR IGNORE INTO runs VALUES(?,?,?)')
-      .run(due, db.batch?.id || '', '执行中，异常中断请人工核对').changes
+      .run(due, batchId, '执行中，异常中断请人工核对').changes
   },
-  finish(due: string, result: string) {
-    sql.prepare('UPDATE runs SET result=? WHERE due=?').run(result, due)
+  finish(due: string, result: string, batchId: string) {
+    sql.prepare('UPDATE runs SET result=? WHERE batch=? AND due=?').run(result, batchId, due)
+  },
+  reconcileDelivery(batchId: string, logId: string, status: 'success' | 'failed', actor: string) {
+    transaction(() => {
+      const row = sql.prepare('SELECT data FROM deliveries WHERE id=? AND batch=?').get(logId, batchId)
+      const log = row ? JSON.parse(String(row.data)) as LogEntry : undefined
+      if (!log || log.status !== 'unknown') throw Error('该发送记录不存在或已处理，请刷新批次明细')
+      record({
+        ...log,
+        status,
+        error: '人工核对 ' + new Date().toISOString() + ' ' + (log.error || ''),
+      })
+      this.audit(actor, '人工核对 ' + log.id + ' ' + status, batchId)
+    })
   },
   record,
   periodLogs(b: Batch) {

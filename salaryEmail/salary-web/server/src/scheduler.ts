@@ -1,6 +1,7 @@
 import { monthOf, checkEmployees } from './check'
 import { store } from './store'
 import type { JobStatus, Schedule, ScheduleState } from '../../shared/types'
+import { beijingOffsetMs } from '../../shared/beijingTime'
 
 /** 由 index.ts 注入：真正执行批量发送，返回任务结果 */
 type Sender = (force: boolean) => Promise<JobStatus>
@@ -12,9 +13,9 @@ let lastJobId: string | null = null
 
 /** 每个月的第 day 天（超出当月天数时取最后一天） */
 function buildAt(s: Schedule, year: number, month: number): Date {
-  const days = new Date(year, month + 1, 0).getDate()
+  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
   const day = s.day === 'last' ? days : Math.min(Math.max(Number(s.day) || 1, 1), days)
-  return new Date(year, month, day, clamp(s.hour, 0, 23), clamp(s.minute, 0, 59), 0, 0)
+  return new Date(Date.UTC(year, month, day, clamp(s.hour, 0, 23), clamp(s.minute, 0, 59)) - beijingOffsetMs)
 }
 
 function clamp(n: number, min: number, max: number) {
@@ -23,9 +24,9 @@ function clamp(n: number, min: number, max: number) {
 
 /** 下一次执行时间 */
 export function nextRunAt(s: Schedule, from = new Date()): Date | null {
+  const beijing = new Date(from.getTime() + beijingOffsetMs)
   for (let i = 0; i < 15; i++) {
-    const base = new Date(from.getFullYear(), from.getMonth() + i, 1)
-    const d = buildAt(s, base.getFullYear(), base.getMonth())
+    const d = buildAt(s, beijing.getUTCFullYear(), beijing.getUTCMonth() + i)
     if (d.getTime() > from.getTime()) return d
   }
   return null
@@ -37,17 +38,19 @@ export async function runScheduled(reason = '定时'): Promise<string> {
   if (!sender) throw new Error('发送器未就绪')
   if (running) throw new Error('上一次任务还在运行中')
 
-  if (!store.batch?.approved) throw Error('请先确认当前工资批次')
-  const due = s.enabled ? store.batch.due : undefined
-  if (due && !store.claim(due)) {
+  const batch = store.batch
+  if (!batch?.approved) throw Error('请先确认当前工资批次')
+  const batchId = batch.id
+  const due = s.enabled ? batch.due : undefined
+  if (due && !store.claim(due, batchId)) {
     store.setSchedule({ enabled: false })
     store.setScheduleRun({ key: due, result: '计划已执行或中断，请到历史记录核对' })
     throw Error('计划已执行或中断，请到历史记录核对')
   }
   function finish(result: string) {
-    if (due) store.finish(due, result)
+    if (due) store.finish(due, result, batchId)
     store.setScheduleRun({ key: due, result })
-    store.audit('scheduler', result)
+    store.audit('scheduler', result, batchId)
     return result
   }
   running = true
@@ -98,10 +101,20 @@ export function initScheduler(send: Sender, intervalMs = 20_000) {
 
 export function scheduleState(): ScheduleState {
   const s = store.schedule
-  const next = store.batch?.due
+  const next = s.enabled ? store.batch?.due : undefined
+  // Keep an existing appointment's instant when upgrading from server-local time.
+  if (next) {
+    const date = new Date(Date.parse(next) + beijingOffsetMs)
+    const expected = buildAt(s, date.getUTCFullYear(), date.getUTCMonth())
+    if (Number.isFinite(date.getTime()) && expected.toISOString() !== next) {
+      s.day = date.getUTCDate()
+      s.hour = date.getUTCHours()
+      s.minute = date.getUTCMinutes()
+    }
+  }
   return {
     ...s,
-    nextRun: s.enabled && next ? next : null,
+    nextRun: next ?? null,
     lastRun: store.scheduleLastRun,
     lastResult: store.scheduleLastResult,
     running,

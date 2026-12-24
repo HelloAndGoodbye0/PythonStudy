@@ -121,6 +121,8 @@ export const api = {
     req<{ ok: boolean; revision: string }>('/api/batch', { method: 'POST', body: JSON.stringify(body) }),
   reconcile: (revision: string, id: string, status: string) =>
     req('/api/reconcile', { method: 'POST', body: JSON.stringify({ revision, id, status }) }),
+  reconcileArchived: (batchId: string, logId: string, status: 'success' | 'failed') =>
+    req('/api/reconcile', { method: 'POST', body: JSON.stringify({ batchId, logId, status }) }),
   history: () =>
     req<{
       batches: {
