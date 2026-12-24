@@ -600,7 +600,6 @@ onMounted(async()=>{
               </tbody>
             </table>
           </div>
-          <p v-if="run.excluded?.length">生成时未纳入：{{run.excluded.join('、')}}</p>
           <details v-if="run.adjustmentsLog?.length" class="card"><summary>工资调整历史</summary>
           <p v-for="(e,i) in run.adjustmentsLog" :key="i">{{new Date(e.at).toLocaleString()}} · {{e.actor}} · {{e.name}} · {{e.key}} {{money(e.beforeCents)}} → {{money(e.amountCents)}} 元 · {{e.reason}}</p></details>
           <div v-if="!run.blocked && run.status === 'draft'" class="card adjust-card">
