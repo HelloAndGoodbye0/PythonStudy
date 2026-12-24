@@ -18,6 +18,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import AttendancePanel from './components/AttendancePanel.vue'
 import PayrollPanel from './components/PayrollPanel.vue'
 import ContactsPanel from './components/ContactsPanel.vue'
+import EmployeeQuotaPanel from './components/EmployeeQuotaPanel.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
 import CheckPanel from './components/CheckPanel.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
@@ -38,7 +39,7 @@ const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
 const guided=ref(false)
 const profileTarget=ref('')
 type PayrollPage = 'generate' | 'insurance' | 'leavePay' | 'history'
-const contactsPage=ref<'employees'|'salary'>('employees')
+const contactsPage=ref<'employees'|'salary'|'quota'>('employees')
 const leavePage=ref<'review'|'mine'|'apply'>()
 const leaveKind=ref<'leave'|'overtime'>('leave')
 const payrollPage=ref<PayrollPage>('generate')
@@ -56,7 +57,7 @@ function goToPayroll(run?: { id: string; month: string }) {
   workMonth.value=run.month
   payrollTarget.value=run.id
 }
-function switchContactsPage(page:'employees'|'salary'){
+function switchContactsPage(page:'employees'|'salary'|'quota'){
   navigate('contacts')
   contactsPage.value=page
   profileTarget.value=''
@@ -415,6 +416,7 @@ async function doLogout() {
           <div v-if="entry.id==='contacts' && currentSection==='contacts'" class="nav-sub" role="group" aria-label="员工管理子导航">
             <button :disabled="stage>=4" :class="{active:contactsPage==='employees'}" :aria-current="contactsPage==='employees'?'page':undefined" @click="switchContactsPage('employees')"><Icon name="users" :size="15"/>员工档案</button>
             <button :disabled="stage>=4" :class="{active:contactsPage==='salary'}" :aria-current="contactsPage==='salary'?'page':undefined" @click="switchContactsPage('salary')"><Icon name="wallet" :size="15"/>薪资档案</button>
+            <button :disabled="stage>=4" :class="{active:contactsPage==='quota'}" :aria-current="contactsPage==='quota'?'page':undefined" @click="switchContactsPage('quota')"><Icon name="calendar" :size="15"/>假期额度</button>
           </div>
           <div v-if="entry.id==='leave' && currentSection==='leave'" class="nav-sub" role="group" aria-label="审批子导航">
             <button :disabled="stage>=4" :class="{active:leaveKind==='leave'}" :aria-current="leaveKind==='leave'?'page':undefined" @click="switchLeaveKind('leave')"><Icon name="calendar" :size="15"/>请假</button>
@@ -564,6 +566,7 @@ async function doLogout() {
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" :initial-run-id="payrollTarget" :page="payrollPage" @update:page="payrollPage=$event" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
       <ContactsPanel :can-manage-login="role==='admin'" v-if="contactsPage==='employees'" :month="workMonth" :can-pay="role!=='employee'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
+      <EmployeeQuotaPanel v-else-if="contactsPage==='quota'" :role="role" />
       <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />
     </template>
     <SettingsPanel

@@ -1392,6 +1392,8 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     assert.equal(crossOvertime.toDate, month + '-13')
     await call('overtime/requests/' + crossOvertime.id, { action: 'withdraw' })
     cookie = adminCookie
+    const overview = await call('leave/quota/overview?year=' + year)
+    assert.equal(overview.employees.find(e => e.id === person.id)?.comp.earnedHours, 2)
     const cfg = await call('attendance/overtime-config')
     assert.equal(cfg.workdayStart, '')
     assert.deepEqual(cfg.excludedRanges, [])

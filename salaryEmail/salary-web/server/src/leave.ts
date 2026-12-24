@@ -108,9 +108,8 @@ function leaveQuotaConfig(): LeaveQuotaConfig {
   return config
 }
 
-function quotaSummary(employeeId: string, year: string, config: LeaveQuotaConfig) {
+function quotaSummary(employeeId: string, year: string, config: LeaveQuotaConfig, periods = store.allAttendance()) {
   const person = store.contacts.find(c => c.id === employeeId)
-  const periods = store.allAttendance()
   const totalMinutes = quotaMinutesFor(year, employeeId, person?.hireDate, config)
   const usedMinutes = annualLeaveUsedMinutes(
     store.leaveRequests(), employeeId, year, m => periods.find(p => p.month === m), defaults, store.contacts,
@@ -175,11 +174,16 @@ export function registerLeave(app: Express) {
     const year = typeof req.query.year === 'string' && /^20\d\d$/.test(req.query.year)
       ? req.query.year : new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4)
     const config = leaveQuotaConfig()
+    const periods = store.allAttendance()
+    const overtimes = store.overtimeRequests()
+    const leaveRequests = store.leaveRequests()
     res.json({
       year, config,
       employees: store.contacts.filter(c => c.active).map(c => ({
         id: c.id, name: c.name, empNo: c.empNo, department: c.department,
-        ...quotaSummary(c.id, year, config),
+        ...quotaSummary(c.id, year, config, periods),
+        comp: compLeaveBalance(c.id, overtimes, leaveRequests,
+          m => periods.find(p => p.month === m), defaults, store.contacts),
       })),
     })
   })
