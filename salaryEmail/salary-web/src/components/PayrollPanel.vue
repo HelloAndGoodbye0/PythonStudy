@@ -561,7 +561,6 @@ onMounted(async()=>{
             来源出勤 V{{ attendance.period.version }} · 锁定于 {{ new Date(attendance.period.locked).toLocaleString('zh-CN') }}
           </span>
           <span class="spacer" />
-          <span v-if="run?.status==='draft'" class="mini muted">修改档案、公司扣款或请假计薪规则后点此重算草稿（保留调整项）；多份草稿先在「工资记录」切换</span>
           <button v-if="run?.status==='locked'" class="btn" :disabled="busy || !readyToGenerate" @click="generate(true)">生成新版本</button>
           <button v-if="!run||run.status==='draft'" class="btn" :class="{primary:!run||run.blocked}" :disabled="busy || !readyToGenerate" @click="generate(false)">
             <Icon name="wallet" :size="16" />{{run?'重新核算草稿':'根据出勤生成工资条'}}
