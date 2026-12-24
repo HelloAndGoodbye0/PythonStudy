@@ -1383,6 +1383,38 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
   }
 })
 
+test('人事可维护薪资档案但不能进入算薪与工资条发送', async () => {
+  const adminCookie = cookie
+  try {
+    const dir = await call('contacts')
+    const dept = '薪资档案人事测试部'
+    await call('departments', { revision: dir.revision, name: dept })
+    const dir2 = await call('contacts')
+    const created = await call('contacts', {
+      revision: dir2.revision, name: '人事薪资测试', empNo: 'HRP001',
+      active: true, email: 'hrp001@example.org', department: dept,
+      initialPassword: 'hr-payroll-profile-password',
+    })
+    await call('departments/access', { department: dept, role: 'hr' })
+    cookie = ''
+    await call('auth/login', { username: 'HRP001', password: 'hr-payroll-profile-password' })
+    assert.equal((await call('auth/state')).role, 'hr')
+    const person = created.contacts.find(c => c.empNo === 'HRP001')
+    await call('payroll/insurance')
+    await call('payroll/profiles', { employeeId: person.id, effectiveFrom: '2026-01', method: 'fixed', base: 8000 })
+    const saved = (await call('payroll/profiles')).profiles.find(p => p.employeeId === person.id)
+    assert.equal(saved.baseCents, 800000)
+    await call('payroll/profiles/' + person.id + '/history')
+    await call('payroll/runs', undefined, 403)
+    await call('payroll/generate', { month: '2026-01' }, 403)
+    await call('employees', undefined, 403)
+    await call('payroll/profiles/' + person.id + '/2026-01', undefined, 200, 'DELETE')
+    assert.equal((await call('payroll/profiles')).profiles.some(p => p.employeeId === person.id), false)
+  } finally {
+    cookie = adminCookie
+  }
+})
+
 test('login throttling and invalid certificate setting protection',async()=>{
   for(let i=0;i<5;i++) assert.equal((await call('auth/login',{username:'admin',password:'wrong'})).ok,false)
   await call('auth/login',{username:'admin',password:'wrong'},400)

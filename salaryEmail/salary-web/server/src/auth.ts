@@ -130,7 +130,12 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     (req.method === 'POST' && req.path === '/auth/password'))) return next()
   const attendance = req.path.startsWith('/attendance/')
   const historyRead = req.method === 'GET' && /^\/history(?:\/[^/]+)?$/.test(req.path)
-  if (role === 'hr' && (attendance || /^\/(?:contacts|departments)(?:\/|$)/.test(req.path))) return next()
+  if (role === 'hr' && (
+    attendance ||
+    /^\/(?:contacts|departments)(?:\/|$)/.test(req.path) ||
+    /^\/payroll\/profiles(?:\/|$)/.test(req.path) ||
+    (req.method === 'GET' && req.path === '/payroll/insurance')
+  )) return next()
   if (
     role === 'finance' &&
     ((req.method === 'GET' && (attendance || req.path === '/contacts')) ||
