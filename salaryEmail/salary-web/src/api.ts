@@ -181,10 +181,10 @@ export const api = {
     }),
   payrollRuns: (month?: string) =>
     req<{ runs: PayrollRun[] }>('/api/payroll/runs' + (month ? '?month=' + encodeURIComponent(month) : '')),
-  generatePayroll: (month: string, newVersion = false, excluded: string[] = []) =>
+  generatePayroll: (month: string, newVersion = false, excluded: string[] = [], draftId?: string) =>
     req<PayrollRun & { reused: boolean }>('/api/payroll/generate', {
       method: 'POST',
-      body: JSON.stringify({ month, newVersion, excluded }),
+      body: JSON.stringify({ month, newVersion, excluded, draftId }),
     }),
   payrollRun: (id: string) => req<PayrollRun>('/api/payroll/runs/' + encodeURIComponent(id)),
   adjustPayroll: (id: string, body: { employeeId: string; key: string; amount: string; reason: string }) =>

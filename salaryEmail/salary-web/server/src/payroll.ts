@@ -224,7 +224,11 @@ export function registerPayroll(app: Express) {
     const penaltyRules = globalPenaltyRules()
     const newVersion = req.body?.newVersion === true
     const existing = store.payrollRuns(month)
-    const draft = existing.find((r) => r.status === 'draft')
+    const draftId = req.body?.draftId
+    if (draftId !== undefined)
+      ensure(typeof draftId === 'string' && !!draftId && !newVersion, '请指定需要重新核算的草稿')
+    const draft = existing.find(r => r.status === 'draft' && (draftId === undefined || r.id === draftId))
+    if (draftId !== undefined) ensure(draft, '所选草稿已锁定或不属于本月，请刷新后重试')
     if (existing.length && !draft && !newVersion) throw Error('本月已有锁定工资条，请选择生成新版本')
 
     const excluded = store.contacts.filter(

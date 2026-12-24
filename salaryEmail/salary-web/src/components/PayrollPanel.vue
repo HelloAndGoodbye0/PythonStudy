@@ -216,7 +216,8 @@ async function load() {
     contacts.value = r.contacts
     const refreshAttendance=!!month.value
     if(!month.value)month.value=props.initialMonth||months.value[0]||''
-    run.value=(!refreshAttendance && monthRuns.value.find(item=>item.id===props.initialRunId)) || latestRun()
+    const selectedRunId = refreshAttendance ? run.value?.id : props.initialRunId
+    run.value=monthRuns.value.find(item=>item.id===selectedRunId) ?? latestRun()
     if (!newFor.value && r.contacts.length) newFor.value = r.contacts[0].id
     if(refreshAttendance&&!props.onlyProfiles)await loadAttendance()
   } catch (e: any) {
@@ -284,14 +285,17 @@ async function generate(newVersion = false) {
   if (busy.value || !readyToGenerate.value) return
   const target = month.value
   const excludedEmployees = excluded.value
+  const draftId = !newVersion && run.value?.month === target && run.value.status === 'draft' ? run.value.id : undefined
   busy.value = true
   error.value = message.value = ''
   try {
     if (excludedEmployees.length && !confirm('确认跳过以下在职员工？\n' + excludedEmployees.map(c=>c.empNo+' '+c.name).join('、'))) return
-    const next = await api.generatePayroll(target, newVersion, excludedEmployees.map(c=>c.id))
+    const next = await api.generatePayroll(target, newVersion, excludedEmployees.map(c=>c.id), draftId)
     if (month.value === target && next.month === target && page.value === 'generate') {
       run.value = next
-      message.value = next.reused ? '已载入本月草稿，可继续核对' : `已生成 ${next.month} 第 ${next.version} 版草稿`
+      message.value = next.reused
+        ? `已重新核算 ${next.month} 第 ${next.version} 版草稿，请核对金额`
+        : `已生成 ${next.month} 第 ${next.version} 版草稿`
     }
     runs.value = (await api.payrollRuns()).runs
     if (month.value !== target && page.value === 'generate') run.value = latestRun()
@@ -354,7 +358,7 @@ async function removeAdjustment(row: PayrollRow, key: string) {
 async function lock() {
   const current = run.value
   if (busy.value || current?.month !== month.value || pendingLeaveSync.value ||
-      !confirm('确认锁定本期工资条？锁定后需生成新版本才能修改。')) return
+      !confirm(`确认锁定 ${current.month} 第 ${current.version} 版工资条？锁定后需生成新版本才能修改。`)) return
   busy.value = true
   error.value = message.value = ''
   try {

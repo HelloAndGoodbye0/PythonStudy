@@ -361,6 +361,16 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   })
   const newer = await call('payroll/generate', { month: '2026-11', newVersion: true })
   assert.equal(newer.rows[0].profile.baseCents, 600000)
+  const latestDraft = await call('payroll/generate', { month: '2026-11', newVersion: true })
+  await call('payroll/runs/' + newer.id + '/adjust', {
+    employeeId: contact.id, key: '版本调整', amount: '100', reason: '验证指定草稿',
+  })
+  const recalculatedDraft = await call('payroll/generate', { month: '2026-11', draftId: newer.id })
+  assert.equal(recalculatedDraft.id, newer.id)
+  assert.equal(recalculatedDraft.rows[0].adjustments[0].key, '版本调整')
+  const { reused: _, ...untouchedDraft } = latestDraft
+  assert.deepEqual(await call('payroll/runs/' + latestDraft.id), { ...untouchedDraft, blocked: '' })
+  assert.match((await call('payroll/generate', { month: '2026-11', draftId: generated.id }, 400)).error, /所选草稿/)
   await call('payroll/runs/' + newer.id + '/lock', {})
   await call(path + '/use', {}, 400)
   await call('schedule/run', { revision: approved.revision }, 400)
