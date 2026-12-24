@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, req } from '../api'
+import { adjustmentNameError, validAdjustmentName } from '../../shared/payroll'
 import { splitItems, profileFor, METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
@@ -304,6 +305,7 @@ async function adjust(inSlip=false) {
   error.value = message.value = ''
   try {
     const entry=inSlip?{...inlineAdjustment.value,employeeId:selectedId.value}:adjustForm.value
+    if (!validAdjustmentName(entry.key)) throw Error(adjustmentNameError)
     await api.adjustPayroll(run.value.id, entry)
     run.value = await api.payrollRun(run.value.id)
     runs.value=runs.value.map(r=>r.id===run.value?.id?run.value:r)
@@ -568,12 +570,15 @@ onMounted(async()=>{
                 <option value="">请选择</option>
                 <option v-for="row in run.rows" :key="row.employeeId" :value="row.employeeId">{{ row.name }} · {{ row.empNo }}</option>
               </select></label>
-              <label class="field"><span>项目名称</span><input v-model="adjustForm.key" type="text" maxlength="30" placeholder="如：绩效奖金 / 临时补扣" /></label>
+              <label class="field"><span>项目名称</span><input v-model="adjustForm.key" type="text" maxlength="30" placeholder="如：绩效奖金 / 临时补扣"
+                :aria-invalid="!!adjustForm.key.trim() && !validAdjustmentName(adjustForm.key)" />
+                <small v-if="adjustForm.key.trim() && !validAdjustmentName(adjustForm.key)" class="muted">{{adjustmentNameError}}</small>
+              </label>
               <label class="field"><span>金额（元，负数表示扣款）</span><input v-model="adjustForm.amount" type="text" inputmode="decimal" placeholder="如：500 或 -200" /></label>
               <label class="field"><span>调整原因</span><input v-model="adjustForm.reason" type="text" maxlength="200" placeholder="如：11 月绩效奖金" /></label>
             </div>
             <div class="toolbar"><span class="spacer" />
-              <button class="btn" :disabled="busy || !adjustForm.employeeId || !adjustForm.key || !adjustForm.amount || !adjustForm.reason" @click="adjust()">保存调整</button>
+              <button class="btn" :disabled="busy || !adjustForm.employeeId || !validAdjustmentName(adjustForm.key) || !adjustForm.amount || !adjustForm.reason" @click="adjust()">保存调整</button>
             </div>
           </div>
         </template>
@@ -649,10 +654,13 @@ onMounted(async()=>{
           <details v-if="!run.blocked && run.status==='draft'" :key="selectedId" class="breakdown-group quick-adjust">
             <summary>＋ 调整 {{selected.name}} 的当月工资</summary>
             <form class="grid-2" @submit.prevent="adjust(true)">
-              <label class="field">项目名称<input required maxlength="30" v-model.trim="inlineAdjustment.key" placeholder="如绩效奖金"/></label>
+              <label class="field">项目名称<input required maxlength="30" v-model.trim="inlineAdjustment.key" placeholder="如绩效奖金"
+                :aria-invalid="!!inlineAdjustment.key && !validAdjustmentName(inlineAdjustment.key)"/>
+                <small v-if="inlineAdjustment.key && !validAdjustmentName(inlineAdjustment.key)" class="muted">{{adjustmentNameError}}</small>
+              </label>
               <label class="field">金额（元，负数为扣款）<input required type="text" inputmode="decimal" v-model.trim="inlineAdjustment.amount"/></label>
               <label class="field">原因<input required maxlength="200" v-model.trim="inlineAdjustment.reason"/></label>
-              <button class="btn primary" :disabled="busy||!inlineAdjustment.key||!inlineAdjustment.reason">保存调整</button>
+              <button class="btn primary" :disabled="busy||!validAdjustmentName(inlineAdjustment.key)||!inlineAdjustment.reason">保存调整</button>
             </form>
           </details>
           <p role="status" v-if="message||error" :class="error?'alerts':'notice'">{{error||message}}</p>

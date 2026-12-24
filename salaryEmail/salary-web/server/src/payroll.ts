@@ -1,3 +1,4 @@
+import { adjustmentNameError, validAdjustmentName } from '../../shared/payroll'
 import { payrollWorkbook } from './payrollWorkbook'
 import { leavePayPolicyChanged, lockedLeaveIssue, sameAttendance, sourceIssue } from './payrollSource'
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
@@ -330,6 +331,7 @@ export function registerPayroll(app: Express) {
     ensure(row, '员工不在本期工资条中')
     const key = String(req.body?.key ?? '').trim()
     ensure(key && key.length <= 30, '请填写调整项名称')
+    ensure(validAdjustmentName(key), adjustmentNameError)
     const amountCents = toCents(req.body?.amount ?? 0)
     ensure(amountCents !== 0, '调整金额不能为零')
     const reason = String(req.body?.reason ?? '')

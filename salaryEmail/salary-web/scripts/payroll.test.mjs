@@ -146,6 +146,15 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(generated.reused, false)
   assert.equal((await call('payroll/generate', { month: '2026-11' })).reused, true)
 
+  for (const key of ['应发合计', '扣款合计', '实发总计']) {
+    const rejected = await call('payroll/runs/' + generated.id + '/adjust', {
+      employeeId: contact.id,
+      key,
+      amount: '100',
+      reason: '验证系统字段保护',
+    }, 400)
+    assert.match(rejected.error, /工资条系统字段/)
+  }
   await call('payroll/runs/' + generated.id + '/adjust', {
     employeeId: contact.id,
     key: '绩效奖金',

@@ -661,6 +661,16 @@ test('制度判定：9:30 后签到按旷工，补签和请假进入汇总', asy
   assert.equal(halfRow.policyAbsent, 240)
   assert.equal(halfRow.worked, 240)
 
+  const confirmed = analyze(make({
+    punches: [punch('2026-11-02', '09:31:00'), punch('2026-11-02', '18:00:00')],
+    resolutions: [{ person: 'E1', date: '2026-11-02', kind: '确认出勤' }],
+  }), '2026-11-30')
+  const confirmedRow = confirmed.daily.find((d) => d.date === '2026-11-02')
+  assert.equal(confirmedRow.worked, 480)
+  assert.equal(confirmedRow.absent, 0)
+  assert.equal(confirmedRow.policyAbsent, 0)
+  assert.equal(confirmedRow.pending, false)
+
   const full = analyze(make({ punches: [punch('2026-11-02', '09:31:00')] }), '2026-11-30')
   const fullRow = full.daily.find((d) => d.date === '2026-11-02')
   assert.match(fullRow.status, /旷工全天/)

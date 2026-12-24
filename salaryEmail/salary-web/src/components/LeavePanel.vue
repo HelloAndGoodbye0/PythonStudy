@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { req } from '../api'
 import { leaveTypes, type LeaveList, type LeaveRequest } from '../../shared/leave'
 
-const props = defineProps<{ role: string; employeeId: string }>()
+const props = defineProps<{ role: string; employeeId: string; initialPage?: 'review' }>()
+const emit = defineEmits<{ 'open-attendance': [month: string] }>()
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const form = ref({ type: '年假', from: today, to: today, reason: '' })
 const start = ref({ hour: '', minute: '00' })
@@ -34,7 +35,7 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const data = ref<LeaveList>({ hasApprovalAccess: false, isBackupApprover: false, annualQuota: null, requests: [], historical: [] })
-const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.employeeId ? 'apply' : 'all')
+const page = ref<'apply' | 'mine' | 'review' | 'all'>(props.initialPage ?? (props.employeeId ? 'apply' : 'all'))
 const decision = ref<{ id: string; action: string; label: string; note: string }>()
 const statuses: Record<LeaveRequest['status'], string> = {
   pending: '待审批', approved: '已批准', rejected: '已驳回', withdrawn: '已撤回',
@@ -180,7 +181,14 @@ function updateRequest() {
             <span class="badge" :class="r.status==='approved'?'success':r.status.endsWith('pending')?'warn':''">{{ statuses[r.status] }}</span>
           </div>
           <p v-if="r.reason" class="note">{{ r.reason }}</p>
-          <p v-if="r.lockedMonths.length" class="alerts">待同步锁定考勤 · {{ r.lockedMonths.join('、') }}</p>
+          <div v-if="r.lockedMonths.length" class="alerts sync-months">
+            <strong>待同步考勤</strong>
+            <span v-if="role==='employee'">{{ r.lockedMonths.join('、') }}</span>
+            <template v-else>
+              <button v-for="month in r.lockedMonths" :key="month" type="button" class="btn sm"
+                @click="emit('open-attendance',month)">查看 {{ month }} 考勤 →</button>
+            </template>
+          </div>
           <details>
             <summary>申请与审批记录</summary>
             <ul><li v-for="(h,i) in r.history" :key="i">{{ new Date(h.at).toLocaleString('zh-CN') }} · {{ h.actor }} · {{ h.action }}<span v-if="h.note"> · {{ h.note }}</span></li></ul>
@@ -240,4 +248,5 @@ function updateRequest() {
 details{margin-block:10px}
 summary{cursor:pointer}
 li{margin:5px 0;overflow-wrap:anywhere}
+.sync-months{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:10px}
 </style>

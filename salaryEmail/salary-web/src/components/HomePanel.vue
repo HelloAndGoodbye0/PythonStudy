@@ -9,7 +9,7 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{ role: string; employeeId?: string; employeeName?: string }>()
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary'): void
+  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary' | 'review'): void
 }>()
 const month = defineModel<string>('month', { required: true })
 type TodayInfo = {
@@ -126,7 +126,7 @@ type ManagerTask = {
   action: string
   tab: 'attendance' | 'leave' | 'payroll' | 'send' | 'contacts'
   runId?: string
-  subpage?: 'salary'
+  subpage?: 'salary' | 'review'
 }
 
 const attendanceState = computed(() => {
@@ -148,7 +148,7 @@ const attendanceState = computed(() => {
 
 const waitingApprovals = computed(() =>
   leaveData.value.requests.filter(r => r.canReview && ['pending', 'cancel_pending'].includes(r.status)))
-const pendingSync = computed(() => leaveData.value.requests.filter(r => r.lockedMonths.length > 0))
+const pendingSync = computed(() => leaveData.value.requests.filter(r => r.lockedMonths.includes(month.value)))
 const missingProfiles = computed(() => {
   if (!payrollAccess.value || !directory.value) return 0
   return directory.value.contacts.filter(c => c.active && !profileFor(profiles.value, c.id, month.value)).length
@@ -192,14 +192,14 @@ const tasks = computed<ManagerTask[]>(() => {
     list.push({
       id: 'approvals', module: '请假管理', title: '处理请假审批',
       detail: `${waitingApprovals.value.length} 条申请待审批或待处理撤销，审批人不能审批自己的申请`,
-      badge: `待处理 ${waitingApprovals.value.length} 条`, cls: 'warn', action: '前往审批', tab: 'leave',
+      badge: `待处理 ${waitingApprovals.value.length} 条`, cls: 'warn', action: '前往审批', tab: 'leave', subpage: 'review',
     })
   }
   if (pendingSync.value.length) {
     list.push({
       id: 'sync', module: '请假管理', title: '同步已锁定考勤',
-      detail: `${pendingSync.value.length} 条请假变更影响已锁定月份，需解锁并重锁后重新算薪`,
-      badge: `需同步 ${pendingSync.value.length} 条`, cls: 'warn', action: '查看请假管理', tab: 'leave',
+      detail: `${month.value} 有 ${pendingSync.value.length} 条请假变更待同步。由人事或管理员解锁并重新锁定考勤。`,
+      badge: `需同步 ${pendingSync.value.length} 条`, cls: 'warn', action: '查看本月考勤', tab: 'attendance',
     })
   }
   if (payrollAccess.value) {
@@ -234,11 +234,11 @@ const tasks = computed<ManagerTask[]>(() => {
 
 const statusCards = computed(() => {
   const at = attendanceState.value
-  const cards: { label: string; text: string; cls: string; tab: ManagerTask['tab']; runId?: string }[] = [
+  const cards: { label: string; text: string; cls: string; tab: ManagerTask['tab']; runId?: string; subpage?: ManagerTask['subpage'] }[] = [
     { label: '考勤', text: at.text, cls: at.cls, tab: 'attendance' },
     { label: '请假审批', text: leaveData.value.hasApprovalAccess
       ? (waitingApprovals.value.length ? `待审批 ${waitingApprovals.value.length} 条` : '已清空')
-      : '无审批权限', cls: waitingApprovals.value.length ? 'warn' : 'success', tab: 'leave' },
+      : '无审批权限', cls: waitingApprovals.value.length ? 'warn' : 'success', tab: 'leave', subpage: leaveData.value.hasApprovalAccess ? 'review' : undefined },
   ]
   if (payrollAccess.value) {
     const pay = payrollState.value
@@ -381,7 +381,7 @@ function openTask(task: ManagerTask) {
       <h3 class="mgr-title">本月状态</h3>
       <div class="status-grid">
         <button v-for="c in statusCards" :key="c.label" class="status-card" :class="c.cls"
-          @click="emit('navigate', c.tab, c.runId)">
+          @click="emit('navigate', c.tab, c.runId, c.subpage)">
           <small>{{ c.label }}</small>
           <strong>{{ c.text }}</strong>
           <span>点击进入 →</span>

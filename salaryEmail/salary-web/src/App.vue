@@ -37,15 +37,17 @@ const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
 const guided=ref(false)
 const profileTarget=ref('')
 const contactsPage=ref<'employees'|'salary'>('employees')
+const leavePage=ref<'review' | undefined>()
 function openProfile(id:string){
   navigate('contacts')
   contactsPage.value='salary'
   profileTarget.value=id
 }
 const targetRun=ref('')
-function followTask(id:Tab,runId?:string,subpage?:'salary'){
+function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'){
   navigate(id)
   if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
+  if(id==='leave' && subpage==='review')leavePage.value='review'
   guided.value=true
   if(id==='send'){
     targetRun.value=runId||''
@@ -152,6 +154,7 @@ function navigate(id:Tab){
   targetRun.value=''
   profileTarget.value=''
   contactsPage.value='employees'
+  leavePage.value=undefined
   if(id==='send'&&!dirty.value&&batch.value?.month!==workMonth.value)step(1)
   const blocked =
     (role.value === 'employee' && !['home', 'myattendance', 'leave'].includes(id)) ||
@@ -167,12 +170,16 @@ function navigate(id:Tab){
   }
   window.scrollTo(0,0)
 }
+function openAttendanceMonth(month:string){
+  if(role.value==='employee' || !/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(month))return
+  workMonth.value=month
+  followTask('attendance')
+}
 function preview(id:string){
   if(dirty.value){notify('请先保存修改，再预览或测试','err');return}
   previewId.value=id
 }
 function showRows(key:string){
-  selected.value=[]
   filter.value=key
   document.getElementById('roster')?.scrollIntoView({block:'nearest'})
 }
@@ -486,7 +493,8 @@ async function doLogout() {
     </template>
 
     <MyAttendance v-else-if="tab==='myattendance'" />
-    <LeavePanel v-else-if="tab==='leave'" :role="role" :employee-id="employeeId" />
+    <LeavePanel v-else-if="tab==='leave'" :role="role" :employee-id="employeeId"
+      :initial-page="leavePage" @open-attendance="openAttendanceMonth" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" :role="role" v-else-if="tab === 'attendance'" />
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />

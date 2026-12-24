@@ -15,6 +15,14 @@ export function validDeductionName(key:string){
  return !identity.test(key)&&!notes.test(key)&&!grossKeys.test(key)&&!netKeys.test(key)&&!separator.test(key)&&
  !nonAmount.test(key)&&!/小计|合计|总计|^(基本工资|岗位工资|津贴|全勤奖|绩效奖金|加班补贴|考勤扣款|迟到扣款|迟到次数附加扣款|早退扣款|缺卡扣款|旷工扣款)$/.test(key)
 }
+const adjustmentReserved = /小计|合计|总计|^(基本工资|全勤奖|请假扣款|缺勤扣薪|迟到扣款|迟到次数附加扣款|早退扣款|缺卡扣款|旷工扣款)$/
+export function validAdjustmentName(input: string) {
+  const key = input.trim()
+  return key.length > 0 && key.length <= 30 && !identity.test(key) && !notes.test(key) &&
+    !grossKeys.test(key) && !netKeys.test(key) && !separator.test(key) && !adjustmentReserved.test(key)
+}
+export const adjustmentNameError = '请使用独立的调整项名称，不能使用工资条系统字段'
+
 type Kind = 'income' | 'deduction' | 'summary' | 'info' | 'note' | 'other' | 'separator'
 
 // 按每张工作表的原始顺序识别，再应用显示设置。旧表没有分隔列时沿用已知扣款名。

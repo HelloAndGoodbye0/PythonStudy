@@ -337,6 +337,7 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
       const fix = resolved.get(key)
       if (fix?.kind === '确认出勤') {
         row.worked = need
+        row.absent = row.policyAbsent = 0
         row.late = row.early = 0
         row.missedCount = 0
       }

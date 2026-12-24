@@ -38,7 +38,13 @@ const visibleIds = computed(() => filtered.value.filter(eligible).map((e) => e.i
 const allChecked = computed(
   () => visibleIds.value.length > 0 && visibleIds.value.every((id) => props.selected.includes(id)),
 )
-watch([keyword,sheet,status],()=>setSelected([]))
+const selectionNotice = ref('')
+watch([() => keyword.value.trim().toLowerCase(), sheet, status], () => {
+  if (!props.selected.length) return
+  selectionNotice.value = '筛选条件已变更，已清空原先勾选的 ' + props.selected.length + ' 人。请重新选择。'
+  setSelected([])
+})
+watch(() => props.selected.length, count => { if (count) selectionNotice.value = '' })
 watch(()=>props.employees,()=>{if(!sheets.value.includes(sheet.value))sheet.value='all'})
 const selectedSet = computed(() => new Set(props.selected))
 const unmatched = computed(() => props.employees.filter((e) => !e.valid).length)
@@ -110,6 +116,7 @@ const selectedCount = computed(() => props.selected.length)
       <button v-if="selectedCount" class="btn sm" @click="setSelected([])">清空选择</button>
       <span class="spacer"/>
       <span class="mini muted">已选 {{selectedCount}} 人 · 下一步仅核对，不发邮件</span>
+      <span v-if="selectionNotice" class="selection-notice mini" role="status">{{selectionNotice}}</span>
     </div>
     <div v-if="unmatched" class="alerts" style="margin-bottom:12px">
       有 <b>{{ unmatched }}</b> 人还没有可用邮箱，请点该行「补邮箱」手动指定，或到「员工管理」更新员工档案。
@@ -119,7 +126,7 @@ const selectedCount = computed(() => props.selected.length)
       <table class="grid">
         <thead>
           <tr>
-            <th style="width: 36px"><input type="checkbox" aria-label="全选当前结果" :disabled="!filtered.length" :checked="allChecked" @change="toggleAll" /></th>
+            <th style="width: 36px"><input type="checkbox" aria-label="全选当前结果" :disabled="busy || !visibleIds.length" :checked="allChecked" @change="toggleAll" /></th>
             <th>工号</th><th>姓名</th>
             <th>邮箱</th>
             <th>来源</th>
@@ -187,3 +194,7 @@ const selectedCount = computed(() => props.selected.length)
     <div v-if="!filtered.length" class="empty"><Icon name="inbox" :size="38"/>{{employees.length?'没有符合筛选条件的员工':'选择工资条后，员工明细将显示在这里'}}</div>
   </div>
 </template>
+
+<style scoped>
+.selection-notice{flex-basis:100%;color:#805020}
+</style>
