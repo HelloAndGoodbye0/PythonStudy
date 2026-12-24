@@ -143,7 +143,7 @@ function edit(c?:Contact) {
   error.value=message.value=''
   draft.value=c ? {...c,phone:c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码'] ?? '',
     position:c.position ?? c.extra?.['岗位'] ?? ''} :
-    {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true}
+    {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true,leaveDate:''}
 }
 function save(continuePay=false, initialPassword?:string) {
   const person = draft.value

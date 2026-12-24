@@ -9,6 +9,7 @@ import {
   makeupSlot,
   workday,
   type Period,
+  type Person,
   type Resolution,
   type Shift,
 } from '../../shared/attendance'
@@ -19,6 +20,37 @@ import { approvedLeaveRows, changedLockedLeaveRequests } from '../../shared/leav
 import { store } from './store'
 
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+/** 按员工档案的入职 / 离职日期推导本月在岗名单；保留本月已有打卡、核对或请假记录的离职人员以便历史可读。 */
+function monthPeople(month: string, p?: Period): Person[] {
+  const first = month + '-01',
+    last = dates(month).at(-1)!
+  const referenced = (id: string) =>
+    !!p &&
+    (p.punches.some((v) => v.person === id) ||
+      p.resolutions.some((v) => v.person === id) ||
+      (p.leaves ?? []).some((v) => v.person === id))
+  const result: Person[] = []
+  for (const c of store.contacts) {
+    const old = p?.people.find((x) => x.id === c.id)
+    let from = c.hireDate && c.hireDate > first ? c.hireDate : undefined
+    let to = c.leaveDate && c.leaveDate < last ? c.leaveDate : undefined
+    // 兼容历史月份已有的手工在岗区间：取档案日期与历史区间的交集，档案日期变化仍可收窄范围。
+    if (old?.from && (!from || old.from > from)) from = old.from
+    if (old?.to && (!to || old.to < to)) to = old.to
+    const person: Person = {
+      id: c.id,
+      empNo: c.empNo,
+      name: c.name,
+      department: c.department,
+    }
+    if (from) person.from = from
+    if (to) person.to = to
+    const inMonth = (!person.from || person.from <= last) && (!person.to || person.to >= first)
+    if (inMonth || referenced(c.id)) result.push(person)
+  }
+  for (const old of p?.people ?? []) if (!result.some((x) => x.id === old.id)) result.push(old)
+  return result
+}
 // 完整名单只用于匹配下一份文件。旧月份从原始导入记录还原范围，作废打卡不移除员工。
 function attendanceScope(p: Period): Period {
   const ids = new Set(
@@ -48,15 +80,10 @@ function currentAnalysis(p: Period) {
 function ensure(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message)
 }
-function roster() {
-  return store.contacts
-    .filter((c) => c.active)
-    .map(({ id, empNo, name, department }) => ({ id, empNo, name, department }))
-}
 function initial(month: string): Period {
   const p: Period = {
     month,
-    people: roster(),
+    people: monthPeople(month),
     rules: structuredClone(defaults),
     penaltyRules: globalPenaltyRules(),
     calendar: {},
@@ -70,7 +97,10 @@ function initial(month: string): Period {
 }
 function load(key: string) {
   ensure(/^20\d\d-(0[1-9]|1[0-2])$/.test(key), '请选择有效考勤月份')
-  return store.attendance(key) ?? initial(key)
+  const p = store.attendance(key) ?? initial(key)
+  if (p.locked) return p
+  p.people = monthPeople(key, p)
+  return p
 }
 /** 扣款规则为公司统一配置；首次使用时从已有月份迁移，之后所有月份共用同一版本。 */
 export function globalPenaltyRules(): PenaltyRules {
@@ -113,12 +143,8 @@ function results(p: Period) {
 }
 function view(raw: Period) {
   const p = attendanceScope(raw)
-  const rosterChanged =
-    !p.locked &&
-    roster().some((c) => !raw.people.some((x) => x.id === c.id && x.empNo === c.empNo && x.name === c.name))
   return {
     hasRoster: raw.people.length > 0,
-    rosterChanged,
     pendingLeaveSync: raw.locked ? changedLockedLeaveRequests(raw, store.leaveRequests()).size : 0,
     period: {
       ...p,
@@ -222,15 +248,6 @@ function change(p: Period, b: any): string {
     p.penaltyRules = rules
     return '更新公司统一考勤扣款规则'
   }
-  if (b.action === 'sync') {
-    const active = roster()
-    const keep = new Set(scope.people.map((c) => c.id))
-    p.people = [
-      ...active.map((c) => ({ ...p.people.find((x) => x.id === c.id), ...c })),
-      ...p.people.filter((c) => keep.has(c.id) && !active.some((x) => x.id === c.id)),
-    ]
-    return '同步在职员工，保留本月已有记录的离职人员'
-  }
   if (b.action === 'lock') {
     ensure(scope.people.length, '没有员工可供结算')
     ensure(p.month < today().slice(0, 7), '自然月结束后才可锁定正式考勤')
@@ -265,19 +282,8 @@ function change(p: Period, b: any): string {
     delete p.snapshot
     return '解锁月份'
   }
-  ensure(['range', 'resolve', 'undo', 'void', 'punch'].includes(b.action), '不支持该考勤操作')
+  ensure(['resolve', 'undo', 'void', 'punch'].includes(b.action), '不支持该考勤操作')
   ensure(person, '请选择员工')
-  if (b.action === 'range') {
-    ensure(days.includes(b.from) && days.includes(b.to) && b.from <= b.to, '请选择本月在岗日期范围')
-    person.from = b.from
-    person.to = b.to
-    ensure(
-      !p.punches.some((v) => v.person === person.id && !v.voidReason && !employed(person, v.date)),
-      '区间外有打卡记录，请先核对',
-    )
-    clear(person.id, days[0], days.at(-1)!)
-    return person.empNo + ' 在岗区间 ' + b.from + ' 至 ' + b.to
-  }
   ensure(days.includes(d) && employed(person, d), '日期超出当月在岗区间')
   const label = person.empNo + ' ' + d + ' '
   if (b.action === 'resolve') {

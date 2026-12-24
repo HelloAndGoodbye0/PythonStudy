@@ -408,9 +408,6 @@ const customOverLimit = computed(() => action.value === 'resolve' && form.value.
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <div v-if="busy && !p" class="empty">正在读取考勤…</div>
     <template v-if="p && a">
-      <p class="alerts" v-if="state?.rosterChanged">
-        当前在职档案与本月名单有差异。请先核对人员，确需加入本月时到「考勤设置」同步。
-      </p>
       <template v-if="page === 1">
         <div class="stats">
           <button v-for="m in metrics" :key="m.name" @click="go(m.target)">

@@ -110,7 +110,6 @@ export type Preview = {
 }
 export type View = {
   hasRoster: boolean
-  rosterChanged: boolean
   pendingLeaveSync: number
   period: Period
   analysis: Analysis

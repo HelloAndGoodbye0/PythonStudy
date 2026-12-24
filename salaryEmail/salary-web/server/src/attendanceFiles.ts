@@ -107,7 +107,7 @@ export async function readAttendance(
   )
     errors.push('请核对文件格式和必需列。横向表请使用 1日、2日…作为列名。')
   if (people.size !== p.people.length || people.has(''))
-    errors.push('员工工号重复或缺失，请先修正员工档案并同步')
+    errors.push('员工工号重复或缺失，请先修正员工档案')
   const selected = [
     ...required,
     'name',
@@ -151,7 +151,7 @@ export async function readAttendance(
         if (errors.length < 30) errors.push('第 ' + n + ' 行 · ' + message)
       }
       if (!person || !no || (get('name') && get('name') !== person.name))
-        return bad('工号或姓名未匹配，请核对员工档案和当月名单')
+        return bad('工号或姓名未匹配，请核对员工档案与本月在岗名单')
       matched.add(person.id)
       function add(date: string, t: string) {
         const parts = t.trim().split(/[T\s]+/)

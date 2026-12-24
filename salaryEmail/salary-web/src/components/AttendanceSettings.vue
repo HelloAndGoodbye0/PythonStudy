@@ -10,15 +10,6 @@ const preview = computed(() => ({ ...props.p, rules: rules.value, calendar: cale
 const days = dates(props.p.month)
 const weekday = ['日', '一', '二', '三', '四', '五', '六']
 const times = { start: '上班', lunch: '午休开始', resume: '午休结束', end: '下班' }
-const person = ref(props.p.people[0]?.id || '')
-const from = ref(days[0]),
-  to = ref(days.at(-1)!)
-function select() {
-  const c = props.p.people.find((c) => c.id === person.value)
-  from.value = c?.from || days[0]
-  to.value = c?.to || days.at(-1)!
-}
-select()
 function toggle(d: string) {
   if (d in calendar.value) delete calendar.value[d]
   else calendar.value[d] = !workday(preview.value, d)
@@ -104,25 +95,6 @@ function save() {
       <button class="btn primary" @click="save">保存规则并重新计算</button>
     </section>
     </fieldset>
-    <fieldset :disabled="!!p.locked || busy">
-    <section class="card">
-      <h3>本次导入员工</h3>
-      <p class="muted">
-        仅显示本次导入的员工。同步在职员工可更新导入匹配名单，不会增加本次考勤人数。
-      </p>
-      <button class="btn" @click="emit('save', { action: 'sync' })">同步在职员工</button>
-      <div class="toolbar" v-if="p.people.length">
-        <select aria-label="调整员工" v-model="person" @change="select">
-          <option v-for="c in p.people" :key="c.id" :value="c.id">{{ c.name }} · {{ c.empNo }}</option>
-        </select>
-        <label>在岗开始 <input type="date" v-model="from" :min="days[0]" :max="days.at(-1)" /></label>
-        <label>在岗结束 <input type="date" v-model="to" :min="days[0]" :max="days.at(-1)" /></label>
-        <button class="btn" @click="emit('save', { action: 'range', person, from, to })">
-          保存区间并重算
-        </button>
-      </div>
-    </section>
-    </fieldset>
   </div>
 </template>
 <style scoped>
@@ -173,10 +145,6 @@ fieldset {
 }
 .calendar .custom {
   border-color: #d5903a;
-}
-.toolbar {
-  flex-wrap: wrap;
-  margin-top: 15px;
 }
 @media (max-width: 800px) {
   .cols {

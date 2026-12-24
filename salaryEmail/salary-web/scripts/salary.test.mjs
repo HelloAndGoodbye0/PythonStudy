@@ -78,6 +78,12 @@ async function upload(csv, path = 'import', file = '2026-10.csv') {
   fd.append('file', new Blob([csv]), file)
   return call(path, fd)
 }
+async function setContactDates(id, patch = {}, status = 200) {
+  const dir = await call('contacts')
+  const contact = dir.contacts.find(c => c.id === id)
+  assert.ok(contact, '测试需要有效的员工档案')
+  return call('contacts', { ...contact, ...patch, revision: dir.revision }, status)
+}
 async function current() {
   const { employees, meta } = await call('employees')
   return { ids: employees.map((e) => e.id), revision: meta.batch.revision }
@@ -513,6 +519,7 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   const dir=await call('contacts')
   const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org',initialPassword:'onboarding-test-pass'})
   const person=added.contacts[0].id
+  await setContactDates(person, { hireDate: '2020-01-01' })
   const path='attendance/2024-04'
   const before=await current()
   const getBook=async(suffix)=>{
@@ -548,7 +555,7 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
     if(status===200)v=res
   }
   await act('lock',{confirmed:true},400)
-  await act('range',{person,from:'2024-04-01',to:'2024-04-03'})
+  await setContactDates(person, { leaveDate: '2024-04-03' })
   await act('settings',{rules:v.period.rules,calendar:{'2024-04-03':false}})
   assert.equal(v.analysis.summary[0].expected,2)
   const leave={person,start:'2024-04-02T09:00',end:'2024-04-02T18:00',kind:'请假',type:'年假',reason:'休假'}
@@ -561,7 +568,8 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   await act('resolve',{date:'2024-04-02',person,kind:'确认缺勤'})
   await act('lock',{confirmed:true})
   await act('punch',{person,date:'2024-04-01',time:'17:00'},400)
-  await act('sync',{version:0},400)
+  await act('range',{person,from:'2024-04-01',to:'2024-04-03'},400)
+  await act('sync',{},400)
   const pay=await call(path+'/payroll')
   assert.equal(pay.employees[0].worked,480)
   assert.equal(pay.employees[0].absent,480)
@@ -617,6 +625,7 @@ test('attendance round trip: imported punches, anomalies and monthly lock',async
   assert.equal(sameImported.period.punches[0].makeupType, undefined)
   assert.match(sameImported.period.punches[0].source,/文件导入/)
   assert.deepEqual(await current(),before)
+  await setContactDates(person, { leaveDate: '' })
 })
 test('attendance formats: daily pair, monthly matrix, mapping, invalid dates and unknown employee',async()=>{
   const path='attendance/2024-05/import'
@@ -727,7 +736,6 @@ test('补签次数限制可通过考勤接口维护，旧人工请假写入接�
     const res = await call(path, { version: v.period.version, action, ...body }, status)
     if (status === 200) v = res
   }
-  await act('range', { person, from: '2024-07-01', to: '2024-07-31' })
   const wrongMorning = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-07-01', time: '09:10', makeupType: 'offDuty' }, 400)
   assert.match(wrongMorning.error, /补签类型与打卡时间不符/)
   const wrongAfternoon = await call(path, { version: v.period.version, action: 'punch', person, date: '2024-07-01', time: '18:10', makeupType: 'onDuty' }, 400)
@@ -769,7 +777,7 @@ test('锁定月份仍可保存扣款规则，其他考勤规则仍被拦截',asy
   assert.equal(preview.errors.length,0)
   let v=await file(0,preview.token)
   const person=v.period.people[0].id
-  v=await call(path,{version:v.period.version,action:'range',person,from:'2024-06-03',to:'2024-06-03'})
+  await setContactDates(person, { leaveDate: '2024-06-03' })
   v=await call(path,{version:v.period.version,action:'lock',confirmed:true})
   assert.ok(v.period.locked)
   const first=v.period
@@ -814,6 +822,7 @@ test('锁定月份仍可保存扣款规则，其他考勤规则仍被拦截',asy
   assert.ok(saved.period.penaltyRules.revision)
   await call(path,{version:saved.period.version,action:'settings',rules:saved.period.rules,calendar:{}},400)
   await call(path,{version:saved.period.version,action:'penaltyRules',rules:{items:[{key:'迟到扣款',mode:'无效方式'}]}},400)
+  await setContactDates(person, { leaveDate: '' })
 })
 
 test('attendance scope follows the latest file while the full roster remains available for matching',async()=>{
@@ -822,6 +831,9 @@ test('attendance scope follows the latest file while the full roster remains ava
   for(const empNo of ['002','003']){
     dir=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤'+empNo,empNo,active:true,email:empNo+'@example.org',initialPassword:'onboarding-test-pass'})
   }
+  for(const empNo of ['002','003'])
+    await setContactDates(dir.contacts.find(c=>c.empNo===empNo).id, { hireDate: '2020-01-01' })
+  dir=await call('contacts')
   const second=dir.contacts.find(c=>c.empNo==='002').id
   let v=await call(path)
   async function replace(rows){
@@ -865,7 +877,8 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   const employee = directory.contacts.find(p => p.empNo === '002')
   const reviewer = directory.contacts.find(p => p.empNo === '003')
   const dept = await call('departments',{revision:directory.revision,name:'独立测试部'})
-  const updated = await call('contacts',{revision:dept.revision,department:'独立测试部',
+  await setContactDates(employee.id, { hireDate: '2025-01-02', leaveDate: '2025-01-03' })
+  const updated = await call('contacts',{revision:(await call('contacts')).revision,department:'独立测试部',
     name:'跨部门测试',empNo:'L004',active:true,email:'l004@example.org',initialPassword:'onboarding-test-pass'})
   const outsider = updated.contacts.find(p => p.empNo === 'L004')
   for (const person of [employee, reviewer, outsider])
@@ -990,6 +1003,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   await signIn(reviewer)
   cookie = adminCookie
   await call('auth/password', { currentPassword:'test-secret', newPassword:'another-new-password' },403)
+  await setContactDates(employee.id, { hireDate: '2020-01-01', leaveDate: '' })
 })
 
 test('精确请假时间按工作时段计算，保留其余工时，并兼容历史半天记录', async () => {
@@ -1087,8 +1101,6 @@ test('自定义核对覆盖异常日工时与扣项，并纳入锁定内容指�
   let v = await call(path)
   const calendar = Object.fromEntries(dates('2024-05').map(d => [d, d === day]))
   v = await call(path, { version: v.period.version, action: 'settings', rules: v.period.rules, calendar })
-  for (const c of v.period.people)
-    v = await call(path, { version: v.period.version, action: 'range', person: c.id, from: day, to: day })
   assert.ok(v.analysis.daily.some(d => d.person === person && d.date === day && d.pending))
   const act = async (body, status = 200) => {
     const res = await call(path, { version: v.period.version, action: 'resolve', ...body }, status)
@@ -1506,6 +1518,57 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     await call('leave/quota-config')
     cookie = adminCookie
     await call('attendance/penalty-rules', { rules: original }, 200, 'POST')
+  } finally {
+    cookie = adminCookie
+  }
+})
+
+test('离职日期校验与按档案自动同步本月在岗名单，移除手动同步和在岗区间操作', async () => {
+  const adminCookie = cookie
+  try {
+    const dir = await call('contacts')
+    const dept = dir.contacts.find(c => c.active).department
+    const created = await call('contacts', {
+      revision: dir.revision, name: '离职日期测试', empNo: 'LD001',
+      active: true, email: 'ld001@example.org', department: dept,
+      initialPassword: 'leave-date-password',
+    })
+    const person = created.contacts.find(c => c.empNo === 'LD001')
+    await setContactDates(person.id, { leaveDate: '2026-02-30' }, 400)
+    await setContactDates(person.id, { leaveDate: '2020-01-01' }, 400)
+    await setContactDates(person.id, { hireDate: '2026-09-10', leaveDate: '2026-09-20' })
+
+    const september = await call('attendance/2026-09')
+    assert.equal(september.rosterChanged, undefined)
+    const row = september.period.people.find(c => c.id === person.id)
+    assert.equal(row?.from, '2026-09-10')
+    assert.equal(row?.to, '2026-09-20')
+    assert.ok(!(await call('attendance/2026-08')).period.people.some(c => c.id === person.id))
+    assert.ok(!(await call('attendance/2026-10')).period.people.some(c => c.id === person.id))
+
+    await call('attendance/2026-09', { version: september.period.version, action: 'sync' }, 400)
+    await call('attendance/2026-09', {
+      version: september.period.version, action: 'range', person: person.id,
+      from: '2026-09-10', to: '2026-09-20',
+    }, 400)
+
+    const csv = (date) => '工号,日期,上班时间,下班时间\nLD001,' + date + ',09:00,18:00'
+    const importCsv = async (content, version, token) => {
+      const fd = new FormData()
+      fd.append('file', new Blob([content]), 'attendance.csv')
+      fd.append('version', String(version))
+      if (token) fd.append('token', token)
+      return call('attendance/2026-09/import', fd)
+    }
+    const outside = await importCsv(csv('2026-09-21'), september.period.version)
+    assert.match(outside.errors.join(' '), /超出所选月份、在岗区间/)
+    const inside = await importCsv(csv('2026-09-15'), september.period.version)
+    assert.deepEqual(inside.errors, [])
+    assert.equal(inside.added, 2)
+    const imported = await importCsv(csv('2026-09-15'), september.period.version, inside.token)
+    assert.deepEqual(imported.period.people.find(c => c.id === person.id)?.from, '2026-09-10')
+    assert.equal(imported.analysis.summary.find(s => s.id === person.id)?.expected, 7)
+    await setContactDates(person.id, { hireDate: '2020-01-01', leaveDate: '' })
   } finally {
     cookie = adminCookie
   }

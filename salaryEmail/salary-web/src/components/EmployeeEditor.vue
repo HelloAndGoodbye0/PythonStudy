@@ -57,6 +57,7 @@ const errors = computed(()=>{
   if(!p.name) result.name='请填写员工姓名'
   if(!props.directory.departments.includes(p.department)) result.department='请选择所属部门'
   if(p.phone && !/^\+?\d[\d -]{5,26}\d$/.test(p.phone)) result.phone='请检查手机号格式'
+  if(p.hireDate && p.leaveDate && p.leaveDate < p.hireDate) result.leaveDate='离职日期不能早于入职日期'
   if(p.active && !p.email) result.email='在职员工需要填写工资接收邮箱'
   else if(p.email && !/^[^\s@,;<>:"\\()\[\]，；]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(p.email)) result.email='请填写有效的邮箱地址'
   else if(p.active && /\.invalid$/i.test(p.email)) result.email='启用前请替换模拟邮箱'
@@ -123,6 +124,10 @@ onBeforeUnmount(()=>modal.value?.close())
           <label>入职日期
             <input type="date" v-model="person.hireDate" :disabled="!original || busy" :aria-label="'入职日期'"/>
             <small v-if="!original">新增员工时自动记录为当天</small>
+          </label>
+          <label>离职日期
+            <input type="date" v-model="person.leaveDate" :disabled="busy" aria-label="离职日期" :aria-invalid="!!issue('leaveDate')"/>
+            <small v-if="issue('leaveDate')">{{errors.leaveDate}}</small>
           </label>
         </div>
       </fieldset>
