@@ -72,3 +72,19 @@ export function approvedLeaveRows(period: Period, requests: LeaveRequest[]): Lea
     })
   })
 }
+
+// 按锁定快照中的员工范围比较请假，返回需要同步的申请 ID。
+export function changedLockedLeaveRequests(period: Period, requests: LeaveRequest[]): Set<string> {
+  if (!period.locked || !period.snapshot) return new Set()
+  const included = new Set(period.snapshot.summary.map(row => row.id))
+  const relevant = requests.filter(request => included.has(request.employeeId) &&
+    request.from.slice(0, 7) <= period.month && request.to.slice(0, 7) >= period.month)
+  const previous = new Map((period.approvedLeaves ?? []).filter(row => included.has(row.person))
+    .map(row => [row.id, JSON.stringify(row)]))
+  const current = new Map(approvedLeaveRows(period, relevant).map(row => [row.id, JSON.stringify(row)]))
+  const changed = new Set<string>()
+  for (const id of new Set([...previous.keys(), ...current.keys()])) {
+    if (previous.get(id) !== current.get(id)) changed.add(id.slice(0, id.lastIndexOf(':')))
+  }
+  return changed
+}

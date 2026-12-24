@@ -291,7 +291,8 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
           }
           const first = unique[0],
             last = unique[unique.length - 1]
-          const late = first - part[0][0]
+          // 只统计首次打卡前、仍应出勤的分钟，排除午休和批准的请假。
+          const late = length(cut(part, first, 1440))
           const lateLimit = p.rules.lateToAbsentAfter ?? 30
           const morningPart = part[0][0] < shift[0][1]
           // 有批准请假时，迟到按累计迟到处理，不再升级为旷工半天/全天，避免与请假重复扣款
@@ -299,10 +300,17 @@ export function analyze(p: Period, today: string, nowMinutes = 1440): Analysis {
             onDutyLate = true
             const afternoonPunch = clocks.some((t) => t >= shift[1][0])
             const absentMinutes = afternoonPunch ? 240 : 480
-            row.absent += absentMinutes
+            // 旷工扣款使用制度分钟，实际缺勤只占用出勤那一段的班次时间。
+            const missedWorkMinutes = groupByHalf ? (afternoonPunch ? length(part) : need) : absentMinutes
+            row.absent += missedWorkMinutes
             row.policyAbsent += absentMinutes
-            row.worked = Math.max(0, need - absentMinutes)
             flags.push(afternoonPunch ? '旷工半天' : '旷工全天')
+            if (groupByHalf) {
+              // 四次打卡班次的下午工时由下午打卡单独核算。
+              if (!afternoonPunch) break
+            } else {
+              row.worked = Math.max(0, need - absentMinutes)
+            }
             continue
           }
           if (unique.length < 2) {

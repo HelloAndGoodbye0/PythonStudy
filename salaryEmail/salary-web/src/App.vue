@@ -43,8 +43,9 @@ function openProfile(id:string){
   profileTarget.value=id
 }
 const targetRun=ref('')
-function followTask(id:Tab,runId?:string){
+function followTask(id:Tab,runId?:string,subpage?:'salary'){
   navigate(id)
+  if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
   guided.value=true
   if(id==='send'){
     targetRun.value=runId||''

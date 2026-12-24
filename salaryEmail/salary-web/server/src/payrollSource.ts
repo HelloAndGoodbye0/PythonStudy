@@ -1,3 +1,4 @@
+import { changedLockedLeaveRequests } from '../../shared/leave'
 import type { Period } from '../../shared/attendance'
 import type { PayrollRun } from '../../shared/salary'
 import { store } from './store'
@@ -11,6 +12,13 @@ export function sameAttendance(run: PayrollRun, p: Period | undefined) {
     (!!p.contentHash && source.locked === p.versions?.[p.contentHash]?.firstLocked)
 }
 
+export function lockedLeaveIssue(period: Period | undefined) {
+  if (!period?.locked || !period.snapshot) return ''
+  return changedLockedLeaveRequests(period, store.leaveRequests()).size
+    ? '存在待同步的请假变更，请解锁并重新锁定考勤后重新算薪'
+    : ''
+}
+
 export function leavePayPolicyChanged(run: PayrollRun, period: Period | undefined) {
   if (!period?.approvedLeaves?.length) return false
   return store.globalLeavePayPolicy()?.revision !== run.leavePayPolicy?.revision
@@ -21,6 +29,8 @@ export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)
   const p = store.attendance(run.month)
   if (!sameAttendance(run, p))
     return '来源考勤已解锁或变更，请重新算薪'
+  const leaveIssue = lockedLeaveIssue(p)
+  if (leaveIssue) return leaveIssue
   if (leavePayPolicyChanged(run, p)) return '请假计薪规则已变更，请重新算薪'
   const currentRules = store.attendancePenaltyRules() ?? p?.penaltyRules
   if (run.penaltyRules && currentRules?.revision !== run.penaltyRules.revision)

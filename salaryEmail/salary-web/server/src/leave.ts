@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Express, Response } from 'express'
-import { approvedLeaveRows, leaveBoundary, leaveTypes, type LeaveRequest } from '../../shared/leave'
+import { approvedLeaveRows, changedLockedLeaveRequests, leaveBoundary, leaveTypes, type LeaveRequest } from '../../shared/leave'
 import { dates, defaults, minutes, workday, type Period } from '../../shared/attendance'
 import {
   annualLeaveUsedMinutes, defaultLeaveQuotaConfig, quotaDaysFor, quotaMinutesFor,
@@ -90,6 +90,25 @@ function quotaSummary(employeeId: string, year: string, config: LeaveQuotaConfig
     minutes: totalMinutes, usedMinutes, remainingMinutes,
     usedDays: Math.round(usedMinutes / perDay * 100) / 100,
     remainingDays: Math.round(remainingMinutes / perDay * 100) / 100,
+  }
+}
+
+function checkAnnualQuota(request: LeaveRequest, hireDate?: string) {
+  if (request.type !== '年假') return
+  const employeeId = request.employeeId
+  const config = leaveQuotaConfig()
+  const periods = store.allAttendance()
+  const existing = store.leaveRequests().filter(row => row.id !== request.id)
+  for (let year = Number(request.from.slice(0, 4)); year <= Number(request.to.slice(0, 4)); year++) {
+    const y = String(year)
+    const total = quotaMinutesFor(y, employeeId, hireDate, config)
+    const used = annualLeaveUsedMinutes(existing, employeeId, y,
+      m => periods.find(p => p.month === m), defaults, store.contacts, [request])
+    if (used > total) {
+      const days = quotaDaysFor(y, employeeId, hireDate, config)
+      const usedDays = (used / (config.hoursPerDay * 60)).toFixed(2)
+      throw Error(`年假额度不足：${y} 年度额度 ${days} 天，已用（含本次）${usedDays} 天`)
+    }
   }
 }
 
@@ -194,8 +213,12 @@ export function registerLeave(app: Express) {
   })
   app.get('/api/leave/requests', (_req, res) => {
     const periods = manager(res) ? store.allAttendance() : store.allAttendance().filter(p => p.locked)
-    const requests = store.leaveRequests().filter(r => manager(res) ||
+    const allRequests = store.leaveRequests()
+    const requests = allRequests.filter(r => manager(res) ||
       r.employeeId === res.locals.employeeId || canReview(res, r))
+    const changedByMonth = periods.map(period => ({
+      month: period.month, changed: changedLockedLeaveRequests(period, allRequests),
+    }))
     res.json({
       hasApprovalAccess: hasApprovalAccess(res),
       isBackupApprover: isBackupApprover(res),
@@ -205,12 +228,7 @@ export function registerLeave(app: Express) {
       requests: requests.map(r => ({
         ...r,
         canReview: canReview(res, r),
-        lockedMonths: periods.filter(p => {
-          if (!p.locked || p.month < r.from.slice(0, 7) || p.month > r.to.slice(0, 7)) return false
-          const applied = p.approvedLeaves?.filter(row => row.id.startsWith(r.id + ':')) ?? []
-          const current = approvedLeaveRows(p, [r])
-          return JSON.stringify(applied) !== JSON.stringify(current)
-        }).map(p => p.month),
+        lockedMonths: changedByMonth.filter(row => row.changed.has(r.id)).map(row => row.month),
       })),
       historical: manager(res) ? periods.flatMap(p => (p.leaves ?? []).map(row => ({
         ...row, name: p.people.find(person => person.id === row.person)?.name || row.person,
@@ -242,22 +260,7 @@ export function registerLeave(app: Express) {
       history: [{ at: new Date().toISOString(), actor: describeActor(res), action: '提交请假', note: '' }],
     }
     ensure(!conflicting(request, store.leaveRequests()), '该时段已存在请假申请')
-    if (type === '年假') {
-      const config = leaveQuotaConfig()
-      const periods = store.allAttendance()
-      const existing = store.leaveRequests()
-      for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year++) {
-        const y = String(year)
-        const total = quotaMinutesFor(y, person.id, person.hireDate, config)
-        const used = annualLeaveUsedMinutes(existing, person.id, y,
-          m => periods.find(p => p.month === m), defaults, store.contacts, [request])
-        if (used > total) {
-          const days = quotaDaysFor(y, person.id, person.hireDate, config)
-          const usedDays = (used / (config.hoursPerDay * 60)).toFixed(2)
-          throw Error(`年假额度不足：${y} 年度额度 ${days} 天，已用（含本次）${usedDays} 天`)
-        }
-      }
-    }
+    checkAnnualQuota(request, person.hireDate)
     store.saveLeaveRequest(request)
     res.status(201).json({ ok: true })
   })
@@ -283,7 +286,9 @@ export function registerLeave(app: Express) {
       const cancellation = request.status === 'cancel_pending'
       if (action === 'reject') ensure(note, '请填写驳回意见')
       if (action === 'approve' && !cancellation) {
-        ensure(store.contacts.some(c => c.id === request.employeeId && c.active), '员工已停用或删除')
+        const person = store.contacts.find(c => c.id === request.employeeId && c.active)
+        ensure(person, '员工已停用或删除')
+        checkAnnualQuota(request, person.hireDate)
         ensure(!conflicting(request, store.leaveRequests()), '该时段已存在其他申请')
       }
       request.status = action === 'approve' ? (cancellation ? 'cancelled' : 'approved')

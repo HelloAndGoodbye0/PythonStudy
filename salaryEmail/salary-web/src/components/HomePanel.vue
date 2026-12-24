@@ -9,7 +9,7 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{ role: string; employeeId?: string; employeeName?: string }>()
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string): void
+  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary'): void
 }>()
 const month = defineModel<string>('month', { required: true })
 type TodayInfo = {
@@ -126,6 +126,7 @@ type ManagerTask = {
   action: string
   tab: 'attendance' | 'leave' | 'payroll' | 'send' | 'contacts'
   runId?: string
+  subpage?: 'salary'
 }
 
 const attendanceState = computed(() => {
@@ -206,7 +207,7 @@ const tasks = computed<ManagerTask[]>(() => {
       list.push({
         id: 'profiles', module: '员工管理', title: '补齐本月薪资档案',
         detail: `${missingProfiles.value} 名在职员工缺少 ${month.value} 生效的薪资标准`,
-        badge: `待建 ${missingProfiles.value} 人`, cls: 'warn', action: '前往薪资档案', tab: 'contacts',
+        badge: `待建 ${missingProfiles.value} 人`, cls: 'warn', action: '前往薪资档案', tab: 'contacts', subpage: 'salary',
       })
     }
     const pay = payrollState.value
@@ -248,7 +249,7 @@ const statusCards = computed(() => {
   return cards
 })
 function openTask(task: ManagerTask) {
-  emit('navigate', task.tab, task.runId)
+  emit('navigate', task.tab, task.runId, task.subpage)
 }
 </script>
 <template>

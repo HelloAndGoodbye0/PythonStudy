@@ -1003,10 +1003,21 @@ test('部分时段请假按迟到累计，早退不重复计入已批准请假',
   assert.equal(late.status,'迟到')
   assert.equal(late.pending,true)
   // 无请假时 9:30 后签到仍按公司制度判旷工半天
-  const noLeave = { ...base, punches: ['09:40','12:00','13:00','18:00'].map(time => ({ person:'test', date, time, source:'文件导入' })) }
+  const noLeave = { ...base, rules: { ...defaults, punches:4 }, punches: ['09:40','12:00','13:00','18:00'].map(time => ({ person:'test', date, time, source:'文件导入' })) }
   const absent = analyze(noLeave, '2025-02-01').daily.find(row => row.date === date)
   assert.equal(absent.policyAbsent,240)
+  assert.equal(absent.worked,300)
+  assert.equal(absent.absent,180)
+  assert.equal(absent.worked + absent.absent,480)
   assert.match(absent.status,/旷工半天/)
+  const afternoonShort = { ...noLeave, punches: noLeave.punches.map(p =>
+    p.time === '18:00' ? { ...p, time:'17:00' } : p) }
+  const short = analyze(afternoonShort, '2025-02-01').daily.find(row => row.date === date)
+  assert.equal(short.worked,240)
+  assert.equal(short.early,60)
+  const acrossLunch = check('09:00','11:00',['13:00','18:00'])
+  assert.equal(acrossLunch.late,60)
+  assert.equal(acrossLunch.worked,300)
   // 上午请 2 小时正常出勤不受影响
   const morning = check('09:00','11:00',['11:00','18:00'])
   assert.equal(morning.worked,360)
@@ -1164,7 +1175,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     assert.equal(row.days, 15)
     assert.equal(row.minutes, 15 * 8 * 60)
     await call('leave/quota-config', { ...config, revision: 'stale' }, 400)
-    const saved = await call('leave/quota-config', {
+    let saved = await call('leave/quota-config', {
       ...config, adjustments: [{ employeeId: person.id, year, days: -14 }],
     })
     assert.notEqual(saved.revision, config.revision)
@@ -1194,6 +1205,14 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     cookie = adminCookie
     const [approved] = (await call('leave/requests')).requests.filter(r => r.employeeId === person.id)
     assert.equal(approved.status, 'pending')
+    const lowered = await call('leave/quota-config', {
+      ...saved, adjustments: [{employeeId: person.id, year, days:-15}],
+    })
+    await call('leave/requests/' + approved.id, {action:'approve'}, 400)
+    assert.equal((await call('leave/requests')).requests.find(r => r.id === approved.id).status, 'pending')
+    saved = await call('leave/quota-config', { ...saved, revision: lowered.revision })
+    await call('leave/requests/' + approved.id, {action:'approve'})
+    assert.equal((await call('leave/requests')).requests.find(r => r.id === approved.id).status, 'approved')
     assert.equal((await call('leave/quota/overview?year=' + year))
       .employees.find(e => e.id === person.id).usedDays, 1)
     await call('departments', { revision: (await call('contacts')).revision, name: '年假财务测试部' })

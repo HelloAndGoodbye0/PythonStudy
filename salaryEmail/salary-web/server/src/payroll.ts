@@ -1,5 +1,5 @@
 import { payrollWorkbook } from './payrollWorkbook'
-import { leavePayPolicyChanged, sameAttendance, sourceIssue } from './payrollSource'
+import { leavePayPolicyChanged, lockedLeaveIssue, sameAttendance, sourceIssue } from './payrollSource'
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
@@ -218,6 +218,8 @@ export function registerPayroll(app: Express) {
     ensure(monthPattern.test(month), '请选择工资月份')
     const period = store.attendance(month)
     ensure(period?.locked && period.snapshot, '请先选择已锁定出勤数据的月份')
+    const leaveIssue = lockedLeaveIssue(period)
+    ensure(!leaveIssue, leaveIssue)
     const penaltyRules = globalPenaltyRules()
     const newVersion = req.body?.newVersion === true
     const existing = store.payrollRuns(month)
@@ -388,6 +390,8 @@ export function registerPayroll(app: Express) {
       sameAttendance(run, period),
       '出勤数据已变化，请重新生成工资条',
     )
+    const leaveIssue = lockedLeaveIssue(period)
+    ensure(!leaveIssue, leaveIssue)
     ensure(!leavePayPolicyChanged(run, period), '请假计薪规则已变更，请重新生成工资条')
     ensure(run.rows.length > 0, '工资条没有员工')
     const profiles = store.payrollProfiles()

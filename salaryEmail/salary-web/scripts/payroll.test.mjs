@@ -817,13 +817,16 @@ test('请假计薪按计薪方式只扣一次，带薪假可保留全勤奖', as
 test('请假计薪规则为公司统一配置，规则变化后须重新核算', async () => {
   await call('auth/login',{username:'admin',password:'payroll-secret'})
   const {defaults, analyze} = await import('../shared/attendance.ts')
-  const {leaveTypes} = await import('../shared/leave.ts')
+  const {leaveTypes, approvedLeaveRows, changedLockedLeaveRequests} = await import('../shared/leave.ts')
   const month='2025-09'
   const person=(await call('contacts')).contacts.find(c=>c.empNo==='P001')
   const date=month+'-01'
-  const leave={id:'full-leave',person:person.id,date,type:'事假',reason:'',hours:8,halves:{am:true,pm:true}}
+  const request={id:'full-leave',employeeId:person.id,department:person.department,name:person.name,
+    type:'事假',from:date,to:date,startHalf:'am',endHalf:'pm',reason:'',status:'approved',history:[]}
   const p={month,people:[{...person,from:date,to:date}],rules:defaults,calendar:{},punches:[],
-    leaves:[],approvedLeaves:[leave],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
+    leaves:[],approvedLeaves:[],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
+  p.approvedLeaves=approvedLeaveRows(p,[request])
+  store.saveLeaveRequest(request)
   p.snapshot=analyze(p,'2025-10-01')
   store.saveAttendance(month,p)
   await call('payroll/profiles',{employeeId:person.id,effectiveFrom:month,base:'6600',method:'fixed',fullAttendance:'200'})
@@ -840,10 +843,12 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   // 统一配置不跟随月份：新月份直接使用同一版本
   const other='2025-10'
   const otherDate=other+'-01'
-  const otherLeave={...leave,id:'other-leave',date:otherDate}
+  const otherRequest={...request,id:'other-leave',from:otherDate,to:otherDate}
   const otherPeriod={month:other,people:[{...person,from:otherDate,to:otherDate}],rules:defaults,calendar:{},punches:[],
-    leaves:[],approvedLeaves:[otherLeave],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
+    leaves:[],approvedLeaves:[],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
+  otherPeriod.approvedLeaves=approvedLeaveRows(otherPeriod,[otherRequest])
   otherPeriod.snapshot=analyze(otherPeriod,'2025-10-01')
+  store.saveLeaveRequest(otherRequest)
   store.saveAttendance(other,otherPeriod)
   await call('payroll/profiles',{employeeId:person.id,effectiveFrom:other,base:'6600',method:'fixed',fullAttendance:'200'})
   const otherRun=await call('payroll/generate',{month:other,excluded})
@@ -859,4 +864,16 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   const fresh=await call('payroll/generate',{month,excluded,newVersion:true})
   assert.equal(fresh.rows[0].items.find(i=>i.key==='全勤奖')?.value,'200.00')
   assert.equal(fresh.rows[0].items.some(i=>i.key==='请假扣款'),false)
+  assert.equal(changedLockedLeaveRequests(p,[request]).size,0)
+  assert.deepEqual([...changedLockedLeaveRequests({...p,approvedLeaves:[]},[request])],[request.id])
+  const freshPath='payroll/runs/'+fresh.id
+  await call(freshPath+'/lock',{})
+  await call(freshPath+'/use',{})
+  store.saveLeaveRequest({...request,status:'cancelled'})
+  const leaveList=await call('leave/requests')
+  assert.deepEqual(leaveList.requests.find(r=>r.id===request.id).lockedMonths,[month])
+  assert.match((await call(freshPath)).blocked,/待同步的请假变更/)
+  assert.equal((await call('check')).ok,false)
+  await call(freshPath+'/use',{},400)
+  await call('payroll/generate',{month,excluded,newVersion:true},400)
 })
