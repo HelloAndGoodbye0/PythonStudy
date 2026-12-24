@@ -505,7 +505,7 @@ onMounted(async()=>{
           <button disabled><i><Icon name="users" :size="22" /></i><span>出勤人数<strong>{{ totals.people }}<small>人</small></strong></span></button>
           <button disabled class="success"><i><Icon name="check" :size="22" /></i><span>实到 / 应出勤<strong>{{ totals.present }}<small>/ {{ totals.expected }} 天</small></strong></span></button>
           <button disabled class="pending"><i><Icon name="alert" :size="22" /></i><span>待核对异常<strong>{{ totals.pending }}<small>项</small></strong></span></button>
-          <button disabled><i><Icon name="calendar" :size="22" /></i><span>来源出勤<strong>{{ attendance?.period.locked ? 'V' + attendance.period.version : '未锁定' }}</strong></span></button>
+          <button disabled><i><Icon name="calendar" :size="22" /></i><span>考勤状态<strong>{{ attendance?.pendingLeaveSync ? '请假待同步' : attendance?.period.locked ? '已锁定' : '未锁定' }}</strong></span></button>
         </div>
         <div v-if="!attendance?.period.locked" class="alerts">
           该月出勤数据尚未锁定，请先核对异常并锁定。<button class="text-btn" @click="emit('attendance')">查看本月考勤 →</button>
@@ -517,8 +517,8 @@ onMounted(async()=>{
         <p v-if="zeroDays.length" class="alerts">应出勤为零，请核对考勤：{{zeroDays.join('、')}}</p>
         <p v-if="excluded.length" class="alerts">未参与算薪的在职员工（{{excluded.length}}）：{{excluded.map(c=>c.empNo+' '+c.name).join('、')}}</p>
         <div class="payroll-actions">
-          <span class="mini muted" v-if="attendance?.period.locked">
-            出勤 V{{ attendance.period.version }} · 锁定于 {{ attendance.period.locked ? new Date(attendance.period.locked).toLocaleString('zh-CN') : '—' }}
+          <span class="mini muted" v-if="!run && attendance?.period.locked">
+            来源出勤 V{{ attendance.period.version }} · 锁定于 {{ new Date(attendance.period.locked).toLocaleString('zh-CN') }}
           </span>
           <span class="spacer" />
           <button v-if="run?.status==='locked'" class="btn" :disabled="busy || !readyToGenerate" @click="generate(true)">生成新版本</button>
