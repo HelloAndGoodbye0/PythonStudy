@@ -134,8 +134,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     attendance ||
     /^\/(?:contacts|departments)(?:\/|$)/.test(req.path) ||
     /^\/payroll\/profiles(?:\/|$)/.test(req.path) ||
+    /^\/payroll\/leave-pay(?:\/|$)/.test(req.path) ||
     (req.method === 'GET' && req.path === '/payroll/insurance')
   )) return next()
+  if (role === 'finance' && req.path === '/payroll/leave-pay' && req.method !== 'GET')
+    return res.status(403).json({ error: '仅管理员或人事可维护请假计薪规则' })
   if (
     role === 'finance' &&
     ((req.method === 'GET' && (attendance && !/^\/attendance\/(?:penalty-rules|overtime-config)$/.test(req.path) || req.path === '/contacts')) ||

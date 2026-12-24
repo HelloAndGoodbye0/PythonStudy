@@ -20,6 +20,7 @@ import PayrollPanel from './components/PayrollPanel.vue'
 import ContactsPanel from './components/ContactsPanel.vue'
 import EmployeeQuotaPanel from './components/EmployeeQuotaPanel.vue'
 import PenaltyRulesSettings from './components/PenaltyRulesSettings.vue'
+import LeavePaySettings from './components/LeavePaySettings.vue'
 import AnnualLeaveQuota from './components/AnnualLeaveQuota.vue'
 import OvertimeConfig from './components/OvertimeConfig.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
@@ -41,7 +42,7 @@ function assist(id:'contacts'|'settings'){
 const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
 const guided=ref(false)
 const profileTarget=ref('')
-type PayrollPage = 'generate' | 'insurance' | 'leavePay' | 'history'
+type PayrollPage = 'generate' | 'insurance' | 'history'
 const contactsPage=ref<'employees'|'salary'|'quota'>('employees')
 const leavePage=ref<'review'|'mine'|'apply'>()
 const leaveKind=ref<'leave'|'overtime'>('leave')
@@ -175,7 +176,8 @@ const visibleSections = computed(() => sections.filter(x => {
 const settingsPages = [
   {id:'penalty',title:'考勤异常扣款规则',icon:'settings'},
   {id:'annual',title:'年假额度规则',icon:'calendar'},
-  {id:'overtime',title:'加班时长规则',icon:'clock'}
+  {id:'overtime',title:'加班时长规则',icon:'clock'},
+  {id:'leavePay',title:'请假计薪规则',icon:'wallet'}
 ] as const
 type SettingsPage = typeof settingsPages[number]['id']
 const settingsPage = ref<SettingsPage>('penalty')
@@ -188,7 +190,6 @@ const currentSection = computed(() => tab.value === 'config' ? 'config'
 const payrollCalcPages = [
   {id:'generate',title:'月度工资核算',icon:'wallet'},
   {id:'insurance',title:'社保与自定义扣款',icon:'settings'},
-  {id:'leavePay',title:'请假计薪规则',icon:'calendar'},
   {id:'history',title:'工资记录',icon:'history'}
 ] as const
 const payrollPages = [
@@ -599,7 +600,8 @@ async function doLogout() {
     <template v-else-if="tab === 'config'">
       <PenaltyRulesSettings v-if="settingsPage === 'penalty'" />
       <AnnualLeaveQuota v-else-if="settingsPage === 'annual'" :role="role" />
-      <OvertimeConfig v-else :role="role" />
+      <OvertimeConfig v-else-if="settingsPage === 'overtime'" :role="role" />
+      <LeavePaySettings v-else />
     </template>
     <SettingsPanel
       v-else-if="tab === 'settings'"

@@ -7,7 +7,6 @@ import { leaveDurationText, leavePayText } from '../../shared/leavePay'
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
-import LeavePaySettings from './LeavePaySettings.vue'
 import InsuranceSettings from './InsuranceSettings.vue'
 import {applyPolicy,policyFor,type Policy} from '../../shared/insurance'
 const policies=ref<Policy[]>([])
@@ -17,7 +16,7 @@ function previewDeductions(p:SalaryProfile){
 }
 import Icon from './Icon.vue'
 
-type PayrollPage = 'generate' | 'insurance' | 'leavePay' | 'history'
+type PayrollPage = 'generate' | 'insurance' | 'history'
 type Page = 'profiles' | PayrollPage
 const busy = ref(false)
 const error = ref('')
@@ -32,11 +31,10 @@ const page=computed<Page>({
   get:()=>props.onlyProfiles?'profiles':props.page||'generate',
   set:(value)=>{if(value!=='profiles')emit('update:page',value)}
 })
-const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'社保与自定义扣款',leavePay:'请假计薪规则',history:'工资记录'}
+const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'社保与自定义扣款',history:'工资记录'}
 const calcHints:Record<PayrollPage,string>={
   generate:'锁定考勤后核算工资，核对并锁定工资条后即可发送',
   insurance:'公司统一扣款与个人例外，修改后需重新核算草稿',
-  leavePay:'公司统一配置，按假别设置计薪比例与全勤奖影响',
   history:'查看与导出历史工资条版本，可切换草稿重新核算'
 }
 const calcPage=computed<PayrollPage>(()=>page.value==='profiles'?'generate':page.value)
@@ -517,7 +515,6 @@ onMounted(async()=>{
     </template>
 
     <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>
-    <LeavePaySettings v-else-if="page==='leavePay'" @saved="load" />
     <template v-else-if="page === 'generate'">
       <div class="guide-line">
         <div>
@@ -553,8 +550,7 @@ onMounted(async()=>{
           该月出勤数据尚未锁定，请先核对异常并锁定。<button class="text-btn" @click="emit('attendance')">查看本月考勤 →</button>
         </div>
         <div v-else-if="requiresLeavePay" class="alerts" role="status">
-          本月有已批准的请假。请设置各假别的计薪规则后再生成工资条。
-          <button class="text-btn" @click="page='leavePay'">去设置请假计薪规则 →</button>
+          本月有已批准的请假。请由人事或管理员在「规则设置 → 请假计薪规则」中设置各假别的计薪规则后再生成工资条。
         </div>
         <div v-else-if="missingProfiles.length" class="alerts">
           以下员工缺少 {{ month }} 可用的薪资档案，请先建档：

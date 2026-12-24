@@ -19,7 +19,7 @@ export function lockedLeaveIssue(period: Period | undefined) {
   if (hasOverlappingLeaveResolution(period))
     return '请假时长与自定义考勤核对重叠，请解锁考勤并重新核对'
   if (period.approvedLeaves?.length && !store.globalLeavePayPolicy())
-    return '本月有已批准的请假，请先在薪资核算中设置「请假计薪规则」'
+    return '本月有已批准的请假，请先由人事或管理员在「规则设置 → 请假计薪规则」中设置'
   return ''
 }
 

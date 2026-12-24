@@ -1493,7 +1493,12 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     await call('attendance/penalty-rules', undefined, 403)
     await call('attendance/overtime-config', undefined, 403)
     await call('leave/quota-config', undefined, 403)
+    await call('payroll/leave-pay', undefined, 403)
     cookie = adminCookie
+    const { leaveTypes } = await import('../shared/leave.ts')
+    const leavePayPolicy = await call('payroll/leave-pay', {
+      rules: leaveTypes.map(type => ({ type, mode: 'paid', percent: 100, affectsFullAttendance: false })),
+    })
     await call('departments/access', { department: dept, role: 'finance' })
     cookie = ''
     await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
@@ -1502,6 +1507,8 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     await call('attendance/penalty-rules', { rules: original }, 403, 'POST')
     await call('attendance/overtime-config', undefined, 403)
     await call('leave/quota-config', undefined, 403)
+    await call('payroll/leave-pay', { ...leavePayPolicy, revision: 'stale' }, 403, 'POST')
+    assert.equal((await call('payroll/leave-pay')).revision, leavePayPolicy.revision)
     cookie = adminCookie
     await call('departments/access', { department: dept, role: 'hr' })
     cookie = ''
@@ -1516,6 +1523,7 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     assert.notEqual(saved.revision, original.revision)
     await call('attendance/overtime-config')
     await call('leave/quota-config')
+    assert.equal((await call('payroll/leave-pay', leavePayPolicy, 200, 'POST')).revision, leavePayPolicy.revision)
     cookie = adminCookie
     await call('attendance/penalty-rules', { rules: original }, 200, 'POST')
   } finally {
