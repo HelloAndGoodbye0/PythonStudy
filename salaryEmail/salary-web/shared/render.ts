@@ -1,4 +1,5 @@
 import { classify, payroll } from './payroll'
+import { leaveSummaryText } from './leavePay'
 import type { Employee, SlipStyle, SalaryItem } from './types'
 
 /**
@@ -95,6 +96,12 @@ function layout(e: Employee, style?: SlipStyle) {
   if (total !== undefined && !style?.hidden.includes('扣款合计'))
     deductions.push({key:'扣款合计',value:total,bold:true})
   if (deductions.length) groups.push({title:'扣款明细',rows:deductions})
+  if (e.leaveRecords?.length && !notes.some(n => /请假/.test(n.value))) {
+    const line = '请假：' + leaveSummaryText(e.leaveRecords)
+    const idx = notes.findIndex(n => n.key === '备注')
+    if (idx >= 0) notes[idx] = { ...notes[idx], value: notes[idx].value + '\n' + line }
+    else notes.push({ key: '备注', value: line, bold: false })
+  }
   return {net, info, notes, groups}
 }
 

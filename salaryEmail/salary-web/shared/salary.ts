@@ -1,4 +1,4 @@
-import type { LeavePay, LeavePayPolicy } from './leavePay'
+import { leaveDurationText, leavePayText, leaveSummaryText, type LeavePay, type LeavePayPolicy, type PayrollLeaveDetail } from './leavePay'
 import type { SalaryItem } from './types'
 import type { PenaltyRules } from './attendancePenalty'
 import { calculateAttendancePenalties } from './attendancePenalty'
@@ -94,6 +94,7 @@ export interface AttendanceSlice {
   lateEvents: number[]
   leaveCount: number
   leavePay?: LeavePay
+  leaveDetails?: PayrollLeaveDetail[]
   pending: number
   policyAbsent?: number
 }
@@ -332,7 +333,17 @@ export function calculateRow(input: {
     { key: '实发总计', value: money(netCents), bold: true },
     {
       key: '备注',
-      value: `出勤：应 ${attendance.expected} 天 / 实 ${attendance.present} 天；迟到 ${attendance.lateCount ?? 0} 次 / 共 ${attendance.late ?? 0} 分钟；缺勤 ${attendance.absent ?? 0} 分钟`,
+      value: [
+        `出勤：应 ${attendance.expected} 天 / 实 ${attendance.present} 天；迟到 ${attendance.lateCount ?? 0} 次 / 共 ${attendance.late ?? 0} 分钟；缺勤 ${attendance.absent ?? 0} 分钟`,
+        ...(attendance.leaveDetails?.length ? [
+          '请假详情',
+          ...attendance.leaveDetails.map(leave => [
+            leave.date, leave.time, leave.type, leaveDurationText(leave.minutes), leavePayText(leave.percent),
+          ].filter(Boolean).join(' · ')),
+        ] : attendance.leavePay?.records.length ? [
+          `请假：${leaveSummaryText(attendance.leavePay.records)}`,
+        ] : []),
+      ].join('\n'),
       bold: false,
     },
   ]

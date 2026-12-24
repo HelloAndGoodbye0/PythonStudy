@@ -35,6 +35,46 @@ export type LeavePay = {
   fullAttendanceBlocked: boolean
 }
 
+export type PayrollLeaveDetail = {
+  date: string
+  type: string
+  time: string
+  minutes: number
+  percent?: number
+}
+
+export function payrollLeaveDetails(leaves: LeaveRecord[], policy?: LeavePayPolicy): PayrollLeaveDetail[] {
+  const clock = (minute: number) => String(Math.floor(minute / 60)).padStart(2, '0') +
+    ':' + String(minute % 60).padStart(2, '0')
+  return leaves.map(leave => ({
+    date: leave.date,
+    type: leave.type,
+    time: leave.timeRange ? leave.timeRange.map(clock).join('–')
+      : leave.halves?.am && leave.halves.pm ? '全天'
+      : leave.halves?.am ? '上午' : leave.halves?.pm ? '下午' : '',
+    minutes: Math.round(leave.hours * 60),
+    percent: policy?.rules.find(rule => rule.type === leave.type)?.percent,
+  })).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
+}
+
+export function leaveDurationText(minutes: number) {
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return [hours && hours + ' 小时', rest && rest + ' 分钟'].filter(Boolean).join(' ') || '0 分钟'
+}
+
+export function leavePayText(percent?: number) {
+  if (percent === undefined) return ''
+  return percent === 100 ? '带薪' : percent === 0 ? '无薪' : `按 ${percent}% 计薪`
+}
+
+/** 按假别输出简短汇总，如「年假:8h、事假:1.5h」 */
+export function leaveSummaryText(records: { type: string; minutes: number }[]) {
+  return records
+    .map(r => `${r.type}:${Math.round(r.minutes / 60 * 100) / 100}h`)
+    .join('、')
+}
+
 export function summarizeLeavePay(
   leaves: LeaveRecord[], daily: Daily[], legacyCount: number, policy: LeavePayPolicy, standardMinutes: number,
 ): LeavePay | undefined {

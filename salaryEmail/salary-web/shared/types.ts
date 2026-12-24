@@ -27,6 +27,8 @@ export interface Employee {
   sheetEmail?: string
   /** 表格里的工号（自动识别「工号/员工号/编号」列），用于同名区分 */
   empNo?: string
+  /** 载入已锁定工资条时携带的请假汇总，供邮件备注补齐旧快照缺失的请假信息 */
+  leaveRecords?: { type: string; minutes: number }[]
 }
 
 export type SendStatus = 'success' | 'failed' | 'unknown' | 'sending' | null

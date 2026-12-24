@@ -841,7 +841,7 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   const person=(await call('contacts')).contacts.find(c=>c.empNo==='P001')
   const date=month+'-01'
   const request={id:'full-leave',employeeId:person.id,department:person.department,name:person.name,
-    type:'事假',from:date,to:date,startHalf:'am',endHalf:'pm',reason:'',status:'approved',history:[]}
+    type:'事假',from:date,to:date,startHalf:'am',endHalf:'pm',reason:'私人请假事由',status:'approved',history:[]}
   const p={month,people:[{...person,from:date,to:date}],rules:defaults,calendar:{},punches:[],
     leaves:[],approvedLeaves:[],resolutions:[],events:[],version:1,locked:new Date().toISOString()}
   p.approvedLeaves=approvedLeaveRows(p,[request])
@@ -860,6 +860,9 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   const run=await call('payroll/generate',{month,excluded})
   assert.equal(run.leavePayPolicy.revision,policy.revision)
   assert.equal(run.rows[0].items.find(i=>i.key==='请假扣款')?.value,'3300.00')
+  assert.deepEqual(run.rows[0].attendance.leaveDetails, [
+    { date, type:'事假', time:'全天', minutes:480, percent:50 },
+  ])
   // 统一配置不跟随月份：新月份直接使用同一版本
   const other='2025-10'
   const otherDate=other+'-01'
@@ -889,6 +892,21 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   const freshPath='payroll/runs/'+fresh.id
   await call(freshPath+'/lock',{})
   await call(freshPath+'/use',{})
+  const workspace = await call('employees')
+  const employeeId = workspace.employees[0].id
+  const preview = await call('employees/' + employeeId + '/render')
+  for (const body of [preview.html, preview.text]) {
+    assert.match(body, /请假详情/)
+    assert.match(body, /2025-09-01 · 全天 · 事假 · 8 小时 · 带薪/)
+    assert.doesNotMatch(body, /私人请假事由/)
+  }
+  const approved = await call('batch', { revision: workspace.meta.batch.revision, approve: true })
+  const { jobId } = await call('send', { ids: [employeeId], revision: approved.revision })
+  assert.equal((await call('job/' + jobId)).success, 1)
+  const delivery = (await call('history/' + workspace.meta.batch.id)).logs[0]
+  const { mail } = await call('logs/' + delivery.id + '/mail')
+  assert.equal(mail.html, preview.html)
+  assert.equal(mail.text, preview.text)
   store.saveLeaveRequest({...request,status:'cancelled'})
   const leaveList=await call('leave/requests')
   assert.deepEqual(leaveList.requests.find(r=>r.id===request.id).lockedMonths,[month])
@@ -896,4 +914,78 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   assert.equal((await call('check')).ok,false)
   await call(freshPath+'/use',{},400)
   await call('payroll/generate',{month,excluded,newVersion:true},400)
+})
+
+test('请假汇总在工资条备注与邮件预览中显示简短时长，如年假:8h', async () => {
+  const { leaveSummaryText } = await import('../shared/leavePay.ts')
+  const { calculateRow } = await import('../shared/salary.ts')
+  const { renderHtml, renderText } = await import('../shared/render.ts')
+  assert.equal(leaveSummaryText([{ type: '年假', minutes: 480 }, { type: '事假', minutes: 90 }]), '年假:8h、事假:1.5h')
+  const result = calculateRow({
+    profile: { method: 'fixed', baseCents: 500000, fullAttendanceCents: 0, incomes: [], deductions: [],
+      empNo: 'E001', name: '李强', department: '技术部' },
+    attendance: {
+      expected: 21, present: 20, worked: 10080, absent: 0, late: 0, lateCount: 0,
+      early: 0, earlyCount: 0, missedCount: 0, pending: 0,
+      leavePay: { minutes: 480, unpaidMinutes: 0, addedPayDays: 1, addedFullAttendanceDays: 0,
+        records: [{ type: '年假', minutes: 480, percent: 100 }], fullAttendanceBlocked: true },
+    },
+    standardMinutes: 480,
+    adjustments: [],
+  })
+  assert.match(result.items.find((i) => i.key === '备注').value, /请假：年假:8h/)
+  const legacyNote = '出勤：应 21 天 / 实 20 天；迟到 0 次 / 共 0 分钟；缺勤 0 分钟'
+  const emp = {
+    id: 'e1', sheet: '2026-11 工资条', name: '李强', email: 'li@example.org', valid: true,
+    empNo: 'E001', hasIncomeColumns: true,
+    items: result.items.map((i) => (i.key === '备注' ? { ...i, value: legacyNote } : i)),
+    leaveRecords: [{ type: '年假', minutes: 480 }],
+  }
+  for (const body of [renderHtml(emp, '2026-11 工资条'), renderText(emp, '2026-11 工资条')]) {
+    assert.match(body, /请假：年假:8h/)
+  }
+  assert.equal(emp.items.find((i) => i.key === '备注').value, legacyNote)
+})
+
+test('已载入旧批次单个员工邮件预览自动补齐请假汇总', async () => {
+  const { analyze } = await import('../shared/attendance.ts')
+  const month = '2025-08', date = month + '-01'
+  const person = { id: 'legacy-emp', empNo: 'L001', name: '旧快照', department: '技术部',
+    from: date, to: date, active: true, email: 'l001@example.org' }
+  const period = { month, people: [person], rules: defaults, calendar: {}, punches: [],
+    leaves: [], approvedLeaves: [], resolutions: [], events: [], version: 1, locked: new Date().toISOString() }
+  period.snapshot = analyze(period, '2025-09-01')
+  store.saveAttendance(month, period)
+  const runId = 'legacy-run-1'
+  store.savePayrollRun({
+    id: runId, month, version: 1, status: 'locked', source: { ...period },
+    rows: [{
+      employeeId: person.id, empNo: person.empNo, name: person.name, department: person.department,
+      items: [], adjustments: [],
+      attendance: { expected: 21, present: 20, worked: 10080, absent: 0, late: 0, lateCount: 0,
+        leavePay: { minutes: 480, unpaidMinutes: 0, addedPayDays: 1, addedFullAttendanceDays: 0,
+          records: [{ type: '年假', minutes: 480, percent: 100 }], fullAttendanceBlocked: true } },
+    }],
+  })
+  const emp = {
+    id: 'legacy-e1', sheet: month + ' 工资条', name: person.name, email: person.email,
+    valid: true, empNo: person.empNo, hasIncomeColumns: true,
+    items: [
+      { key: '工号', value: person.empNo, bold: false },
+      { key: '姓名', value: person.name, bold: false },
+      { key: '部门', value: person.department, bold: false },
+      { key: '基本工资', value: '5000.00', bold: false },
+      { key: '应发合计', value: '5000.00', bold: true },
+      { key: '减', value: '', bold: false },
+      { key: '扣款合计', value: '0.00', bold: true },
+      { key: '实发总计', value: '5000.00', bold: true },
+      { key: '备注', value: '出勤：应 21 天 / 实 20 天；迟到 0 次 / 共 0 分钟；缺勤 0 分钟', bold: false },
+    ],
+  }
+  store.setEmployees([emp], '旧快照测试', store.payrollRun(runId))
+  const preview = await call('employees/' + emp.id + '/render')
+  for (const body of [preview.html, preview.text]) {
+    assert.match(body, /请假：年假:8h/)
+  }
+  assert.doesNotMatch(store.find(emp.id).items.find(i => i.key === '备注').value, /请假：年假:8h/)
 })

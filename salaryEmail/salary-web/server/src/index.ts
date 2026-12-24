@@ -38,6 +38,13 @@ app.use(cookieParser())
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const now = () => new Date().toISOString()
+/** 从当前批次来源工资条补齐请假汇总，让已载入的旧快照也能在邮件备注中显示请假详情 */
+function withLeaveRecords(emp: Employee): Employee {
+  if (emp.leaveRecords?.length) return emp
+  const run = store.batch?.payrollId ? store.payrollRun(store.batch.payrollId) : undefined
+  const records = run?.rows.find(r => r.empNo && r.empNo === emp.empNo)?.attendance.leavePay?.records
+  return records?.length ? { ...emp, leaveRecords: records } : emp
+}
 const host = process.env.HOST || '127.0.0.1'
 if (
   !authEnabled() &&
@@ -114,13 +121,14 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
           continue
         }
         const subject = subjectOf(emp, s)
+        const slip = withLeaveRecords(emp)
         const mail = {
           from: { name: s.senderName, address: s.smtpUser },
           to: email,
           bcc: splitAddresses(s.bcc),
           subject,
-          html: renderHtml(emp, subject, s.footer, s.style),
-          text: renderText(emp, subject, s.footer, s.style),
+          html: renderHtml(slip, subject, s.footer, s.style),
+          text: renderText(slip, subject, s.footer, s.style),
         }
         if (!transport) {
           job.done++
@@ -451,13 +459,14 @@ app.get('/api/employees/:id/render', (req, res) => {
   if (!emp) return res.status(404).json({ error: '人员不存在' })
   const s = loadSettings()
   const subject = subjectOf(emp, s)
+  const slip = withLeaveRecords(emp)
   res.json({
     subject,
     name: emp.name,
     revision: store.batch?.revision,
     testTo: s.smtpPass ? s.smtpUser : '',
-    html: renderHtml(emp, subject, s.footer, s.style),
-    text: renderText(emp, subject, s.footer, s.style),
+    html: renderHtml(slip, subject, s.footer, s.style),
+    text: renderText(slip, subject, s.footer, s.style),
   })
 })
 
@@ -526,14 +535,15 @@ app.post(
     const balance = payroll(emp.items, emp.hasIncomeColumns)
     if (balance.error) throw Error(balance.error)
     const subject = subjectOf(emp, s)
+    const slip = withLeaveRecords(emp)
     const transport = createTransport(s)
     try {
       await sendMail(transport, {
         from: { name: s.senderName, address: s.smtpUser },
         to: s.smtpUser,
         subject: '【测试工资条】' + subject,
-        html: renderHtml(emp, subject, s.footer, s.style),
-        text: renderText(emp, subject, s.footer, s.style),
+        html: renderHtml(slip, subject, s.footer, s.style),
+        text: renderText(slip, subject, s.footer, s.style),
       })
       store.audit(req.ip || 'local', '测试工资条 ' + emp.id + ' 至 ' + s.smtpUser)
       res.json({ ok: true })

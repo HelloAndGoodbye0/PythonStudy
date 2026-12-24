@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api, req } from '../api'
 import { adjustmentNameError, validAdjustmentName } from '../../shared/payroll'
 import { splitItems, profileFor, METHODS, deductionAmountCents, type PayrollRow, type PayrollRun, type SalaryProfile } from '../../shared/salary'
+import { leaveDurationText, leavePayText } from '../../shared/leavePay'
 import type { View as AttendanceView } from '../../shared/attendance'
 import type { Contact } from '../../shared/types'
 import SalaryProfileEditor from './SalaryProfileEditor.vue'
@@ -663,6 +664,23 @@ onMounted(async()=>{
             <div>实发工资<b>¥{{ displayYuan(selected.net) }}</b></div>
           </div>
           <p class="mini muted">{{METHODS[selected.profile.method]}} · 到岗 {{selected.attendance.present}} / {{selected.attendance.expected}} 天 · 正常工时 {{(selected.attendance.worked/60).toFixed(2)}} 小时 · 迟到 {{selected.attendance.lateCount ?? 0}} 次 / 共 {{selected.attendance.late ?? 0}} 分钟 · 缺勤 {{selected.attendance.absent ?? 0}} 分钟</p>
+          <section v-if="selected.attendance.leaveDetails?.length" class="leave-summary">
+            <h4>请假详情</h4>
+            <div class="leave-chips">
+              <span v-for="(leave, index) in selected.attendance.leaveDetails" :key="index" class="leave-chip"
+                :title="[leave.date, leave.time].filter(Boolean).join(' ')">
+                {{ leave.type }} {{ leaveDurationText(leave.minutes) }}<small v-if="leavePayText(leave.percent)"> · {{ leavePayText(leave.percent) }}</small>
+              </span>
+            </div>
+          </section>
+          <section v-else-if="selected.attendance.leavePay?.records.length" class="leave-summary">
+            <h4>请假汇总</h4>
+            <div class="leave-chips">
+              <span v-for="leave in selected.attendance.leavePay.records" :key="leave.type" class="leave-chip">
+                {{ leave.type }} {{ leaveDurationText(leave.minutes) }}<small v-if="leavePayText(leave.percent)"> · {{ leavePayText(leave.percent) }}</small>
+              </span>
+            </div>
+          </section>
           <div class="breakdown">
             <section v-for="group in groups" :key="group.title" class="breakdown-group">
               <h4>{{group.title}} <small>{{group.items.length}} 项</small></h4>
@@ -787,6 +805,10 @@ tr:nth-child(3n) .avatar{background:#f6effc;color:#85539e}
 .slip .detail b{margin-left:auto}
 .slip .detail small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .slip-body>section{margin-top:12px}
+.slip .leave-summary{display:flex;align-items:baseline;gap:8px;margin-top:8px;padding:6px 10px;border:1px solid #e3ecf1;border-radius:8px;background:#f7fafb;font-size:12px}
+.slip .leave-summary h4{margin:0;flex:none;font-size:12px;color:#506175;font-weight:600}
+.slip .leave-chips{display:flex;flex-wrap:wrap;gap:2px 12px;color:#192c40}
+.slip .leave-chip small{display:inline;margin-top:0;color:var(--muted)}
 @media(max-width:580px){.slip header,.slip footer,.slip-body{padding:12px}.totals{grid-template-columns:1fr 1fr}.totals div{padding:10px}.totals div:last-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}.totals div:last-child b{font-size:19px;margin:0}}
 .breakdown{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;margin-bottom:8px}
 .breakdown-group{padding:12px 14px;border:1px solid #e3ecf1;border-radius:10px;background:#fff;min-width:0}

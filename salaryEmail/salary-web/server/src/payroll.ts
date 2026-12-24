@@ -4,7 +4,7 @@ import { leavePayPolicyChanged, lockedLeaveIssue, sameAttendance, sourceIssue } 
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
-import { summarizeLeavePay, validateLeavePayRules, type LeavePay, type LeavePayPolicy } from '../../shared/leavePay'
+import { payrollLeaveDetails, summarizeLeavePay, validateLeavePayRules, type LeavePay, type LeavePayPolicy, type PayrollLeaveDetail } from '../../shared/leavePay'
 import { minutes } from '../../shared/attendance'
 import { globalPenaltyRules } from './attendance'
 import {
@@ -131,6 +131,7 @@ function buildRow(
   adjustments: PayrollAdjustment[] = [],
   penaltyRules?: PenaltyRules,
   leavePay?: LeavePay,
+  leaveDetails?: PayrollLeaveDetail[],
 ): PayrollRow {
   const row: PayrollRow = {
     employeeId: a.id,
@@ -153,6 +154,7 @@ function buildRow(
       lateEvents: a.lateEvents ?? [],
       leaveCount: a.leaveCount ?? 0,
       ...(leavePay ? {leavePay} : {}),
+      ...(leaveDetails?.length ? { leaveDetails } : {}),
       pending: a.pending,
     },
     adjustments: structuredClone(adjustments),
@@ -250,6 +252,7 @@ export function registerPayroll(app: Express) {
       const profile = profileFor(profiles, a.id, month)
       ensure(profile, a.name + ' 缺少当月有效的薪资档案')
       const previous = draft?.rows.find((r) => r.employeeId === a.id)
+      const approvedLeaves = (period.approvedLeaves ?? []).filter(leave => leave.person === a.id)
       return buildRow(
         a,
         {
@@ -263,12 +266,13 @@ export function registerPayroll(app: Express) {
         previous?.adjustments ?? [],
         penaltyRules,
         leavePayPolicy && summarizeLeavePay(
-          (period.approvedLeaves ?? []).filter(leave => leave.person === a.id),
+          approvedLeaves,
           period.snapshot!.daily.filter(day => day.person === a.id),
           a.leaveCount ?? 0,
           leavePayPolicy,
           standard,
         ),
+        payrollLeaveDetails(approvedLeaves, leavePayPolicy),
       )
     })
     if (draft && !newVersion) {
@@ -463,6 +467,7 @@ export function registerPayroll(app: Express) {
         hasIncomeColumns: true,
         emailSource: 'contact',
         empNo: r.empNo,
+        ...(r.attendance.leavePay?.records.length ? { leaveRecords: r.attendance.leavePay.records } : {}),
       }
     })
     resolveEmails(list, loadSettings())
