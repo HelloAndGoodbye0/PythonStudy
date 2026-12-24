@@ -28,6 +28,21 @@ export type CompLeaveBalance = {
   remainingHours: number
 }
 
+export type OvertimeExcludedRange = { start: string; end: string }
+export type OvertimeConfig = {
+  revision: string
+  /** 工作日加班开始时间（HH:MM）；空表示按制度下班时间，早于制度下班时间时以下班时间为准 */
+  workdayStart: string
+  /** 周末（休息日）加班不计入时长的每日时段，按自然日钟点扣除重叠分钟 */
+  excludedRanges: OvertimeExcludedRange[]
+}
+
+export const defaultOvertimeConfig: OvertimeConfig = {
+  revision: 'default',
+  workdayStart: '',
+  excludedRanges: [],
+}
+
 export type OvertimeList = {
   hasApprovalAccess: boolean
   isBackupApprover: boolean
@@ -35,16 +50,52 @@ export type OvertimeList = {
   requests: (OvertimeRequest & { canReview: boolean })[]
 }
 
+export function validateOvertimeConfig(body: unknown) {
+  const source = body ?? {}
+  const rawStart = (source as { workdayStart?: unknown }).workdayStart
+  const workdayStart = rawStart === undefined || rawStart === null || rawStart === '' ? '' : String(rawStart)
+  if (workdayStart && !/^([01]\d|2[0-3]):[0-5]\d$/.test(workdayStart))
+    throw Error('工作日加班开始时间格式不正确')
+  const rawRanges = (source as { excludedRanges?: unknown }).excludedRanges
+  if (!Array.isArray(rawRanges) || rawRanges.length > 20) throw Error('不计入时段最多 20 段')
+  const ranges = rawRanges.map((r: any) => {
+    const start = String(r?.start ?? '')
+    const end = String(r?.end ?? '')
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end))
+      throw Error('请填写有效的不计入时段（24 小时制）')
+    if (start >= end) throw Error('不计入时段的结束时间必须晚于开始时间')
+    return { start, end }
+  }).sort((a, b) => a.start.localeCompare(b.start))
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i].start < ranges[i - 1].end) throw Error('不计入时段不能重叠')
+  }
+  return { workdayStart, excludedRanges: ranges }
+}
+
+/** 按自然日钟点扣除周末（休息日）加班中的不计入时段 */
+function excludedMinutes(start: number, end: number, ranges: OvertimeExcludedRange[]) {
+  if (!ranges.length) return 0
+  const parsed = ranges.map(r => ({ start: minutes(r.start), end: minutes(r.end) }))
+  let total = 0
+  for (let day = Math.floor(start / 1440); day <= Math.floor((end - 1) / 1440); day++) {
+    const base = day * 1440
+    for (const r of parsed) {
+      total += Math.max(0, Math.min(end, base + r.end) - Math.max(start, base + r.start))
+    }
+  }
+  return total
+}
+
 /**
  * 计算有效加班分钟：
- * - 工作日仅统计制度下班时间之后的时长（自动扣除班次内时段）；
- * - 休息日 / 非在职日统计全部时长；
+ * - 工作日仅统计 max(制度下班时间, 配置的工作日加班开始时间) 之后的时长；
+ * - 休息日 / 非在职日统计全部时长，并按配置扣除不计入时段；
  * - 传入 toDate 时按开始 / 结束日期计算跨度；旧调用无 toDate 时，结束时间不晚于开始时间视为跨午夜，归属加班开始日。
  */
 export function overtimeMinutes(
   date: string, startTime: string, endTime: string,
   person: Person, period: Period | undefined, defaultRules: Shift,
-  toDate = date,
+  toDate = date, config?: OvertimeConfig,
 ) {
   const start = minutes(startTime)
   const rawEnd = minutes(endTime)
@@ -55,8 +106,11 @@ export function overtimeMinutes(
   if (end <= start || end - start > 1440) return 0
   const rules = period?.rules ?? defaultRules
   const isWorkday = workday({ rules, calendar: period?.calendar ?? {} }, date)
-  if (!isWorkday || !employed(person, date)) return end - start
-  return Math.max(0, end - Math.max(start, minutes(rules.end)))
+  if (!isWorkday || !employed(person, date))
+    return Math.max(0, end - start - excludedMinutes(start, end, config?.excludedRanges ?? []))
+  const configuredStart = config?.workdayStart ? minutes(config.workdayStart) : 0
+  const after = Math.max(start, minutes(rules.end), Number.isFinite(configuredStart) ? configuredStart : 0)
+  return Math.max(0, end - after)
 }
 
 /** 调休额度：已批准加班按 1:1 累计；待审批 / 已批准 / 撤销待审批的调休请假占用额度 */

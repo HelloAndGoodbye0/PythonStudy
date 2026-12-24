@@ -13,6 +13,7 @@ import {
   type Shift,
 } from '../../shared/attendance'
 import { defaultPenaltyRules, normalizePenaltyRules, type PenaltyRules } from '../../shared/attendancePenalty'
+import { defaultOvertimeConfig, validateOvertimeConfig, type OvertimeConfig } from '../../shared/overtime'
 import { clock, punchKey, readAttendance, workbook } from './attendanceFiles'
 import { approvedLeaveRows, changedLockedLeaveRequests } from '../../shared/leave'
 import { store } from './store'
@@ -357,6 +358,20 @@ export function registerAttendance(
   upload: RequestHandler,
   decodeUploadName: (name: string) => string,
 ) {
+  app.get('/api/attendance/overtime-config', (_req, res) => {
+    res.json(store.overtimeConfig() ?? defaultOvertimeConfig)
+  })
+  app.post('/api/attendance/overtime-config', (req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可维护加班时长配置' })
+    const current = store.overtimeConfig() ?? defaultOvertimeConfig
+    ensure(current.revision === req.body?.revision, '设置已更新，请刷新后重试')
+    const validated = validateOvertimeConfig(req.body)
+    if (JSON.stringify({ ...validated, revision: current.revision }) === JSON.stringify(current)) return res.json(current)
+    const config: OvertimeConfig = { ...validated, revision: randomUUID() }
+    store.saveOvertimeConfig(config)
+    res.json(config)
+  })
   const url = '/api/attendance/:key'
   app.get(url, (req, res) => res.json(view(load(req.params.key))))
   app.get(url + '/payroll', (req, res) => {

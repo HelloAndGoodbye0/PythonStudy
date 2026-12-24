@@ -1391,6 +1391,35 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     assert.equal(crossOvertime.minutes, 180)
     assert.equal(crossOvertime.toDate, month + '-13')
     await call('overtime/requests/' + crossOvertime.id, { action: 'withdraw' })
+    cookie = adminCookie
+    const cfg = await call('attendance/overtime-config')
+    assert.equal(cfg.workdayStart, '')
+    assert.deepEqual(cfg.excludedRanges, [])
+    await call('attendance/overtime-config', {
+      revision: cfg.revision,
+      workdayStart: '19:00',
+      excludedRanges: [{ start: '12:00', end: '14:00' }, { start: '13:00', end: '15:00' }],
+    }, 400)
+    const savedCfg = await call('attendance/overtime-config', {
+      revision: cfg.revision,
+      workdayStart: '19:00',
+      excludedRanges: [{ start: '18:00', end: '19:00' }, { start: '12:00', end: '13:00' }],
+    })
+    assert.equal(savedCfg.workdayStart, '19:00')
+    assert.deepEqual(savedCfg.excludedRanges, [
+      { start: '12:00', end: '13:00' }, { start: '18:00', end: '19:00' },
+    ])
+    cookie = ''
+    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    const configuredDuration = (from, to, startTime, endTime) =>
+      call('overtime/duration?' + new URLSearchParams({ from, to, startTime, endTime }))
+    assert.equal((await configuredDuration(workdayDate, workdayDate, '18:30', '20:30')).minutes, 90)
+    assert.equal((await configuredDuration(restdayDate, restdayDate, '10:00', '15:00')).minutes, 240)
+    assert.equal((await configuredDuration(restdayDate, restdayDate, '10:00', '20:00')).minutes, 480)
+    cookie = adminCookie
+    await call('attendance/overtime-config', {
+      revision: savedCfg.revision, workdayStart: '', excludedRanges: [],
+    })
   } finally {
     cookie = adminCookie
   }

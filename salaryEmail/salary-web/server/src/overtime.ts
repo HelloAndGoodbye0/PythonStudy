@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Express, Response } from 'express'
 import { defaults, minutes } from '../../shared/attendance'
-import { compLeaveBalance, overtimeMinutes, type OvertimeRequest } from '../../shared/overtime'
+import { compLeaveBalance, defaultOvertimeConfig, overtimeMinutes, type OvertimeRequest } from '../../shared/overtime'
 import { canReview, describeActor, hasApprovalAccess, isBackupApprover, validDate } from './leave'
 import { store } from './store'
 
@@ -26,7 +26,8 @@ function computeMinutes(
   ensure(validDate(date) && validDate(toDate) && toDate >= date &&
     validTime(startTime) && validTime(endTime), '请选择有效的加班日期和时间')
   if (strict) ensure(date + startTime < toDate + endTime, '结束日期和时间必须晚于开始日期和时间')
-  return overtimeMinutes(date, startTime, endTime, person, store.attendance(date.slice(0, 7)), defaults, toDate)
+  return overtimeMinutes(date, startTime, endTime, person, store.attendance(date.slice(0, 7)), defaults,
+    toDate, store.overtimeConfig() ?? defaultOvertimeConfig)
 }
 
 export function registerOvertime(app: Express) {

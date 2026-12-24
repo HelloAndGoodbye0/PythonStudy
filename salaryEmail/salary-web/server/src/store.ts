@@ -678,6 +678,13 @@ export const store = {
   saveLeaveQuotaConfig(config:import('../../shared/leaveQuota').LeaveQuotaConfig) {
     sql.prepare("INSERT OR REPLACE INTO attendance_config(key,data) VALUES('leaveQuota',?)").run(JSON.stringify(config))
   },
+  overtimeConfig():import('../../shared/overtime').OvertimeConfig|undefined {
+    const row=sql.prepare("SELECT data FROM attendance_config WHERE key='overtimeConfig'").get()
+    return row ? JSON.parse(String(row.data)) : undefined
+  },
+  saveOvertimeConfig(config:import('../../shared/overtime').OvertimeConfig) {
+    sql.prepare("INSERT OR REPLACE INTO attendance_config(key,data) VALUES('overtimeConfig',?)").run(JSON.stringify(config))
+  },
   insurancePolicies():import('../../shared/insurance').Policy[]{
     return sql.prepare('SELECT data FROM insurance_policies ORDER BY month DESC').all().map(r=>JSON.parse(String(r.data)))
   },
