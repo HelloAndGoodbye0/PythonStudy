@@ -341,7 +341,7 @@ const customOverLimit = computed(() => action.value === 'resolve' && form.value.
           <Icon name="refresh" :size="15" />刷新
         </button>
         <template v-if="p && a">
-          <button v-if="canPay && p.locked && !state?.pendingLeaveSync" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往薪资管理 →</button>
+          <button v-if="canPay && p.locked && !state?.pendingLeaveSync" class="btn primary sm" :disabled="busy" @click="emit('payroll')">前往薪资核算 →</button>
           <a v-if="p.people.length" class="btn sm" :href="url + '/export'">{{
             p.locked ? '导出 Excel' : '导出草稿'
           }}</a>

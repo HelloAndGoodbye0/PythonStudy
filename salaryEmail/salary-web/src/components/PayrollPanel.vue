@@ -367,7 +367,7 @@ async function lock() {
     const updated = await api.payrollRun(current.id)
     if (month.value === current.month) run.value = updated
     runs.value = (await api.payrollRuns()).runs
-    message.value = '工资条已锁定，可到「工资条发送」使用'
+    message.value = '工资条已锁定，可到「工资条」使用'
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -377,12 +377,12 @@ async function lock() {
 async function use() {
   const current = run.value
   if (busy.value || current?.month !== month.value || pendingLeaveSync.value ||
-      !confirm('将本期工资条载入「工资条发送」？当前待发送工资条会被替换。')) return
+      !confirm('将本期工资条载入「工资条」？当前待发送工资条会被替换。')) return
   busy.value = true
   error.value = message.value = ''
   try {
     const r = await api.usePayroll(current.id)
-    message.value = `已载入 ${r.count} 人工资条，请到「工资条发送」核对并发送`
+    message.value = `已载入 ${r.count} 人工资条，请到「工资条」核对并发送`
     emit('loaded',r.month)
   } catch (e: any) {
     error.value = e.message
@@ -401,7 +401,7 @@ onMounted(async()=>{
   <section class="card directory payroll">
     <div class="panel-head">
       <div>
-        <h3>{{onlyProfiles?'薪资档案':'薪资管理'}}</h3>
+        <h3>{{onlyProfiles?'薪资档案':'薪资核算'}}</h3>
         <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:`${month} · 锁定考勤后核算工资，核对并锁定工资条后即可发送`}}</small>
       </div>
       <span class="spacer" />
@@ -416,7 +416,7 @@ onMounted(async()=>{
       </template>
     </div>
 
-    <div v-if="!onlyProfiles" class="tabs main-tabs" role="tablist" aria-label="薪资管理子导航">
+    <div v-if="!onlyProfiles" class="tabs main-tabs" role="tablist" aria-label="薪资核算子导航">
       <button v-for="(label, id) in { generate:'月度工资核算', insurance:'公司扣款设置', leavePay:'请假计薪规则', history:'工资记录' } as const"
         :key="id" role="tab" :aria-selected="page===id" :aria-pressed="page === id" @click="page = id">{{ label }}</button>
     </div>
@@ -507,7 +507,7 @@ onMounted(async()=>{
         <button class="btn sm" :disabled="pageNo === 1" @click="pageNo--">上一页</button>
         <button class="btn sm" :disabled="pageNo * size >= filtered.length" @click="pageNo++">下一页</button>
       </div>
-      <p class="mini muted tip">修改后请到「薪资管理 → 月度工资核算」重新核算草稿。「历史」可查看历次修改记录，已生成的历史工资条保留各自快照。</p>
+      <p class="mini muted tip">修改后请到「薪资核算 → 月度工资核算」重新核算草稿。「历史」可查看历次修改记录，已生成的历史工资条保留各自快照。</p>
     </template>
 
     <InsuranceSettings @month="month=$event" v-else-if="page==='insurance'" :initial-month="month" v-model="policies"/>

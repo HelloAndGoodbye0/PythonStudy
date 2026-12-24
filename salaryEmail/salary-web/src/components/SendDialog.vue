@@ -160,17 +160,17 @@ async function cancel() {
         </template>
         <template v-else-if="job">
           <div class="guide-line" role="status">
-            <b v-if="failure">进度更新失败，请返回工资条发送核实记录，避免重复发送。</b>
+            <b v-if="failure">进度更新失败，请返回「工资条」核实记录，避免重复发送。</b>
             <b v-else-if="job.state==='running'">正在处理，请留在本页等待结果。</b>
             <b v-else-if="job.simulation">{{job.failed||job.error||job.done!==job.total?'模拟未全部通过，请查看下方明细并返回修正。':'模拟完成，尚未发邮件。请点击「返回确认页」，核对后再点「正式发送」。'}}</b>
-            <b v-else-if="job.unknown">请返回工资条发送，对照发件箱或服务器记录核实未知结果，再决定是否重发。</b>
+            <b v-else-if="job.unknown">请返回「工资条」，对照发件箱或服务器记录核实未知结果，再决定是否重发。</b>
             <b v-else-if="job.failed">请查看失败原因，修正后点击「核对并重发失败人员」。</b>
-            <b v-else-if="job.error||job.done!==job.total||job.skipped">请核对下方明细，返回工资条发送选择仍需发送的员工。</b>
-            <b v-else>发件服务器已接受本次邮件。可以保存报告或返回工资条发送，无需再次发送。</b>
+            <b v-else-if="job.error||job.done!==job.total||job.skipped">请核对下方明细，返回「工资条」选择仍需发送的员工。</b>
+            <b v-else>发件服务器已接受本次邮件。可以保存报告或返回「工资条」，无需再次发送。</b>
           </div>
           <JobReport :job="job" retryable @retry="emit('retry', $event, job?.batchId)" />
         </template>
-        <p v-else>{{ failure ? "请返回工资条发送核实任务状态，避免重复发送。" : "正在获取任务进度…" }}</p>
+        <p v-else>{{ failure ? "请返回「工资条」核实任务状态，避免重复发送。" : "正在获取任务进度…" }}</p>
       </div>
       <footer>
         <template v-if="!started">
@@ -194,7 +194,7 @@ async function cancel() {
           返回确认页
         </button>
         <button v-else class="btn primary" :disabled="!job && !failure" @click="emit('done')">
-          完成，返回工资条发送
+          完成，返回「工资条」
         </button>
       </footer>
     </section>

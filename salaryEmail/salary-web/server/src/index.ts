@@ -573,7 +573,7 @@ app.post('/api/batch', (req, res) => {
       version < 1
     )
       throw Error('请核对月份、类型和版本')
-    if(b.payrollId) throw Error('工资月份、类型和版本由锁定工资条确定，请在薪资管理生成更正版本')
+    if(b.payrollId) throw Error('工资月份、类型和版本由锁定工资条确定，请在薪资核算生成更正版本')
     store.revise({ month, type, version })
   }
   res.json({ ok: true, revision: store.batch!.revision })

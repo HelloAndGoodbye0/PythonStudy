@@ -57,21 +57,21 @@ onMounted(load)
     <div class="panel-head">
       <div>
         <h3>选择已生成的工资条</h3>
-        <small>工资条来自薪资管理系统，已锁定的工资条才能载入发送。</small>
+        <small>工资条由薪资核算生成并锁定，已锁定的工资条才能载入发送。</small>
       </div>
       <span class="spacer" />
       <button class="btn sm" :disabled="loading || busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
-      <button class="btn primary" @click="emit('navigate')">去薪资管理 →</button>
+      <button class="btn primary" @click="emit('navigate')">去薪资核算 →</button>
     </div>
 
     <div v-if="loading" class="empty">正在读取工资条…</div>
     <div v-else-if="!runs.length" class="empty">
       <span>还没有生成过工资条。</span>
-      <button class="btn primary" @click="emit('navigate')">去薪资管理生成工资条</button>
+      <button class="btn primary" @click="emit('navigate')">去薪资核算生成工资条</button>
     </div>
     <template v-else>
       <div v-if="!runs.some((r) => r.status === 'locked')" class="alerts">
-        当前没有已锁定的工资条；草稿需先在薪资管理锁定后才能发送。
+        当前没有已锁定的工资条；草稿需先在薪资核算锁定后才能发送。
       </div>
       <div class="table-wrap">
         <table class="grid">
@@ -98,7 +98,7 @@ onMounted(load)
           </tbody>
         </table>
       </div>
-      <p class="mini muted tip">选定后会把该期工资条载入「工资条发送」，替换当前待发送工资条，再核对并发送邮件。</p>
+      <p class="mini muted tip">选定后会把该期工资条载入「工资条」，替换当前待发送工资条，再核对并发送邮件。</p>
     </template>
   </section>
 </template>

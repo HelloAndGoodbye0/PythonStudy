@@ -103,7 +103,7 @@ function backToReview(){
 async function retry(ids:string[],batchId?:string){
   try{
     await loadEmployees()
-    if(!batchId||batch.value?.id!==batchId)throw Error('工资条已变化，请返回工资条发送重新核对')
+    if(!batchId||batch.value?.id!==batchId)throw Error('工资条已变化，请返回「工资条」重新核对')
     const failed=employees.value.filter(e=>ids.includes(e.id)&&e.lastStatus==='failed').map(e=>e.id)
     if(!failed.length)throw Error('没有仍需重发的失败记录')
     retryCount.value++
@@ -150,7 +150,7 @@ const sections = [
   {id:'attendance',title:'考勤管理',icon:'clock'},
   {id:'myattendance',title:'我的考勤',icon:'clock'},
   {id:'leave',title:'审批',icon:'calendar'},
-  {id:'payroll',title:'薪资管理',icon:'wallet'},
+  {id:'payroll',title:'薪资核算',icon:'wallet'},
   {id:'send',title:'工资条',icon:'send'},
 ] as const
 const currentSection = computed(() => ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
@@ -311,7 +311,7 @@ async function prepare(ids:string[]=[],approve=false){
   if(!b||preparing.value)return
   problem.value=''
   if(!b.month){
-    problem.value='未识别到工资月份，请回到薪资管理重新生成工资条。'
+    problem.value='未识别到工资月份，请回到薪资核算重新生成工资条。'
     return
   }
   if(approve&&!confirm('确认本期全部员工的工资信息？此操作不会发送邮件。请在下一步设置预约时间。'))return
@@ -406,7 +406,7 @@ async function doLogout() {
             <button :disabled="stage>=4" :class="{active:leaveKind==='leave'}" :aria-current="leaveKind==='leave'?'page':undefined" @click="switchLeaveKind('leave')"><Icon name="calendar" :size="15"/>请假</button>
             <button :disabled="stage>=4" :class="{active:leaveKind==='overtime'}" :aria-current="leaveKind==='overtime'?'page':undefined" @click="switchLeaveKind('overtime')"><Icon name="clock" :size="15"/>加班</button>
           </div>
-          <div v-if="entry.id==='send' && currentSection==='send'" class="nav-sub" role="group" aria-label="工资条发送子导航">
+          <div v-if="entry.id==='send' && currentSection==='send'" class="nav-sub" role="group" aria-label="工资条子导航">
             <button v-for="page in payrollPages.filter(x=>role==='admin'||x.id==='send'||(role==='finance'&&x.id==='history'))" :key="page.id"
               :disabled="stage>=4" :class="{active:tab===page.id}" :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
               <Icon :name="page.id" :size="15"/>{{page.title}}
@@ -427,9 +427,9 @@ async function doLogout() {
       @saved="changingPassword=false;notify('登录密码已修改')" />
     <main class="shell">
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
-      <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资条发送'}}</b>
+      <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资条'}}</b>
       <p>{{tab==='contacts'?'先建部门，再填写员工的工号、姓名和邮箱。保存后系统会重新匹配。':'请先保存修改。配置发件邮箱后，建议用页面下方的测试邮件检查连接。'}}</p></div>
-      <button class="btn" @click="navigate('send')">← 返回工资条发送</button>
+      <button class="btn" @click="navigate('send')">← 返回工资条</button>
     </div>
     <HomePanel v-model:month="workMonth" v-if="tab === 'home'" :role="role" :employee-id="employeeId" :employee-name="employeeName" @navigate="followTask" />
     <template v-else-if="tab === 'send'">
@@ -450,7 +450,7 @@ async function doLogout() {
       <template v-if="stage===2&&batch">
       <div v-if="!batch.month || dirty || missing.length || checkErrors.length || needsReview || allSent" class="guide-line" aria-live="polite">
         <div>
-          <b v-if="!batch.month">工资条缺少月份，请回到薪资管理重新生成</b>
+          <b v-if="!batch.month">工资条缺少月份，请回到薪资核算重新生成</b>
           <b v-else-if="dirty">请保存刚才的修改，系统会重新检查工资条</b>
           <b v-else-if="missing.length">请先补全 {{missing.length}} 人的邮箱</b>
           <b v-else-if="checkErrors.length">有 {{checkErrors.length}} 项问题需要修正</b>
@@ -458,7 +458,7 @@ async function doLogout() {
           <b v-else-if="allSent">本期 {{employees.length}} 人的邮件均已被发件服务器接受，无需重复发送</b>
           <p v-if="!batch.month||dirty">工资月份以工资条为准，不能在此修改。</p>
           <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请到员工管理修正员工资料。</p>
-          <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资管理调整档案后重新生成工资条。即使只发给部分员工，也需要整张工资条通过检查。</p>
+          <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资核算调整档案后重新生成工资条。即使只发给部分员工，也需要整张工资条通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
           <p v-else-if="allSent">可前往「批次与审计」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
         </div>
@@ -472,7 +472,7 @@ async function doLogout() {
       </div>
       <section class="card batch">
         <div v-if="problem" role="alert" class="alerts">{{problem}}</div>
-        <div v-if="!batch.month && !problem" class="alerts" role="alert">未识别到工资月份，请回到薪资管理重新生成工资条。</div>
+        <div v-if="!batch.month && !problem" class="alerts" role="alert">未识别到工资月份，请回到薪资核算重新生成工资条。</div>
         <div v-else-if="dirty" class="mini muted">点击上方「保存并检查」后继续。</div>
         <CheckPanel v-else @checked="checked" :version="checkVersion" @error="notify($event,'err')"/>
         <div v-for="e in employees.filter((x) => x.lastStatus === 'unknown')" :key="e.id" class="toolbar">
@@ -550,7 +550,7 @@ async function doLogout() {
     <SettingsPanel
       v-else
       @error="notify($event, 'err')"
-      @saved="loadEmployees(); notify('设置已保存，请回到「工资条发送」核对并发送')"
+      @saved="loadEmployees(); notify('设置已保存，请回到「工资条」核对并发送')"
     />
 
     </main>
