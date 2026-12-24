@@ -37,9 +37,11 @@ function assist(id:'contacts'|'settings'){
 const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
 const guided=ref(false)
 const profileTarget=ref('')
+type PayrollPage = 'generate' | 'insurance' | 'leavePay' | 'history'
 const contactsPage=ref<'employees'|'salary'>('employees')
 const leavePage=ref<'review'|'mine'|'apply'>()
 const leaveKind=ref<'leave'|'overtime'>('leave')
+const payrollPage=ref<PayrollPage>('generate')
 function openProfile(id:string){
   navigate('contacts')
   contactsPage.value='salary'
@@ -49,6 +51,7 @@ const targetRun=ref('')
 const payrollTarget=ref('')
 function goToPayroll(run?: { id: string; month: string }) {
   navigate('payroll')
+  payrollPage.value='generate'
   if (!run) return
   workMonth.value=run.month
   payrollTarget.value=run.id
@@ -61,8 +64,13 @@ function switchContactsPage(page:'employees'|'salary'){
 function switchLeaveKind(kind:'leave'|'overtime'){
   if(leaveKind.value!==kind){leaveKind.value=kind;leavePage.value=undefined}
 }
+function switchPayrollPage(page:PayrollPage){
+  navigate('payroll')
+  payrollPage.value=page
+}
 function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'|'mine'|'apply'|'import'|'overtime'){
   navigate(id)
+  if(id==='payroll')payrollPage.value='generate'
   if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
   if(id==='leave'){
     if(subpage==='overtime'){leaveKind.value='overtime';leavePage.value='apply'}
@@ -154,6 +162,12 @@ const sections = [
   {id:'send',title:'工资条',icon:'send'},
 ] as const
 const currentSection = computed(() => ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
+const payrollCalcPages = [
+  {id:'generate',title:'月度工资核算',icon:'wallet'},
+  {id:'insurance',title:'公司扣款设置',icon:'settings'},
+  {id:'leavePay',title:'请假计薪规则',icon:'calendar'},
+  {id:'history',title:'工资记录',icon:'history'}
+] as const
 const payrollPages = [
   {id:'send',title:'发送工资条'},
   {id:'history',title:'批次与审计'},
@@ -406,6 +420,11 @@ async function doLogout() {
             <button :disabled="stage>=4" :class="{active:leaveKind==='leave'}" :aria-current="leaveKind==='leave'?'page':undefined" @click="switchLeaveKind('leave')"><Icon name="calendar" :size="15"/>请假</button>
             <button :disabled="stage>=4" :class="{active:leaveKind==='overtime'}" :aria-current="leaveKind==='overtime'?'page':undefined" @click="switchLeaveKind('overtime')"><Icon name="clock" :size="15"/>加班</button>
           </div>
+          <div v-if="entry.id==='payroll' && currentSection==='payroll'" class="nav-sub" role="group" aria-label="薪资核算子导航">
+            <button v-for="page in payrollCalcPages" :key="page.id"
+              :disabled="stage>=4" :class="{active:payrollPage===page.id}" :aria-current="payrollPage===page.id?'page':undefined"
+              @click="switchPayrollPage(page.id)"><Icon :name="page.icon" :size="15"/>{{page.title}}</button>
+          </div>
           <div v-if="entry.id==='send' && currentSection==='send'" class="nav-sub" role="group" aria-label="工资条子导航">
             <button v-for="page in payrollPages.filter(x=>role==='admin'||x.id==='send'||(role==='finance'&&x.id==='history'))" :key="page.id"
               :disabled="stage>=4" :class="{active:tab===page.id}" :aria-current="tab===page.id?'page':undefined" @click="navigate(page.id)">
@@ -542,7 +561,7 @@ async function doLogout() {
       :initial-page="leavePage" @open-attendance="openAttendanceMonth" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" :role="role" v-else-if="tab === 'attendance'" />
-    <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" :initial-run-id="payrollTarget" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
+    <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" :initial-run-id="payrollTarget" :page="payrollPage" @update:page="payrollPage=$event" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">
       <ContactsPanel :can-manage-login="role==='admin'" v-if="contactsPage==='employees'" :month="workMonth" :can-pay="role!=='employee'" @profile="openProfile" :readonly="role==='finance'" @changed="role!=='hr' && loadEmployees()" />
       <PayrollPanel v-else only-profiles :target="profileTarget" @month="workMonth=$event" :initial-month="workMonth" @attendance="followTask('attendance')" />

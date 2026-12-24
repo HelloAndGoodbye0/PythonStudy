@@ -17,7 +17,8 @@ function previewDeductions(p:SalaryProfile){
 }
 import Icon from './Icon.vue'
 
-type Page = 'profiles' | 'generate' | 'history' | 'insurance' | 'leavePay'
+type PayrollPage = 'generate' | 'insurance' | 'leavePay' | 'history'
+type Page = 'profiles' | PayrollPage
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
@@ -25,9 +26,20 @@ const profiles = ref<SalaryProfile[]>([])
 const contacts = ref<Contact[]>([])
 const months = ref<string[]>([])
 const runs = ref<PayrollRun[]>([])
-const props=defineProps<{initialMonth?:string;initialRunId?:string;target?:string;onlyProfiles?:boolean}>()
-const page=ref<Page>(props.onlyProfiles||props.target?'profiles':'generate')
-watch(()=>props.onlyProfiles,(value)=>{if(value)page.value='profiles'})
+const props=defineProps<{initialMonth?:string;initialRunId?:string;target?:string;onlyProfiles?:boolean;page?:PayrollPage}>()
+const emit = defineEmits<{ (e:'attendance'):void; (e: 'loaded',month:string): void; (e:'month',month:string):void; (e:'update:page',page:PayrollPage):void }>()
+const page=computed<Page>({
+  get:()=>props.onlyProfiles?'profiles':props.page||'generate',
+  set:(value)=>{if(value!=='profiles')emit('update:page',value)}
+})
+const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'公司扣款设置',leavePay:'请假计薪规则',history:'工资记录'}
+const calcHints:Record<PayrollPage,string>={
+  generate:'锁定考勤后核算工资，核对并锁定工资条后即可发送',
+  insurance:'公司统一扣款与个人例外，修改后需重新核算草稿',
+  leavePay:'公司统一配置，按假别设置计薪比例与全勤奖影响',
+  history:'查看与导出历史工资条版本，可切换草稿重新核算'
+}
+const calcPage=computed<PayrollPage>(()=>page.value==='profiles'?'generate':page.value)
 const month = ref('')
 const run = ref<PayrollRun | null>(null)
 const attendance = ref<AttendanceView | null>(null)
@@ -35,7 +47,6 @@ const leavePayConfigured = ref(false)
 const attendanceLoading = ref(false)
 const attendanceError = ref('')
 let attendanceRequest = 0
-const emit = defineEmits<{ (e:'attendance'):void; (e: 'loaded',month:string): void; (e:'month',month:string):void }>()
 
 const yuan = (cents: number) => (cents / 100).toFixed(2)
 const displayYuan=(value:string)=>Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
@@ -401,8 +412,8 @@ onMounted(async()=>{
   <section class="card directory payroll">
     <div class="panel-head">
       <div>
-        <h3>{{onlyProfiles?'薪资档案':'薪资核算'}}</h3>
-        <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:`${month} · 锁定考勤后核算工资，核对并锁定工资条后即可发送`}}</small>
+        <h3>{{onlyProfiles?'薪资档案':calcTitles[calcPage]}}</h3>
+        <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:`${month} · ${calcHints[calcPage]}`}}</small>
       </div>
       <span class="spacer" />
       <button class="btn sm" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
@@ -414,11 +425,6 @@ onMounted(async()=>{
         </select>
         <button class="btn primary" :disabled="busy || !contacts.length" @click="addProfile">＋ 新增薪资档案</button>
       </template>
-    </div>
-
-    <div v-if="!onlyProfiles" class="tabs main-tabs" role="tablist" aria-label="薪资核算子导航">
-      <button v-for="(label, id) in { generate:'月度工资核算', insurance:'公司扣款设置', leavePay:'请假计薪规则', history:'工资记录' } as const"
-        :key="id" role="tab" :aria-selected="page===id" :aria-pressed="page === id" @click="page = id">{{ label }}</button>
     </div>
 
     <div v-if="error" class="alerts" role="alert" style="margin-top:14px">{{ error }}</div>
@@ -739,7 +745,6 @@ onMounted(async()=>{
 .payroll .panel-head h3{margin:0}
 .payroll .new-employee{min-width:180px;max-width:220px}
 .tabs,.filters,.identity,.tabs button{display:flex;align-items:center}
-.main-tabs{margin-top:18px}
 .tabs{gap:24px;border-bottom:1px solid var(--border)}
 .tabs button{padding:12px 0;gap:7px;border:0;border-bottom:3px solid transparent;background:none;color:#58677b;cursor:pointer;font:inherit;font-size:14px}
 .tabs button[aria-pressed=true]{color:var(--primary);border-color:currentColor;font-weight:600}
