@@ -328,7 +328,6 @@ export function registerLeave(app: Express) {
     } else if (reviewer && (action === 'approve' || action === 'reject') &&
       (request.status === 'pending' || request.status === 'cancel_pending')) {
       const cancellation = request.status === 'cancel_pending'
-      if (action === 'reject') ensure(note, '请填写驳回意见')
       if (action === 'approve' && !cancellation) {
         const person = store.contacts.find(c => c.id === request.employeeId && c.active)
         ensure(person, '员工已停用或删除')

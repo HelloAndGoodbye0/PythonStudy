@@ -37,21 +37,22 @@ const visibleStage=computed(()=>stage.value===1?1:stage.value===5?3:2)
 const guided=ref(false)
 const profileTarget=ref('')
 const contactsPage=ref<'employees'|'salary'>('employees')
-const leavePage=ref<'review' | undefined>()
+const leavePage=ref<'review'|'mine'|'apply'>()
 function openProfile(id:string){
   navigate('contacts')
   contactsPage.value='salary'
   profileTarget.value=id
 }
 const targetRun=ref('')
-function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'){
+function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'|'mine'|'apply'|'import'){
   navigate(id)
   if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
-  if(id==='leave' && subpage==='review')leavePage.value='review'
-  guided.value=true
+  if(id==='leave' && (subpage==='review'||subpage==='mine'||subpage==='apply'))leavePage.value=subpage
+  guided.value=subpage!=='import'
   if(id==='send'){
     targetRun.value=runId||''
-    if(!runId||batch.value?.payrollId!==runId)step(1)
+    if(!runId||batch.value?.payrollId!==runId||batch.value?.month!==workMonth.value)step(1)
+    else step(2)
   }
 }
 function checked(report:CheckReport|null){
@@ -226,7 +227,7 @@ async function boot() {
     if(role.value==='employee'){tab.value='home';return}
     if(role.value==='hr'){
       workMonth.value=new Date(Date.now()+8*3600000).toISOString().slice(0,7)
-      tab.value='contacts'
+      tab.value='home'
       return
     }
     tab.value='home'
@@ -361,7 +362,7 @@ async function doLogout() {
     <aside class="sidebar">
       <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
       <nav aria-label="主导航">
-        <button v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['contacts','attendance','myattendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+        <button v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['home','contacts','attendance','myattendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
           <Icon :name="entry.icon"/>{{entry.title}}
         </button>
       </nav>
@@ -405,7 +406,7 @@ async function doLogout() {
             <p>可继续处理现有工资条，或在下方选择另一份已锁定工资条。</p></div>
           <button class="btn" @click="workMonth=batch.month||workMonth;step(2)">继续处理当前工资条 →</button>
         </div>
-        <PayrollPicker :month="workMonth" @loaded="onPayrollPicked" @navigate="navigate('payroll')" @error="notify($event, 'err')" />
+        <PayrollPicker :month="workMonth" :target="targetRun" @loaded="onPayrollPicked" @navigate="navigate('payroll')" @error="notify($event, 'err')" />
       </template>
 
       <template v-if="stage===2&&batch">

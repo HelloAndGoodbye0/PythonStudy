@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { req } from '../api'
 import { leaveTypes, type LeaveList, type LeaveRequest } from '../../shared/leave'
 
-const props = defineProps<{ role: string; employeeId: string; initialPage?: 'review' }>()
+const props = defineProps<{ role: string; employeeId: string; initialPage?: 'review' | 'mine' | 'apply' }>()
 const emit = defineEmits<{ 'open-attendance': [month: string] }>()
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const form = ref({ type: '年假', from: today, to: today, reason: '' })
@@ -239,7 +239,10 @@ function updateRequest() {
             <button v-if="r.employeeId===employeeId && r.status==='approved'" class="btn" :disabled="busy" @click="decision={id:r.id,action:'requestCancel',label:'申请撤销',note:''}">申请撤销</button>
           </div>
           <form v-else @submit.prevent="updateRequest">
-            <label v-if="decision.action!=='withdraw'" class="field">{{ decision.action==='requestCancel' ? '撤销事由（选填）' : '处理意见' }}<textarea v-model.trim="decision.note" rows="2" maxlength="400" :required="decision.action==='reject'"/></label>
+            <label v-if="decision.action!=='withdraw'" class="field">
+              {{ decision.action==='requestCancel' ? '撤销事由（选填）' : '处理意见（选填）' }}
+              <textarea v-model.trim="decision.note" rows="2" maxlength="400"/>
+            </label>
             <div class="toolbar"><button class="btn primary" :disabled="busy">确认{{ decision.label }}</button>
               <button type="button" class="btn" :disabled="busy" @click="decision=undefined">取消</button></div>
           </form>

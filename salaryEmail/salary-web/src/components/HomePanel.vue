@@ -9,7 +9,7 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{ role: string; employeeId?: string; employeeName?: string }>()
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary' | 'review'): void
+  (e: 'navigate', tab: 'home' | 'myattendance' | 'leave' | 'contacts' | 'attendance' | 'payroll' | 'send', runId?:string, subpage?: 'salary' | 'review' | 'mine' | 'apply' | 'import'): void
 }>()
 const month = defineModel<string>('month', { required: true })
 type TodayInfo = {
@@ -18,7 +18,6 @@ type TodayInfo = {
   leave: { type: string; hours: number }[]
   rules: { start: string; lunch: string; resume: string; end: string }
 }
-const employeeMonths = ref<string[]>([])
 const todayInfo = ref<TodayInfo>()
 const myRequests = ref<LeaveRequest[]>([])
 const annualQuota = ref<AnnualQuotaSummary | null>(null)
@@ -58,12 +57,12 @@ async function loadEmployee() {
   error.value = ''
   try {
     const [m, r, q] = await Promise.all([
-      req<{ months: string[]; today: TodayInfo }>('/api/leave/my-attendance'),
-      req<{ requests: LeaveRequest[] }>('/api/leave/requests'),
+      req<{ today: TodayInfo }>('/api/leave/my-attendance'),
+      req<LeaveList>('/api/leave/requests'),
       req<{ year: string; mine: AnnualQuotaSummary | null }>('/api/leave/quota'),
     ])
-    employeeMonths.value = m.months
     todayInfo.value = m.today
+    leaveData.value = r
     myRequests.value = r.requests.filter(item => item.employeeId === props.employeeId)
     annualQuota.value = q.mine
   } catch (e: any) {
@@ -72,8 +71,10 @@ async function loadEmployee() {
     loading.value = false
   }
 }
+let requestId = 0
 async function load(target = month.value) {
   if (props.role === 'employee') return loadEmployee()
+  const id = ++requestId
   loading.value = true
   error.value = ''
   const payrollAccess = props.role === 'admin' || props.role === 'finance'
@@ -85,7 +86,7 @@ async function load(target = month.value) {
     payrollAccess ? api.payrollProgress() : Promise.resolve(null),
     payrollAccess ? api.payrollProfiles() : Promise.resolve(null),
   ])
-  if (target !== month.value) return
+  if (id !== requestId) return
   if (a.status === 'fulfilled') attendance.value = a.value
   if (l.status === 'fulfilled') leaveData.value = l.value
   if (dir.status === 'fulfilled') directory.value = dir.value
@@ -102,9 +103,7 @@ watch(() => props.role, () => load())
 const payrollAccess = computed(() => props.role === 'admin' || props.role === 'finance')
 const attendanceAccess = computed(() => props.role === 'admin' || props.role === 'hr')
 const latest = computed(() => runs.value[0])
-const lockedRun = computed(() => latest.value?.status === 'locked' ? latest.value : undefined)
-const draftRun = computed(() => latest.value?.status === 'draft' ? latest.value : undefined)
-const receipts = computed(() => progress.value.find(item => item.month === month.value && item.version === lockedRun.value?.version)
+const receipts = computed(() => progress.value.find(item => item.month === month.value && item.version === latest.value?.version)
   ?? { sent: 0, issues: 0, total: 0 })
 
 function runSummary(run: PayrollRun) {
@@ -116,548 +115,319 @@ function runSummary(run: PayrollRun) {
   return `${run.rows.length} 人 · 实发合计 ¥${total}`
 }
 
-type ManagerTask = {
-  id: string
-  module: string
-  title: string
-  detail: string
-  badge: string
-  cls: 'warn' | 'pending'
-  action: string
+type DeskAction = {
   tab: 'attendance' | 'leave' | 'payroll' | 'send' | 'contacts'
+  label: string
   runId?: string
-  subpage?: 'salary' | 'review'
+  subpage?: 'salary' | 'review' | 'import'
 }
-
-const attendanceState = computed(() => {
-  const p = attendance.value?.period
-  const a = attendance.value?.analysis
-  const punches = p?.punches.filter(v => !v.voidReason).length ?? 0
-  if (!attendance.value || !p || !a) return { text: '读取中…', detail: '正在读取本月考勤状态', cls: 'pending', action: '查看月度汇总' }
-  if (p.locked) return { text: '已锁定', detail: `名单 ${p.people.length} 人 · 有效打卡 ${punches} 条 · 已可用于算薪`, cls: 'success', action: '查看月度汇总' }
-  if (!p.punches.length) return {
-    text: '尚未导入',
-    detail: attendance.value.hasRoster ? `请导入 ${month.value} 的打卡记录` : '请先在员工管理中建立在职档案',
-    cls: 'pending',
-    action: '导入打卡记录',
-  }
-  if (a.pending > 0) return { text: `待核对 ${a.pending} 项`, detail: `有效打卡 ${punches} 条 · 处理完异常后即可锁定`, cls: 'warn', action: '核对异常' }
-  if (month.value >= currentMonth) return { text: '待月结', detail: '暂无待核对异常，月份结束后才能锁定考勤', cls: 'pending', action: '查看月度汇总' }
-  return { text: '待锁定', detail: `有效打卡 ${punches} 条 · 无待核对异常，可确认并锁定`, cls: 'warn', action: '查看月度汇总' }
-})
+type FlowStep = {
+  label: string
+  status: string
+  state: 'done' | 'current' | 'waiting'
+  title?: string
+  detail?: string
+  action?: DeskAction
+}
 
 const waitingApprovals = computed(() =>
   leaveData.value.requests.filter(r => r.canReview && ['pending', 'cancel_pending'].includes(r.status)))
-const pendingSync = computed(() => leaveData.value.requests.filter(r => r.lockedMonths.includes(month.value)))
+const reviewAction = { tab: 'leave', label: '前往审批', subpage: 'review' } as const
+const waitingOnAttendance = computed(() => props.role === 'finance'
+  ? '由人事或管理员处理后，财务可以继续核算。'
+  : '')
 const missingProfiles = computed(() => {
-  if (!payrollAccess.value || !directory.value) return 0
-  return directory.value.contacts.filter(c => c.active && !profileFor(profiles.value, c.id, month.value)).length
+  const imported = new Set(attendance.value?.analysis.summary.map(person => person.id))
+  return directory.value?.contacts.filter(person => imported.has(person.id) &&
+    !profileFor(profiles.value, person.id, month.value)).length ?? 0
 })
-const payrollState = computed(() => {
-  if (lockedRun.value?.blocked || (!lockedRun.value && draftRun.value?.blocked)) {
-    return { text: '需重算', detail: lockedRun.value?.blocked || draftRun.value?.blocked || '来源已变化，请重新核算', cls: 'warn', tab: 'payroll' as const, action: '重新核算' }
+const steps = computed<FlowStep[]>(() => {
+  const info = attendance.value
+  if (!info) return []
+  const { period, analysis } = info
+  const hasImport = !!(period.importFile || period.punches.length || period.locked)
+  const importStep: FlowStep = {
+    label: '导入打卡记录',
+    status: hasImport ? `已导入 ${period.importedPeople ?? period.people.length} 人` : '尚未导入',
+    state: hasImport ? 'done' : 'current',
+    title: info.hasRoster ? '导入本月打卡记录' : '建立员工档案',
+    detail: info.hasRoster ? waitingOnAttendance.value || '选择并预览本月打卡表，确认人员和时间后导入。'
+      : props.role === 'finance' ? '请联系人事或管理员建立员工档案并导入本月打卡记录。'
+      : '先在员工管理中添加员工，再导入本月打卡记录。',
+    action: hasImport || info.hasRoster
+      ? { tab: 'attendance', label: hasImport || !attendanceAccess.value ? '查看打卡记录' : '导入打卡记录', subpage: 'import' }
+      : { tab: 'contacts', label: '查看员工管理' },
   }
-  if (lockedRun.value) {
-    return { text: `已锁定 · V${lockedRun.value.version}`, detail: `${runSummary(lockedRun.value)} · 可交给工资条发送`, cls: 'success', tab: 'payroll' as const, action: '查看工资条' }
+  const sync = info.pendingLeaveSync
+  const zeroDays = analysis.summary.filter(person => !person.expected).length
+  const lockStep: FlowStep = {
+    label: '核对并锁定考勤',
+    status: '等待导入打卡',
+    state: 'waiting',
   }
-  if (draftRun.value) {
-    return { text: `草稿 · V${draftRun.value.version}`, detail: `${runSummary(draftRun.value)} · 核对无误后请锁定`, cls: 'warn', tab: 'payroll' as const, action: '核对工资草稿' }
+  if (hasImport) {
+    lockStep.state = 'current'
+    lockStep.action = { tab: 'attendance', label: '查看本月考勤' }
+    if (sync) {
+      lockStep.status = `请假待同步 ${sync} 条`
+      lockStep.title = '同步本月请假变更'
+      lockStep.detail = `${sync} 条已批准或已撤销的请假有变更。` +
+        (waitingOnAttendance.value || '请解锁、核对并重新锁定本月考勤。')
+    } else if (period.locked) {
+      lockStep.state = 'done'
+      lockStep.status = `已锁定 · V${period.version}`
+    } else if (analysis.pending || zeroDays) {
+      lockStep.status = analysis.pending ? `待核对 ${analysis.pending} 项` : `${zeroDays} 人应出勤为零`
+      lockStep.title = analysis.pending ? '核对考勤异常' : '检查应出勤人数'
+      lockStep.detail = waitingOnAttendance.value || (analysis.pending
+        ? `还有 ${analysis.pending} 项异常，处理完毕后即可核对汇总。`
+        : '请检查在岗区间和工作日历，确保参与结算的员工有应出勤日。')
+      if (attendanceAccess.value && analysis.pending) lockStep.action.label = '核对异常'
+    } else {
+      const monthEnded = month.value < currentMonth
+      lockStep.status = monthEnded ? '待锁定' : '等待月结'
+      lockStep.title = monthEnded ? '核对并锁定本月考勤' : '等待本月结束'
+      lockStep.detail = monthEnded ? waitingOnAttendance.value || '异常已处理，核对月度汇总后即可锁定。'
+        : '月份结束后，人事或管理员可锁定考勤。'
+    }
   }
-  if (attendance.value?.period.locked) {
-    return { text: '待生成', detail: '考勤已锁定，可前往薪资管理生成工资条', cls: 'pending', tab: 'payroll' as const, action: '前往薪资管理' }
-  }
-  return { text: '尚未生成', detail: '先锁定本月考勤，再生成工资条', cls: 'pending', tab: 'payroll' as const, action: '前往薪资管理' }
-})
-const sendState = computed(() => {
-  const { sent, issues, total } = receipts.value
-  const prefix = lockedRun.value ? `V${lockedRun.value.version} · ` : ''
-  if (issues) return { text: '需处理', detail: `${prefix}已发送 ${sent} / ${total} 人 · ${issues} 人失败或待核对`, cls: 'warn', tab: 'send' as const, action: '处理发送异常' }
-  if (total && sent === total) return { text: '全部已发送', detail: `${prefix}已发送 ${sent} / ${total} 人`, cls: 'success', tab: 'send' as const, action: '查看发送结果' }
-  if (total && sent) return { text: '部分已发送', detail: `${prefix}已发送 ${sent} / ${total} 人`, cls: 'warn', tab: 'send' as const, action: '继续发送' }
-  return { text: '待发送', detail: '生成并锁定工资条后，即可选择工资条发送', cls: 'pending', tab: 'send' as const, action: '进入工资条发送' }
-})
+  if (!payrollAccess.value) return [importStep, lockStep]
 
-const tasks = computed<ManagerTask[]>(() => {
-  const list: ManagerTask[] = []
-  const at = attendanceState.value
-  if (attendanceAccess.value && at.cls !== 'success') {
-    list.push({
-      id: 'attendance', module: '考勤管理', title: at.text.startsWith('待核对') ? '核对考勤异常'
-        : at.text === '尚未导入' ? '导入本月打卡记录' : '核对并锁定本月考勤',
-      detail: at.detail, badge: at.text, cls: at.cls === 'warn' ? 'warn' : 'pending',
-      action: at.action, tab: 'attendance',
-    })
+  const payrollStep: FlowStep = {
+    label: '核算工资',
+    status: sync ? '等待同步考勤' : '等待考勤锁定',
+    state: 'waiting',
   }
-  if (leaveData.value.hasApprovalAccess && waitingApprovals.value.length) {
-    list.push({
-      id: 'approvals', module: '请假管理', title: '处理请假审批',
-      detail: `${waitingApprovals.value.length} 条申请待审批或待处理撤销，审批人不能审批自己的申请`,
-      badge: `待处理 ${waitingApprovals.value.length} 条`, cls: 'warn', action: '前往审批', tab: 'leave', subpage: 'review',
-    })
+  const sendStep: FlowStep = {
+    label: '发送工资条',
+    status: '等待工资条锁定',
+    state: 'waiting',
   }
-  if (pendingSync.value.length) {
-    list.push({
-      id: 'sync', module: '请假管理', title: '同步已锁定考勤',
-      detail: `${month.value} 有 ${pendingSync.value.length} 条请假变更待同步。由人事或管理员解锁并重新锁定考勤。`,
-      badge: `需同步 ${pendingSync.value.length} 条`, cls: 'warn', action: '查看本月考勤', tab: 'attendance',
-    })
-  }
-  if (payrollAccess.value) {
-    if (missingProfiles.value) {
-      list.push({
-        id: 'profiles', module: '员工管理', title: '补齐本月薪资档案',
-        detail: `${missingProfiles.value} 名在职员工缺少 ${month.value} 生效的薪资标准`,
-        badge: `待建 ${missingProfiles.value} 人`, cls: 'warn', action: '前往薪资档案', tab: 'contacts', subpage: 'salary',
-      })
-    }
-    const pay = payrollState.value
-    if (pay.cls !== 'success') {
-      list.push({
-        id: 'payroll', module: '薪资管理', title: pay.text === '需重算' ? '重新核算本月工资条'
-          : pay.text === '草稿 · V' + draftRun.value?.version ? '核对并锁定工资草稿'
-          : pay.text === '待生成' ? '生成本月工资条' : '生成并锁定工资条',
-        detail: pay.detail, badge: pay.text, cls: pay.cls === 'warn' ? 'warn' : 'pending',
-        action: pay.action, tab: pay.tab, runId: draftRun.value?.id ?? lockedRun.value?.id,
-      })
-    }
-    const send = sendState.value
-    if (send.cls === 'warn') {
-      list.push({
-        id: 'send', module: '工资条发送', title: send.text === '需处理' ? '处理发送异常' : '继续发送工资条',
-        detail: send.detail, badge: send.text, cls: 'warn', action: send.action,
-        tab: 'send', runId: lockedRun.value?.id,
-      })
+  const run = latest.value
+  if (lockStep.state === 'done') {
+    payrollStep.state = 'current'
+    payrollStep.action = { tab:'payroll', label:'打开本月工资核算' }
+    if (run?.status === 'locked' && !run.blocked) {
+      payrollStep.state = 'done'
+      payrollStep.status = `已锁定 · V${run.version}`
+    } else if (missingProfiles.value) {
+      payrollStep.status = `${missingProfiles.value} 人缺少薪资档案`
+      payrollStep.title = '补齐薪资档案'
+      payrollStep.detail = `${missingProfiles.value} 名参与本月结算的员工缺少生效的薪资标准。`
+      payrollStep.action = { tab:'contacts', label:'前往薪资档案', subpage:'salary' }
+    } else if (run?.blocked) {
+      payrollStep.status = '需重新核算'
+      payrollStep.title = '检查本月工资条'
+      payrollStep.detail = run.blocked
+    } else if (run) {
+      payrollStep.status = `草稿 · V${run.version}`
+      payrollStep.title = '核对并锁定工资草稿'
+      payrollStep.detail = runSummary(run)
+      payrollStep.action.label = '核对工资草稿'
+    } else {
+      payrollStep.status = '待生成'
+      payrollStep.title = '生成本月工资条'
+      payrollStep.detail = '考勤已锁定，生成工资草稿后核对金额和人数。'
     }
   }
-  return list
+  if (payrollStep.state === 'done' && run) {
+    const { sent, issues } = receipts.value
+    const total = run.rows.length
+    const remaining = total - sent
+    sendStep.state = remaining <= 0 ? 'done' : 'current'
+    sendStep.status = remaining <= 0 ? `已提交 ${sent}/${total} 人`
+      : issues ? `${issues} 人待处理` : sent ? `剩余 ${remaining} 人` : `待发送 ${total} 人`
+    sendStep.title = issues ? '处理工资条发送异常' : sent ? '继续发送工资条' : '核对并发送工资条'
+    sendStep.detail = `V${run.version} · 已提交 ${sent}/${total} 人` +
+      (issues ? ` · ${issues} 人发送失败或待核对。` : '，请核对收件人后发送。')
+    sendStep.action = { tab:'send', runId:run.id, label:remaining <= 0 ? '查看发送状态'
+      : issues ? '查看发送异常' : sent ? '继续发送' : '核对收件人' }
+  }
+  return [importStep, lockStep, payrollStep, sendStep]
 })
-
-const statusCards = computed(() => {
-  const at = attendanceState.value
-  const cards: { label: string; text: string; cls: string; tab: ManagerTask['tab']; runId?: string; subpage?: ManagerTask['subpage'] }[] = [
-    { label: '考勤', text: at.text, cls: at.cls, tab: 'attendance' },
-    { label: '请假审批', text: leaveData.value.hasApprovalAccess
-      ? (waitingApprovals.value.length ? `待审批 ${waitingApprovals.value.length} 条` : '已清空')
-      : '无审批权限', cls: waitingApprovals.value.length ? 'warn' : 'success', tab: 'leave', subpage: leaveData.value.hasApprovalAccess ? 'review' : undefined },
-  ]
-  if (payrollAccess.value) {
-    const pay = payrollState.value
-    const send = sendState.value
-    cards.push({ label: '工资条', text: pay.text, cls: pay.cls, tab: 'payroll', runId: draftRun.value?.id ?? lockedRun.value?.id })
-    cards.push({ label: '工资条发送', text: send.text, cls: send.cls, tab: 'send', runId: lockedRun.value?.id })
-  }
-  return cards
-})
-function openTask(task: ManagerTask) {
-  emit('navigate', task.tab, task.runId, task.subpage)
+const nextStep = computed(() => steps.value.find(item => item.state === 'current'))
+function openAction(action: DeskAction) {
+  emit('navigate', action.tab, action.runId, action.subpage)
 }
 </script>
 <template>
   <section v-if="role === 'employee'" class="desk employee">
-    <header class="emp-head">
-      <h2>{{ greeting }}，{{ employeeName || '同事' }}</h2>
-      <span class="muted">{{ today }} · 今日提醒</span>
+    <header class="desk-header">
+      <div><h2>{{ greeting }}，{{ employeeName || '同事' }}</h2><p>{{ today }}</p></div>
+      <button class="btn sm" :disabled="loading" @click="load()"><Icon name="refresh" :size="15" />刷新</button>
     </header>
-    <p v-if="loading" class="empty">正在读取今日提醒…</p>
-    <p v-else-if="error" class="alerts">{{ error }}</p>
+    <div class="employee-actions" aria-label="个人快捷操作">
+      <button class="btn primary" @click="emit('navigate', 'leave', undefined, 'apply')">提交请假</button>
+      <button class="btn" @click="emit('navigate', 'leave', undefined, 'mine')">我的申请</button>
+      <button class="btn" @click="emit('navigate', 'myattendance')">我的考勤</button>
+    </div>
+    <p v-if="loading" class="empty" role="status">正在读取个人工作台…</p>
+    <p v-else-if="error" class="alerts" role="alert">{{ error }}</p>
     <template v-else>
-      <div class="today-card">
-        <div>
-          <small>{{ todayInfo?.workday ? '今日工作日' : '今日休息' }}</small>
-          <h3>
-            {{
-              todayInfo?.workday
-                ? '班次 ' + todayInfo.rules.start + '–' + todayInfo.rules.lunch + ' / ' + todayInfo.rules.resume + '–' + todayInfo.rules.end
-                : '今天无需打卡'
-            }}
-          </h3>
-          <p v-if="todayInfo?.leave.length">
-            已批准请假：{{ todayInfo.leave.map((l) => l.type + ' ' + l.hours + ' 小时').join('、') }}
+      <div class="employee-overview">
+        <article v-if="todayInfo" class="personal-card today-card">
+          <span class="card-label"><Icon name="clock" />今日考勤</span>
+          <h3>{{ todayInfo.workday ? '今日班次' : '今天无需打卡' }}</h3>
+          <p v-if="todayInfo.workday" class="shift-times">
+            {{ todayInfo.rules.start }}–{{ todayInfo.rules.lunch }} <span aria-hidden="true">/</span>
+            {{ todayInfo.rules.resume }}–{{ todayInfo.rules.end }}
           </p>
-          <p v-else-if="todayInfo?.workday">今天暂无已批准的请假</p>
-        </div>
-        <button class="btn primary" @click="emit('navigate', 'leave')">
-          {{ pendingCount || cancelPendingCount ? '查看请假进度' : '提交请假申请' }} →
-        </button>
+          <p v-if="todayInfo.leave.length">已批准请假 · {{ todayInfo.leave.map(l => l.type + ' ' + l.hours + ' 小时').join('、') }}</p>
+        </article>
+        <article v-if="annualQuota" class="personal-card">
+          <span class="card-label"><Icon name="calendar" />{{ annualQuota.year }} 年年假</span>
+          <h3>剩余 {{ annualQuota.remainingDays }} 天</h3>
+          <p>已用 {{ annualQuota.usedDays }} 天 · 全年 {{ annualQuota.days }} 天</p>
+        </article>
       </div>
-      <div v-if="annualQuota" class="quota-card">
-        <div>
-          <small>{{ annualQuota.year }} 年度年假额度</small>
-          <h3>剩余 {{ annualQuota.remainingDays }} 天 <span>/ 额度 {{ annualQuota.days }} 天</span></h3>
-          <p>已用 {{ annualQuota.usedDays }} 天 · {{ annualQuota.hoursPerDay }} 小时/天 · 自然年 1–12 月计算，次年 1 月重置</p>
-        </div>
-        <button class="btn" @click="emit('navigate', 'leave')">查看 / 提交年假 →</button>
-      </div>
-      <h3 class="emp-title">待办与进度</h3>
-      <div class="todo-list">
-        <button class="todo" @click="emit('navigate', 'leave')">
-          <span class="dot" :class="pendingCount || cancelPendingCount ? 'warn' : 'ok'" />
-          <span class="copy">
-            <strong>请假审批进度</strong>
-            <small>
-              {{
-                pendingCount || cancelPendingCount
-                  ? '待审批 ' + pendingCount + ' 条' + (cancelPendingCount ? ' · 撤销待审批 ' + cancelPendingCount + ' 条' : '')
-                  : '当前没有待审批的请假申请'
-              }}
-            </small>
-          </span>
-          <span class="badge" :class="pendingCount || cancelPendingCount ? 'warn' : 'success'">{{
-            pendingCount + cancelPendingCount ? '待处理 ' + (pendingCount + cancelPendingCount) : '已清空'
-          }}</span>
-          <span class="arrow">→</span>
+
+      <section class="work-list" aria-label="请假进度">
+        <button v-if="waitingApprovals.length" class="task-row" @click="openAction(reviewAction)">
+          <span class="task-icon"><Icon name="inbox" /></span>
+          <span class="task-copy"><strong>待我审批 {{ waitingApprovals.length }} 条</strong><small>请假与撤销申请</small></span>
+          <span class="task-link">前往审批 <span aria-hidden="true">→</span></span>
         </button>
-        <button class="todo" @click="emit('navigate', 'myattendance')">
-          <span class="dot" :class="employeeMonths.length ? 'ok' : 'idle'" />
-          <span class="copy">
-            <strong>我的考勤月历</strong>
-            <small>{{
-              employeeMonths.length
-                ? '已锁定 ' + employeeMonths.length + ' 个月，最近 ' + employeeMonths[0]
-                : '暂无已锁定月份，锁定后可查看'
-            }}</small>
-          </span>
-          <span class="badge" :class="employeeMonths.length ? 'success' : 'pending'">{{
-            employeeMonths.length ? '可查看' : '待锁定'
-          }}</span>
-          <span class="arrow">→</span>
+        <button v-if="pendingCount || cancelPendingCount" class="task-row" @click="emit('navigate', 'leave', undefined, 'mine')">
+          <span class="task-icon"><Icon name="calendar" /></span>
+          <span class="task-copy"><strong>查看请假进度</strong><small>待审批 {{ pendingCount }} 条<span v-if="cancelPendingCount"> · 撤销待审批 {{ cancelPendingCount }} 条</span></small></span>
+          <span class="task-link" aria-hidden="true">→</span>
         </button>
-      </div>
-      <section v-if="recentRequests.length" class="emp-recent">
-        <h3>最近请假动态</h3>
+      </section>
+
+      <section v-if="recentRequests.length" class="recent">
+        <header><h3>最近请假动态</h3><button class="text-btn" @click="emit('navigate', 'leave', undefined, 'mine')">查看全部</button></header>
         <ul>
           <li v-for="r in recentRequests" :key="r.id">
             <span>{{ r.type }} · {{ r.from }} {{ r.startTime || (r.startHalf === 'pm' ? '下午' : '上午') }} 至
-              {{ r.to === r.from ? '' : r.to + ' ' }}{{ r.endTime || (r.endHalf === 'am' ? '上午' : '下午') }}</span>
-            <span class="badge" :class="r.status === 'approved' ? 'success' : ['rejected', 'cancelled'].includes(r.status) ? '' : 'warn'">{{ leaveStatus[r.status] }}</span>
+              {{ r.to === r.from ? '' : r.to + ' ' }}{{ r.endTime || (r.endHalf === 'pm' ? '下午' : '上午') }}</span>
+            <span class="badge" :class="r.status === 'approved' ? 'success' : ['pending', 'cancel_pending'].includes(r.status) ? 'warn' : ''">{{ leaveStatus[r.status] }}</span>
           </li>
         </ul>
       </section>
     </template>
   </section>
   <section v-else class="desk">
-    <header>
-      <h2>月度待办</h2>
-      <input
-        type="month"
-        aria-label="工资月份"
-        :value="month"
-        :disabled="loading"
-        min="2000-01"
-        max="2099-12"
-        @change="changeMonth"
-      />
-      <button class="btn sm" :disabled="loading" @click="load()">
-        <Icon name="refresh" :size="15" />刷新
-      </button>
+    <header class="desk-header">
+      <div>
+        <h2>月度工作台</h2>
+        <p>{{ role === 'hr' ? '人事 · 月度考勤' : role === 'finance' ? '财务 · 月度核算与工资条发送' : '管理员 · 月度结算' }}</p>
+      </div>
+      <div class="desk-tools">
+        <label>{{ role === 'hr' ? '考勤月份' : '工资月份' }}<input type="month" :value="month" min="2000-01" max="2099-12" @change="changeMonth" /></label>
+        <button class="btn sm" :disabled="loading" @click="load()"><Icon name="refresh" :size="15" />刷新</button>
+      </div>
     </header>
-    <p v-if="loading" class="empty">正在读取本月概览…</p>
-    <p v-else-if="error" class="alerts">{{ error }}，请刷新重试。</p>
+    <p v-if="loading" class="empty" role="status">正在读取本月进度…</p>
+    <p v-else-if="error" class="alerts" role="alert">{{ error }}，请刷新重试。</p>
     <template v-else>
-      <div class="guide" aria-live="polite">
+      <ol class="workflow" :class="{ 'attendance-only': !payrollAccess }" aria-label="本月工作进度">
+        <li v-for="(item, index) in steps" :key="item.label" :class="item.state"
+          :aria-current="item === nextStep ? 'step' : undefined">
+          <component :is="item.action ? 'button' : 'div'" class="flow-card"
+            @click="item.action && openAction(item.action)">
+            <span class="flow-index" aria-hidden="true">
+              <Icon v-if="item.state === 'done'" name="check" :size="17" /><template v-else>{{ index + 1 }}</template>
+            </span>
+            <strong>{{ item.label }}</strong>
+            <span class="flow-status">{{ item.status }}</span>
+            <span v-if="item.action" class="flow-arrow" aria-hidden="true">↗</span>
+          </component>
+        </li>
+      </ol>
+
+      <section class="next-card" :class="{ 'is-complete': !nextStep }" aria-live="polite">
         <div>
-          <small>{{ month }} · 待处理 {{ tasks.length }} 项</small>
-          <h3>{{ tasks.length ? '下一项待办 · ' + tasks[0].title : '本月暂无待处理事项' }}</h3>
-          <p>{{ tasks.length ? tasks[0].detail : '各模块状态如下，可随时点击进入。' }}</p>
+          <span v-if="nextStep" class="next-label">下一步</span>
+          <h3>{{ nextStep?.title ?? (payrollAccess ? '本月工资条已提交' : '本月考勤已锁定') }}</h3>
+          <p v-if="nextStep?.detail">{{ nextStep.detail }}</p>
+          <p v-else-if="!payrollAccess">财务可以使用锁定的考勤核算本月工资。</p>
+          <p v-else>已向发件服务器提交 {{ receipts.sent }} 人的工资条。</p>
         </div>
-        <button v-if="tasks.length" class="btn primary" @click="openTask(tasks[0])">
-          {{ tasks[0].action }} →
+        <button v-if="nextStep?.action" class="btn primary" @click="openAction(nextStep.action)">
+          {{ nextStep.action.label }} <span aria-hidden="true">→</span>
         </button>
-      </div>
-      <h3 class="mgr-title">待办事项</h3>
-      <div v-if="tasks.length" class="todo-list">
-        <button v-for="t in tasks" :key="t.id" class="todo" @click="openTask(t)">
-          <span class="dot" :class="t.cls" />
-          <span class="copy">
-            <small class="module">{{ t.module }}</small>
-            <strong>{{ t.title }}</strong>
-            <small>{{ t.detail }}</small>
-          </span>
-          <span class="badge" :class="t.cls === 'warn' ? 'warn' : ''">{{ t.badge }}</span>
-          <span class="arrow">→</span>
+      </section>
+
+      <section v-if="leaveData.hasApprovalAccess" class="work-list" aria-labelledby="approval-heading">
+        <h3 id="approval-heading">请假待办</h3>
+        <button v-if="waitingApprovals.length" class="task-row" @click="openAction(reviewAction)">
+          <span class="task-icon"><Icon name="inbox" /></span>
+          <span class="task-copy"><strong>待我审批 {{ waitingApprovals.length }} 条</strong><small>请假与撤销申请</small></span>
+          <span class="task-link">前往审批 <span aria-hidden="true">→</span></span>
         </button>
-      </div>
-      <p v-else class="empty">本月没有待处理事项。</p>
-      <h3 class="mgr-title">本月状态</h3>
-      <div class="status-grid">
-        <button v-for="c in statusCards" :key="c.label" class="status-card" :class="c.cls"
-          @click="emit('navigate', c.tab, c.runId, c.subpage)">
-          <small>{{ c.label }}</small>
-          <strong>{{ c.text }}</strong>
-          <span>点击进入 →</span>
-        </button>
-      </div>
+        <p v-else class="no-approvals">暂无待审批申请</p>
+      </section>
     </template>
   </section>
 </template>
 <style scoped>
-.desk {
-  max-width: 1080px;
-  margin: auto;
-  color: #203544;
+.desk{max-width:1120px;margin:auto;color:#203544}
+.desk-header,.desk-tools,.desk-tools label,.next-card,.recent header{display:flex;align-items:center;gap:14px}
+.desk-header{justify-content:space-between;flex-wrap:wrap;margin-bottom:20px}
+.desk-header h2{margin:0;font-size:26px;letter-spacing:-.02em}
+p{margin:0;color:#536979;font-size:13px;line-height:1.6}
+.desk-header p{margin-top:4px}
+.desk-tools{flex-wrap:wrap}
+.desk-tools label{gap:8px;color:#536979;font-size:13px}
+.desk-tools input{min-width:143px}
+.workflow{list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px;padding:0}
+.workflow.attendance-only{grid-template-columns:repeat(2,minmax(0,1fr))}
+.workflow li{position:relative;min-width:0}
+.workflow li::before{content:none}
+.flow-card{position:relative;display:grid;align-content:start;gap:7px;width:100%;height:100%;min-height:118px;padding:15px 16px;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid var(--border);border-radius:14px}
+button.flow-card{cursor:pointer}
+button.flow-card:hover{border-color:#149383;background:#f5fcf9}
+.flow-index{display:grid;place-items:center;width:28px;height:28px;margin-bottom:2px;border-radius:50%;background:#eef2f5;color:#526a79;font-size:13px;font-weight:700}
+.flow-card strong{font-size:15px}
+.flow-status{color:#536979;font-size:13px;line-height:1.4}
+.flow-arrow{position:absolute;top:15px;right:13px;color:#42746d}
+.done .flow-index{background:#e5f5ee;color:#087360}
+.done .flow-status{color:#087360}
+.current .flow-card{border-color:#137e71;background:#f1fbf7;box-shadow:inset 0 3px #138270}
+.current .flow-index{background:#087567;color:#fff}
+.current .flow-status{font-weight:700;color:#075e53}
+.waiting .flow-card{background:#f7f9fb}
+.next-card{justify-content:space-between;min-height:138px;border:1px solid #bde4db;border-radius:16px;padding:20px 24px;background:linear-gradient(105deg,#e6f6ef,#f8fcfa)}
+.next-card.is-complete{background:#f4faf7}
+.next-card .btn{flex:none}
+.next-label,.card-label{color:#086e62;font-size:13px;font-weight:650}
+.next-card h3,.personal-card h3{margin:5px 0;font-size:21px;color:#145047}
+.work-list{margin-top:22px}
+.work-list h3,.recent h3{margin:0 0 9px;font-size:16px;color:#203544}
+.task-row{width:100%;display:flex;align-items:center;gap:12px;padding:12px 15px;color:inherit;font:inherit;text-align:left;border:1px solid var(--border);border-radius:12px;background:#fff;cursor:pointer}
+.task-row + .task-row{margin-top:8px}
+.task-row:hover{border-color:#149383;background:#f7fcfa}
+.task-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:#eaf5f2;color:#0c7466}
+.task-copy{display:grid;gap:3px;flex:1;min-width:0}
+.task-copy strong{font-size:14px}
+.task-copy small{color:#536979;font-size:12px}
+.task-link{color:#086e62;font-size:13px}
+.no-approvals{padding:11px 14px;border:1px solid var(--border);border-radius:12px;background:#fff}
+.employee-actions{display:flex;flex-wrap:wrap;gap:9px;margin-bottom:16px}
+.employee-overview{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
+.personal-card,.recent{border:1px solid var(--border);border-radius:14px;background:#fff;padding:16px 20px}
+.today-card{background:#eaf7f2;border-color:#c8e8dc}
+.card-label{display:flex;align-items:center;gap:7px}
+.shift-times{font-weight:650;color:#294957}
+.shift-times span{margin:0 4px;color:#627889}
+.recent{margin-top:20px}
+.recent header{justify-content:space-between}
+.recent h3{margin:0}
+.recent ul{list-style:none;padding:0;margin:8px 0 0}
+.recent li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--border);font-size:13px}
+.recent li::before{content:none}
+.recent li .badge{flex:none}
+@media(max-width:920px){
+  .workflow{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-header,
-.guide {
-  display: flex;
-  align-items: center;
-}
-header {
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-bottom: 18px;
-}
-h2 {
-  margin: 0 auto 0 0;
-  font-size: 21px;
-}
-.guide {
-  background: linear-gradient(110deg, #e1f5ef, #f6fbfa);
-  border: 1px solid #bde4db;
-  border-radius: 16px;
-  padding: 22px 26px;
-  justify-content: space-between;
-  gap: 16px;
-}
-.guide small {
-  color: #057364;
-  font-weight: 600;
-}
-h3 {
-  font-size: 22px;
-  margin: 8px 0;
-  color: #084f49;
-}
-p {
-  font-size: 13px;
-  line-height: 1.6;
-  color: #536979;
-  margin: 0;
-}
-.mgr-title {
-  font-size: 15px;
-  color: #203544;
-  margin: 22px 0 10px;
-}
-.todo .module {
-  display: block;
-  color: #057364;
-  font-weight: 600;
-  font-size: 12px;
-  margin-bottom: 2px;
-}
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-}
-.status-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  background: white;
-  border: 1px solid var(--border);
-  border-left: 3px solid #b6c3cc;
-  border-radius: 12px;
-  padding: 14px 16px;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-  font: inherit;
-}
-.status-card:hover {
-  border-color: #11927e;
-  background: #f8fffd;
-}
-.status-card.warn {
-  border-left-color: #d97706;
-}
-.status-card.success {
-  border-left-color: #0f8b76;
-}
-.status-card small {
-  color: var(--muted);
-  font-size: 12px;
-}
-.status-card strong {
-  font-size: 15px;
-  color: #203544;
-}
-.status-card span {
-  font-size: 12px;
-  color: #057364;
-}
-.emp-head {
-  justify-content: space-between;
-  margin-bottom: 20px;
-}
-.emp-head h2 {
-  font-size: 22px;
-}
-.today-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  background: linear-gradient(110deg, #e1f5ef, #f6fbfa);
-  border: 1px solid #bde4db;
-  border-radius: 16px;
-  padding: 20px 24px;
-  flex-wrap: wrap;
-}
-.today-card small {
-  color: #057364;
-  font-weight: 600;
-}
-.today-card h3 {
-  margin: 8px 0 6px;
-  font-size: 20px;
-  color: #084f49;
-}
-.today-card p {
-  font-size: 13px;
-  color: #536979;
-  margin: 0;
-}
-.quota-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  background: white;
-  border: 1px solid var(--border);
-  border-left: 3px solid #0f8b76;
-  border-radius: 14px;
-  padding: 16px 20px;
-  margin-top: 12px;
-  flex-wrap: wrap;
-}
-.quota-card small {
-  color: #057364;
-  font-weight: 600;
-}
-.quota-card h3 {
-  font-size: 20px;
-  margin: 4px 0;
-}
-.quota-card h3 span {
-  font-size: 14px;
-  color: var(--muted);
-  font-weight: 400;
-}
-.emp-title {
-  margin: 22px 0 10px;
-  font-size: 15px;
-}
-.todo-list {
-  display: grid;
-  gap: 10px;
-}
-.todo {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  background: white;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px 18px;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-  font: inherit;
-}
-.todo:hover {
-  border-color: #11927e;
-  background: #f8fffd;
-}
-.todo .dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex: none;
-}
-.todo .dot.warn {
-  background: #d97706;
-}
-.todo .dot.ok {
-  background: #0f8b76;
-}
-.todo .dot.idle {
-  background: #b6c3cc;
-}
-.todo .copy {
-  flex: 1;
-  min-width: 0;
-}
-.todo .copy strong {
-  display: block;
-  font-size: 14px;
-}
-.todo .copy small {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.todo .arrow {
-  color: #057364;
-  font-weight: 600;
-}
-.emp-recent {
-  margin-top: 24px;
-  background: white;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 16px 20px;
-}
-.emp-recent h3 {
-  font-size: 15px;
-  margin: 0 0 10px;
-}
-.emp-recent ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.emp-recent li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-}
-.emp-recent li:first-child {
-  border-top: 0;
-}
-.emp-recent li:not(:last-child):before {
-  content: none;
-}
-@media (max-width: 760px) {
-  .guide {
-    align-items: flex-start;
-    flex-direction: column;
-    padding: 16px;
-  }
-  h3 {
-    font-size: 18px;
-  }
-  .todo {
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    padding: 12px 14px;
-  }
-  .todo .copy {
-    flex: 1 1 100%;
-    order: 2;
-  }
-  .todo .badge {
-    order: 3;
-  }
-  .todo .arrow {
-    order: 4;
-    margin-left: auto;
-  }
+@media(max-width:580px){
+  .desk-header h2{font-size:22px}
+  .desk-header{margin-bottom:14px}
+  .flow-card{padding:10px;min-height:105px}
+  .flow-card strong{font-size:13px}
+  .flow-arrow{top:11px;right:9px}
+  .next-card{align-items:flex-start;flex-direction:column;padding:16px}
+  .employee-overview{grid-template-columns:1fr}
+  .personal-card,.recent{padding:13px 15px}
 }
 </style>
