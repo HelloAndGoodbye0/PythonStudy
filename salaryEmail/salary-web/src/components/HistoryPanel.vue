@@ -33,7 +33,7 @@ const reconcileNotice = ref('')
 const tableArea = ref<HTMLElement>()
 const size = 12
 const states = {
-  success: '已发送',
+  success: '已提交',
   failed: '发送失败',
   unknown: '待核对',
   sending: '发送中',
@@ -49,8 +49,8 @@ const code = (id: string) => id?.slice(0, 8) || '—'
 function status(b: Batch) {
   if (b.sending) return '发送中'
   if (b.failed + b.uncertain) return '需处理'
-  if (b.sent && b.sent === b.count) return '全部已发送'
-  if (b.sent) return '部分已发送'
+  if (b.sent && b.sent === b.count) return '全部已提交'
+  if (b.sent) return '部分已提交'
   return b.approved ? '已确认' : '草稿'
 }
 const batches = computed(() =>
@@ -120,7 +120,7 @@ function describe(raw: string) {
   if (!match)
     return raw.replace(
       /^人工核对 (\S+) (success|failed)$/,
-      (_, id, s) => '人工核对 ' + code(id) + (s === 'success' ? ' · 已发送' : ' · 未发送'),
+      (_, id, s) => '人工核对 ' + code(id) + (s === 'success' ? ' · 已提交' : ' · 未提交'),
     )
   const action = operations[match[1]] || (match[1].endsWith('/cancel') ? '中止发送' : match[1])
   return action + (Number(match[2]) >= 400 ? ' · 请求失败 (' + match[2] + ')' : '')
@@ -268,7 +268,7 @@ onMounted(() => load())
           </select>
           <select v-model="stage" aria-label="批次状态">
             <option value="">全部状态</option>
-            <option v-for="s in ['需处理', '全部已发送', '部分已发送', '发送中', '已确认', '草稿']" :key="s">
+            <option v-for="s in ['需处理', '全部已提交', '部分已提交', '发送中', '已确认', '草稿']" :key="s">
               {{ s }}
             </option>
           </select>
@@ -285,7 +285,7 @@ onMounted(() => load())
                 <th>工资月份 / 类型</th>
                 <th>来源文件 / 导入时间</th>
                 <th>员工人数</th>
-                <th>已发送人数</th>
+                <th>已提交人数</th>
                 <th>批次状态</th>
                 <th>操作</th>
               </tr>
@@ -394,7 +394,7 @@ onMounted(() => load())
             {{ current.source }} · {{ date(current.time) }} 导入 · 编号 {{ code(current.id) }}
           </div>
           <div class="counts">
-            <b>共 {{ current.count }} 人</b><span>已发送 {{ current.sent }}</span
+            <b>共 {{ current.count }} 人</b><span>已提交 {{ current.sent }}</span
             ><button v-if="current.failed" class="badge failed" @click="filterPeople('failed')">查看失败 {{ current.failed }} 人</button
             ><button v-if="current.uncertain" class="badge warn" @click="filterPeople('unknown')">查看待核对 {{ current.uncertain }} 人</button
             ><span v-if="current.sending">发送中 {{ current.sending }}</span>
@@ -428,7 +428,7 @@ onMounted(() => load())
         <p class="note">
           {{
             attempts ? '保留每一次发送尝试，包括重发。' : '每人显示本批次最近一次发送结果。'
-          }}已发送表示邮件服务器已接受，仍可能退信。
+          }}已提交表示邮件服务器已接受，仍可能退信。
         </p>
         <p v-if="reconcileNotice" class="note" role="status">{{ reconcileNotice }}</p>
         <div v-if="total" class="table-wrap" ref="tableArea">
@@ -439,7 +439,7 @@ onMounted(() => load())
                 <th v-if="!attempts" style="width: 110px">实发金额（元）</th>
                 <th style="width: 130px">结果</th>
                 <th>原因 / 邮件编号</th>
-                <th style="width: 170px">操作 / 已发送内容</th>
+                <th style="width: 170px">操作 / 邮件内容</th>
               </tr>
             </thead>
             <tbody>
@@ -473,13 +473,13 @@ onMounted(() => load())
                   <small v-if="e.log">{{ date(e.log.time) }}</small>
                 </td>
                 <td data-label="原因 / 邮件编号" class="wrap">{{ e.log?.error || e.log?.messageId || '—' }}</td>
-                <td data-label="操作 / 已发送内容" class="mail-cell">
+                <td data-label="操作 / 邮件内容" class="mail-cell">
                   <template v-if="e.log?.status === 'unknown'">
                     <button class="text-btn" :disabled="!!reconciling || busy" @click="reconcile(e.log, 'success')">已核实提交</button>
                     <button class="text-btn" :disabled="!!reconciling || busy" @click="reconcile(e.log, 'failed')">已核实未提交</button>
                   </template>
                   <button v-else-if="e.log?.hasMail" class="btn sm mail-btn" @click="mailId = e.log.id">
-                    查看已发内容
+                    查看邮件内容
                   </button>
                   <small v-else-if="e.log?.status === 'success'">未保存邮件快照</small>
                   <span v-else class="muted">—</span>

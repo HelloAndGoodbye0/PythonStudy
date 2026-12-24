@@ -76,9 +76,9 @@ const sourceText: Record<string, string> = {
 }
 const pending = computed(()=>filtered.value.filter(e=>e.valid&&!e.lastStatus))
 const nextHint = computed(()=>{
-  if(props.selected.length) return '已选 '+props.selected.length+' 人，下一步核对邮箱和金额'
+  if(props.selected.length) return ''
   if(!filtered.value.length) return '请更改搜索或筛选条件'
-  if(filtered.value.every(e=>e.lastStatus==='success')) return '当前列表已全部发送，无需再次发送'
+  if(filtered.value.every(e=>e.lastStatus==='success')) return '当前列表已全部提交，无需重发'
   if(!filtered.value.some(e=>e.valid)) return '请先为员工补全邮箱'
   return pending.value.length?'请勾选员工，或点击「选中待发送」':'请先核对发送状态，再勾选员工'
 })
@@ -93,7 +93,7 @@ const selectedCount = computed(() => props.selected.length)
       <span class="mini muted" aria-live="polite">{{nextHint}}</span>
       <span class="spacer"/>
 
-      <button class="text-btn" v-if="employees.length" @click="emit('resolve')"><Icon name="refresh" :size="15"/>重新匹配</button>
+      <button class="text-btn" v-if="employees.length" :disabled="busy" @click="emit('resolve')"><Icon name="refresh" :size="15"/>重新匹配邮箱</button>
 
     </div>
     <div v-if="employees.length" class="toolbar">
@@ -106,7 +106,7 @@ const selectedCount = computed(() => props.selected.length)
         <option value="all">全部状态</option>
         <option value="attention">需处理</option>
         <option value="pending">待发送</option>
-        <option value="success">已发送</option>
+        <option value="success">已提交</option>
         <option value="failed">发送失败</option>
         <option value="invalid">邮箱待处理</option>
       </select>
@@ -115,7 +115,6 @@ const selectedCount = computed(() => props.selected.length)
 
       <button v-if="selectedCount" class="btn sm" @click="setSelected([])">清空选择</button>
       <span class="spacer"/>
-      <span class="mini muted">已选 {{selectedCount}} 人 · 下一步仅核对，不发邮件</span>
       <span v-if="selectionNotice" class="selection-notice mini" role="status">{{selectionNotice}}</span>
     </div>
     <div v-if="unmatched" class="alerts" style="margin-bottom:12px">
@@ -158,7 +157,7 @@ const selectedCount = computed(() => props.selected.length)
                 class="badge success"
                 :title="e.lastTime ? '发送时间 ' + new Date(e.lastTime).toLocaleString('zh-CN') : ''"
               >
-                已发送
+                已提交
               </span>
               <span
                 v-else-if="e.lastStatus === 'failed'"
@@ -171,7 +170,7 @@ const selectedCount = computed(() => props.selected.length)
                 失败
               </span>
               <span v-else-if="e.lastStatus==='unknown'||e.lastStatus==='sending'" class="badge warn">{{e.lastStatus==='unknown'?'待核对':'发送中'}}</span>
-              <span v-else class="badge pending">未发送</span>
+              <span v-else class="badge pending">未提交</span>
             </td>
             <td>
               <div class="row-actions">
@@ -188,7 +187,7 @@ const selectedCount = computed(() => props.selected.length)
     <div v-if="selectedCount" class="review-actions">
       <b>已选 {{selectedCount}} 人 · 下一步仅核对，不发邮件</b><span class="spacer"/>
       <button class="btn primary" :disabled="busy" @click="emit('send-selected', props.selected)">
-        {{busy?'检查中…':'下一步：确认发送'}} →
+        {{busy?'处理中…':'核对收件人'}} →
       </button>
     </div>
     <div v-if="!filtered.length" class="empty"><Icon name="inbox" :size="38"/>{{employees.length?'没有符合筛选条件的员工':'选择工资条后，员工明细将显示在这里'}}</div>

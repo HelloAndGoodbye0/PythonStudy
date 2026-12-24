@@ -147,7 +147,7 @@ const metrics=computed(()=>{
   return [
     {key:'all',title:'员工总数',icon:'users',count:rows.length},
     {key:'pending',title:'待发送',icon:'clock',count:rows.filter(e=>e.valid&&!e.lastStatus).length},
-    {key:'success',title:'已发送',icon:'check',count:rows.filter(e=>e.lastStatus==='success').length},
+    {key:'success',title:'已提交',icon:'check',count:rows.filter(e=>e.lastStatus==='success').length},
     {key:'attention',title:'需处理',icon:'alert',count:rows.filter(e=>!e.valid||e.lastStatus==='failed'||e.lastStatus==='unknown').length}
   ]
 })
@@ -264,13 +264,23 @@ function onPayrollPicked(r: { month: string; version: number; count: number }) {
 }
 
 async function onResolve() {
+  if (preparing.value) return
+  preparing.value = true
   try {
-    const r = await api.resolveEmails()
-    await loadEmployees()
-    if (r.unmatched) notify(`仍有 ${r.unmatched} 人未匹配到邮箱`, 'err')
-    else notify('已用员工档案重新匹配邮箱')
+    let r = await api.resolveEmails()
+    if (r.confirmationToken) {
+      if (!confirm(`${r.changedCount} 人的收件邮箱或邮箱状态有变化。应用后，本批次需要重新核对，当前预约也会取消。继续应用？`)) return
+      r = await api.resolveEmails(r.confirmationToken)
+    }
+    if (r.changedCount) await loadEmployees()
+    const result = r.changedCount ? `已更新 ${r.changedCount} 人的收件信息` : '收件邮箱无变化'
+    const appointment = r.appointmentCancelled ? '。原预约已取消，请重新预约' : ''
+    const unmatched = r.unmatched ? `。仍有 ${r.unmatched} 人的邮箱待核对` : ''
+    notify(result + appointment + unmatched, r.unmatched ? 'err' : 'ok')
   } catch (e: any) {
     notify(e.message, 'err')
+  } finally {
+    preparing.value = false
   }
 }
 
@@ -464,7 +474,7 @@ async function doLogout() {
         @resolve="onResolve"
       />
       <details class="card later" :open="scheduleOpen" @toggle="scheduleOpen=($event.target as HTMLDetailsElement).open">
-        <summary>预约发送全部员工（可选）{{scheduled?' · 已预约 '+formatBeijingTime(scheduled)+'（北京时间）':''}}</summary>
+        <summary>预约发送全部员工（可选）<template v-if="scheduled"> · 已预约<span v-if="!scheduleOpen"> {{ formatBeijingTime(scheduled) }}（北京时间）</span></template></summary>
         <p>预约按整张工资条发送，不使用上面的勾选名单。发件服务器已接受的邮件会自动跳过。</p>
         <button v-if="!batch.approved||dirty" class="btn" @click="prepare([],true)">核对全员信息并设置预约</button>
       <SchedulePanel

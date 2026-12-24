@@ -137,7 +137,7 @@ async function cancel() {
             </div>
           </div>
           <div v-if="sentCount" class="alerts">
-            {{ sentCount }} 人已发送，默认跳过。
+            {{ sentCount }} 人已提交，默认跳过。
             <label class="check"
               ><input
                 type="checkbox"
@@ -174,7 +174,7 @@ async function cancel() {
       </div>
       <footer>
         <template v-if="!started">
-          <button class="btn" :disabled="submitting" @click="emit('close')">← 返回选择工资条</button>
+          <button class="btn" :disabled="submitting" @click="emit('close')">← 返回选择员工</button>
           <button v-if="unresolved||failure||report?.ok===false" class="btn" :disabled="submitting" @click="emit('fix')">返回检查数据</button>
           <span class="spacer" />
           <button class="btn" :disabled="!ready" @click="start(true)">模拟发送（不发邮件）</button>

@@ -711,11 +711,28 @@ app.post('/api/employees/bind', (req, res) => {
 })
 
 /** 用当前通讯录重新匹配已导入工资表的邮箱 */
-app.post('/api/employees/resolve', (_req, res) => {
-  const s = loadSettings()
-  const { warnings, unmatched } = resolveEmails(store.employees, s)
-  store.setEmployees(store.employees, store.meta.source ?? '')
-  res.json({ employees: summaries(), warnings, unmatched })
+app.post('/api/employees/resolve', (req, res) => {
+  const next = structuredClone(store.employees)
+  const { warnings, unmatched } = resolveEmails(next, loadSettings())
+  const changed = next.filter((employee, index) =>
+    employee.email !== store.employees[index].email || employee.valid !== store.employees[index].valid)
+  const due = scheduleState().nextRun
+  const token = crypto.createHash('sha256').update(JSON.stringify([
+    store.batch?.revision, due, changed.map(({ id, email, valid }) => [id, email, valid]),
+  ])).digest('hex')
+  if (req.body?.confirmationToken !== undefined && req.body.confirmationToken !== token)
+    throw Error('收件邮箱或预约已变化，请重新匹配后确认')
+  if (changed.length && due && req.body?.confirmationToken !== token)
+    return res.json({ warnings, unmatched, changedCount: changed.length, confirmationToken: token })
+  if (changed.length) {
+    const updated = new Map(changed.map(employee => [employee.id, employee]))
+    for (const employee of store.employees) {
+      const replacement = updated.get(employee.id)
+      if (replacement) Object.assign(employee, replacement)
+    }
+    store.setEmployees(store.employees, store.meta.source ?? '')
+  }
+  res.json({ employees: summaries(), warnings, unmatched, changedCount: changed.length, appointmentCancelled: !!due && changed.length > 0 })
 })
 
 // ------------------------------------------------------------------ 静态资源 / 错误处理

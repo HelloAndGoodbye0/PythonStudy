@@ -65,12 +65,9 @@ async function save() {
     emit('scheduled',r.nextRun)
     apply(r)
     if (!r.enabled) {
-      tip('已保存：定时发送已关闭，到点不会再自动发送')
+      tip('预约已关闭')
     } else {
-      const when = r.day === 'last' ? '下一次最后一天' : `下一次 ${r.day} 号`
-      const hm = `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')}`
-      const next = r.nextRun ? formatBeijingTime(r.nextRun) : '—'
-      tip(`已保存并启用：${when} ${hm} 自动发送，下次运行 ${next}（北京时间）`)
+      tip('预约已保存')
     }
   } catch (e: any) {
     tip(e.message, false)
@@ -120,7 +117,6 @@ const lastText = computed(() =>
 <template>
   <div class="card">
     <header class="card-head">
-      <h3>定时发送</h3>
       <span v-if="st?.enabled" class="badge success">已启用</span>
       <span v-else class="badge pending">未启用</span>
     </header>
@@ -128,7 +124,7 @@ const lastText = computed(() =>
     <div class="toolbar">
       <label class="check">
         <input v-model="form.enabled" type="checkbox" />
-        启用定时发送
+        启用预约发送
       </label>
       <span class="mini muted">下一次（北京时间）</span>
       <select v-model="form.day" style="width: 120px">
@@ -146,17 +142,16 @@ const lastText = computed(() =>
       </button>
     </div>
 
-    <p v-if="msg" class="mini" :class="msgOk ? 'res-ok' : 'res-err'">{{ msg }}</p>
+    <p v-if="msg" class="mini" :class="msgOk ? 'res-ok' : 'res-err'" role="status">{{ msg }}</p>
 
     <p class="mini muted">
-      下次运行：<b>{{ nextText }}</b> · 上次运行：{{ lastText }}（北京时间）
+      下次发送 <b>{{ nextText }}</b> · 上次执行 {{ lastText }}（北京时间）
     </p>
     <p v-if="st?.lastResult" class="mini" :class="{ 'res-err': /失败|取消|跳过/.test(st.lastResult) }">
       上次结果：{{ st.lastResult }}
     </p>
     <p class="mini muted">
-      仅执行一次，跳过已发送人员。更换批次或修改数据后预约失效。服务必须保持运行：关掉窗口或关机就不会发；开机后若已超过计划时间
-      1 小时，会跳过这次不再补发。
+      预约只执行一次。请保持服务器运行，关闭浏览器页面不影响预约。服务恢复时，超过预约时间 1 小时的任务需人工处理。
     </p>
   </div>
 </template>
@@ -166,9 +161,6 @@ const lastText = computed(() =>
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.card-head h3 {
-  margin: 0;
 }
 .toolbar {
   margin-bottom: 8px;

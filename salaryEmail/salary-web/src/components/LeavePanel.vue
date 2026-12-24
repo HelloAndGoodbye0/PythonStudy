@@ -233,12 +233,15 @@ function updateRequest() {
           <div class="toolbar" v-if="decision?.id!==r.id">
             <template v-if="r.canReview && ['pending','cancel_pending'].includes(r.status)">
               <button class="btn primary" :disabled="busy || r.effectiveMinutes===0" @click="decision={id:r.id,action:'approve',label:r.status==='pending'?'批准请假':'同意撤销',note:''}">{{r.status==='pending'?'批准请假':'同意撤销'}}</button>
-              <button class="btn" :disabled="busy" @click="decision={id:r.id,action:'reject',label:'驳回',note:''}">驳回</button>
+              <button class="btn" :disabled="busy" @click="decision={id:r.id,action:'reject',label:r.status==='cancel_pending'?'驳回撤销申请':'驳回请假',note:''}">
+                {{ r.status==='cancel_pending' ? '驳回撤销申请' : '驳回请假' }}
+              </button>
             </template>
             <button v-if="r.employeeId===employeeId && r.status==='pending'" class="btn" :disabled="busy" @click="decision={id:r.id,action:'withdraw',label:'撤回申请',note:''}">撤回申请</button>
             <button v-if="r.employeeId===employeeId && r.status==='approved'" class="btn" :disabled="busy" @click="decision={id:r.id,action:'requestCancel',label:'申请撤销',note:''}">申请撤销</button>
           </div>
           <form v-else @submit.prevent="updateRequest">
+            <p v-if="decision.action==='reject' && r.status==='cancel_pending'" class="setup-note">驳回撤销申请后，原请假仍有效。</p>
             <label v-if="decision.action!=='withdraw'" class="field">
               {{ decision.action==='requestCancel' ? '撤销事由（选填）' : '处理意见（选填）' }}
               <textarea v-model.trim="decision.note" rows="2" maxlength="400"/>

@@ -19,7 +19,7 @@ function label(r: JobResultItem) {
       : r.ok
         ? props.job.simulation
           ? '模拟通过'
-          : '已发送'
+          : '已提交'
         : '失败'
 }
 const time = (n?: number) => (n ? new Date(n).toLocaleString('zh-CN') : '—')
@@ -31,7 +31,7 @@ function download() {
       '开始时间',
       '结束时间',
       '共计',
-      j.simulation ? '模拟通过' : '已发送',
+      j.simulation ? '模拟通过' : '已提交',
       '失败',
       '待核对',
       '跳过',
@@ -78,7 +78,7 @@ function download() {
     <h3>{{ job.period }} · {{ job.simulation ? '模拟通过率' : '服务器接受率' }} {{ rate }}</h3>
     <div class="progress"><div :style="{ width: (100 * job.done) / job.total + '%' }" /></div>
     <p aria-live="polite">
-      已处理 {{ job.done }} / {{ job.total }} · {{ job.simulation ? '模拟通过' : '已发送' }}
+      已处理 {{ job.done }} / {{ job.total }} · {{ job.simulation ? '模拟通过' : '已提交' }}
       {{ job.success }} · 失败 {{ job.failed }} · 待核对 {{ job.unknown }} · 跳过 {{ job.skipped }}
     </p>
     <p class="mini muted">

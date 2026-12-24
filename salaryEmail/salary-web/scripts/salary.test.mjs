@@ -166,7 +166,22 @@ test('a due schedule can run once only, and editing invalidates it', async () =>
   assert.equal(store.claim(store.batch.due, 'different-test-batch'), false)
   const id = store.batch.id
   await call('schedule', { ...req, enabled: true }, 200, 'PUT')
-  await call('employees/resolve', {})
+  const due = store.batch.due
+  assert.equal((await call('employees/resolve', {})).changedCount, 0)
+  assert.equal(store.batch.due, due)
+  assert.equal(store.batch.revision, req.revision)
+  assert.equal(store.schedule.enabled, true)
+  // Simulate an old recipient that must be rematched while an appointment exists.
+  store.employees[0].email = 'old-recipient@example.org'
+  const proposal = await call('employees/resolve', {})
+  assert.equal(proposal.changedCount, 1)
+  assert.ok(proposal.confirmationToken)
+  assert.equal(store.employees[0].email, 'old-recipient@example.org')
+  assert.equal(store.batch.due, due)
+  await call('employees/resolve', { confirmationToken: 'stale' }, 400)
+  assert.equal(store.schedule.enabled, true)
+  const applied = await call('employees/resolve', { confirmationToken: proposal.confirmationToken })
+  assert.equal(applied.appointmentCancelled, true)
   assert.equal(store.schedule.enabled, false)
   assert.equal(store.batch.approved, false)
   assert.notEqual(store.batch.id, id)

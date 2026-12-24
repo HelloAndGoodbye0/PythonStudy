@@ -95,9 +95,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, ...payload }),
     }),
-  resolveEmails: () =>
-    req<{ employees: EmployeeSummary[]; warnings: string[]; unmatched: number }>('/api/employees/resolve', {
+  resolveEmails: (confirmationToken?: string) =>
+    req<{ warnings: string[]; unmatched: number; changedCount: number; confirmationToken?: string; appointmentCancelled?: boolean }>('/api/employees/resolve', {
       method: 'POST',
+      body: JSON.stringify({ confirmationToken }),
     }),
 
   contacts: () => req<Directory>('/api/contacts'),
