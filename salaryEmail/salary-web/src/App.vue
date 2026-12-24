@@ -53,6 +53,9 @@ function goToPayroll(run?: { id: string; month: string }) {
   workMonth.value=run.month
   payrollTarget.value=run.id
 }
+function switchLeaveKind(kind:'leave'|'overtime'){
+  if(leaveKind.value!==kind){leaveKind.value=kind;leavePage.value=undefined}
+}
 function followTask(id:Tab,runId?:string,subpage?:'salary'|'review'|'mine'|'apply'|'import'|'overtime'){
   navigate(id)
   if(id==='contacts' && subpage==='salary' && role.value!=='hr')contactsPage.value='salary'
@@ -386,9 +389,15 @@ async function doLogout() {
     <aside class="sidebar">
       <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
       <nav aria-label="主导航">
-        <button v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['home','contacts','attendance','myattendance','leave'].includes(x.id):true)"  :disabled="stage>=4" :key="entry.id" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
-          <Icon :name="entry.icon"/>{{entry.title}}
-        </button>
+        <template v-for="entry in sections.filter(x=>role==='admin'?x.id!=='myattendance':role==='employee'?['home','myattendance','leave'].includes(x.id):role==='hr'?['home','contacts','attendance','myattendance','leave'].includes(x.id):true)" :key="entry.id">
+          <button :disabled="stage>=4" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">
+            <Icon :name="entry.icon"/>{{entry.title}}
+          </button>
+          <div v-if="entry.id==='leave' && currentSection==='leave'" class="nav-sub" role="group" aria-label="审批子导航">
+            <button :disabled="stage>=4" :class="{active:leaveKind==='leave'}" :aria-current="leaveKind==='leave'?'page':undefined" @click="switchLeaveKind('leave')"><Icon name="calendar" :size="15"/>请假</button>
+            <button :disabled="stage>=4" :class="{active:leaveKind==='overtime'}" :aria-current="leaveKind==='overtime'?'page':undefined" @click="switchLeaveKind('overtime')"><Icon name="clock" :size="15"/>加班</button>
+          </div>
+        </template>
       </nav>
       <div class="account">
         <div class="account-identity">
@@ -411,10 +420,6 @@ async function doLogout() {
       <nav v-if="currentSection==='contacts' && role!=='hr'" class="payroll-nav" aria-label="员工管理子导航">
         <button :aria-current="contactsPage==='employees'?'page':undefined" @click="contactsPage='employees';profileTarget=''"><Icon name="users" :size="16"/>员工档案</button>
         <button :aria-current="contactsPage==='salary'?'page':undefined" @click="contactsPage='salary'"><Icon name="wallet" :size="16"/>薪资档案</button>
-      </nav>
-      <nav v-if="currentSection==='leave'" class="payroll-nav" aria-label="审批子导航">
-        <button :aria-current="leaveKind==='leave'?'page':undefined" @click="leaveKind='leave';leavePage=undefined"><Icon name="calendar" :size="16"/>请假</button>
-        <button :aria-current="leaveKind==='overtime'?'page':undefined" @click="leaveKind='overtime';leavePage=undefined"><Icon name="clock" :size="16"/>加班</button>
       </nav>
     <div class="guide-line" v-if="returnToSend&&(tab==='settings'||tab==='contacts')">
       <div><b>{{tab==='contacts'?'维护员工资料':'保存设置后回到工资条发送'}}</b>

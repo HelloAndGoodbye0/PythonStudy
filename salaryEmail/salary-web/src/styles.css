@@ -346,6 +346,10 @@ nav .active:after{content:'';height:3px;background:var(--primary);position:absol
 .sidebar nav .active{font-weight:650}
 .sidebar nav .active:after{content:'';width:3px;height:22px;background:var(--primary);position:absolute;inset:auto 0 auto auto;border-radius:4px}
 .sidebar nav svg{display:block;flex:none}
+.sidebar nav .nav-sub{display:flex;flex-direction:column;gap:2px;margin:0 0 4px 16px;padding:2px 0 2px 10px;border-left:1px solid var(--border)}
+.sidebar nav .nav-sub button{height:36px;padding:0 12px;font-size:13px;color:#647b8a}
+.sidebar nav .nav-sub button.active{background:#eef8f5;color:var(--primary);font-weight:600}
+.sidebar nav .nav-sub button.active:after{display:none}
 .sidebar .account{margin:0;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 10px 0;border-top:1px solid var(--border)}
 .sidebar .account-identity{flex-wrap:wrap}
 main.shell{flex:1;min-width:0;width:auto;max-width:100%;margin:0;padding:24px clamp(18px,3vw,40px) 60px}
@@ -558,6 +562,8 @@ nav button:disabled{cursor:default;opacity:.65}
   .sidebar nav{grid-area:nav;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;overflow:visible}
   .sidebar nav button{width:auto;height:40px;padding:0 6px;flex:none;justify-content:center;gap:6px;font-size:13px}
   .sidebar nav .active:after{inset:auto 0 0;width:auto;height:3px}
+  .sidebar nav .nav-sub{grid-column:1/-1;flex-direction:row;margin:0;padding:0;border-left:0}
+  .sidebar nav .nav-sub button{height:34px;flex:1}
   .sidebar .account{grid-area:account;margin:0;padding:0;border-top:0;flex-direction:row;align-items:center;justify-content:flex-end;min-width:0;gap:8px}
   .sidebar .account .text-btn{font-size:12px}
   .sidebar .account-name{max-width:5em}
