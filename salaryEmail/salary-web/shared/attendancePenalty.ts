@@ -84,8 +84,8 @@ export interface AttendancePenaltyInput {
   earlyCount?: number
   missedCount?: number
   absent?: number
-  /** 每分钟工资，单位：分 */
-  minuteRateCents?: number
+  /** 旷工计价的原始工资和对应分钟数，保留完整精度到整月扣款结算。 */
+  absenceRate?: { cents: number; minutes: number }
 }
 
 export interface AttendancePenaltyItem {
@@ -348,10 +348,12 @@ export function calculateAttendancePenalties(
       cents = result.cents
       note = result.note ? `迟到次数附加 · ${estimated ? '按平均分钟估算 · ' : ''}${result.note}` : ''
     } else if (mode === 'hourly') {
-      const rate = Number(attendance.minuteRateCents) || 0
-      if (!value || !rate) continue
-      cents = Math.round(value * rate)
-      note = `旷工 ${(value / 60).toFixed(2)} 小时 × 时薪 ${yuan(rate * 60)} 元`
+      const rate = attendance.absenceRate
+      if (!value || !rate?.cents || rate.minutes <= 0) continue
+      cents = Math.round((value * rate.cents) / rate.minutes)
+      const unit = rate.cents * 60 / rate.minutes
+      const hourly = Number.isInteger(unit) ? yuan(unit) : '约 ' + (unit / 100).toFixed(6).replace(/0+$/, '')
+      note = `旷工 ${value} 分钟 ÷ 60 × 时薪 ${hourly} 元`
     } else if (mode === 'tiered') {
       if (!quantity) continue
       const tiers = [...rule.tiers].sort((a, b) => a.from - b.from)

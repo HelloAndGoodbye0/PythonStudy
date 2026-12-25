@@ -873,8 +873,8 @@ test('旷工扣款不与非固定月薪的出勤折算重复扣减', async () =>
   const daysHalf = calc('days', 660000, {
     worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
   })
-  assert.equal(centsOf(daysHalf, '旷工扣款'), 15120)
-  assert.equal(daysHalf.netCents, 644880)
+  assert.equal(centsOf(daysHalf, '旷工扣款'), 15000)
+  assert.equal(daysHalf.netCents, 645000)
 
   const dailyFull = calc('daily', 30000, {
     present: 21, worked: 21 * 480, absent: 480, policyAbsent: 480, policyAbsentPartial: 0,
@@ -885,16 +885,21 @@ test('旷工扣款不与非固定月薪的出勤折算重复扣减', async () =>
   const dailyHalf = calc('daily', 30000, {
     worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
   })
-  assert.equal(centsOf(dailyHalf, '旷工扣款'), 15120)
-  assert.equal(dailyHalf.netCents, 644880)
+  assert.equal(centsOf(dailyHalf, '旷工扣款'), 15000)
+  assert.equal(dailyHalf.netCents, 645000)
 
   // 固定月薪口径不变：缺勤扣薪排除制度旷工，由旷工扣款单独扣一次
   const fixedHalf = calc('fixed', 660000, {
     worked: 22 * 480 - 240, absent: 240, policyAbsent: 240, policyAbsentPartial: 240,
   })
   assert.equal(centsOf(fixedHalf, '缺勤扣薪'), 0)
-  assert.equal(centsOf(fixedHalf, '旷工扣款'), 15120)
-  assert.equal(fixedHalf.netCents, 644880)
+  assert.equal(centsOf(fixedHalf, '旷工扣款'), 15000)
+  assert.equal(fixedHalf.netCents, 645000)
+  // 对月累计时长只取整一次，半分向上舍入，不能分别按两次半天舍入。
+  assert.equal(centsOf(calc('daily', 32001, { policyAbsentPartial: 240 }), '旷工扣款'), 16001)
+  assert.equal(centsOf(calc('daily', 32001, { policyAbsentPartial: 480 }), '旷工扣款'), 32001)
+  assert.equal(centsOf(calc('fixed', 840000, { expected:21, present:21, worked:9840, policyAbsent:240, absent:240 }), '旷工扣款'), 20000)
+  assert.equal(centsOf(calc('daily', 32000, { policyAbsentPartial:240 }), '旷工扣款'), 16000)
 
   // 考勤分析正确区分旷工半天与全天，人工核对后清零
   const period = (times, resolutions = []) => ({

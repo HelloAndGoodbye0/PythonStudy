@@ -298,12 +298,8 @@ export function calculateRow(input: {
     })
   }
 
-  const minuteRateCents =
-    profile.method === 'hourly'
-      ? Math.round(profile.baseCents / 60)
-      : profile.method === 'daily'
-        ? Math.round(profile.baseCents / 480)
-        : Math.round(profile.baseCents / (attendance.expected * 480))
+  const rateMinutes = profile.method === 'hourly' ? 60
+    : profile.method === 'daily' ? 480 : attendance.expected * 480
   // 按工时/时薪折算已从实到工时中扣掉全部旷工分钟，按天/日薪折算只扣掉全天旷工的天数；
   // 仅把未被折算覆盖的旷工分钟交给「旷工扣款」，避免同一时段重复扣减。
   const uncoveredPolicyAbsent =
@@ -311,7 +307,7 @@ export function calculateRow(input: {
       : profile.method === 'days' || profile.method === 'daily' ? Math.max(0, attendance.policyAbsentPartial ?? 0)
         : 0
   for (const penalty of calculateAttendancePenalties(
-    { ...attendance, absent: uncoveredPolicyAbsent, minuteRateCents },
+    { ...attendance, absent: uncoveredPolicyAbsent, absenceRate: { cents: profile.baseCents, minutes: rateMinutes } },
     penaltyRules,
   )) {
     deduction.push({ key: penalty.key, cents: penalty.cents, note: penalty.note })

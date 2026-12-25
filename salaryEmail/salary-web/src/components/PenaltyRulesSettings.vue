@@ -122,9 +122,9 @@ async function savePenalties() {
     penaltyError.value = e.message
   }
 }
-const trialMinuteRate = computed(() => {
+const trialHourlyCents = computed(() => {
   try {
-    return trialHourly.value ? Math.round(toCents(trialHourly.value) / 60) : 0
+    return trialHourly.value ? toCents(trialHourly.value) : 0
   } catch {
     return 0
   }
@@ -136,7 +136,7 @@ const trial = computed(() =>
       name: s.name,
       empNo: s.empNo,
       items: calculateAttendancePenalties(
-        { ...s, minuteRateCents: trialMinuteRate.value },
+        { ...s, absenceRate: { cents: trialHourlyCents.value, minutes: 60 } },
         rules.value,
       ),
     }))
@@ -177,7 +177,7 @@ onMounted(load)
                 <td><input type="text" inputmode="decimal" v-model="capText[item.key]" placeholder="不限" /></td>
               </template>
               <template v-else-if="item.mode === 'hourly'">
-                <td colspan="2" class="muted">按薪资时薪 × 旷工工时</td>
+                <td colspan="2" class="muted">时薪 × 当月旷工工时，最终扣款四舍五入到分</td>
                 <td><input type="text" inputmode="decimal" v-model="capText[item.key]" placeholder="不限" /></td>
               </template>
               <template v-else>
