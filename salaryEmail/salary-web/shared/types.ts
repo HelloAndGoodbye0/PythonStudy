@@ -51,6 +51,7 @@ export interface EmployeeSummary {
 
 /** 通讯录中的员工档案 */
 export interface Contact {
+  accessOverride?: DepartmentRole
   phone?: string
   position?: string
   id: string
@@ -72,6 +73,7 @@ export interface Contact {
 export type DepartmentRole = 'employee' | 'hr' | 'finance'
 
 export interface Directory {
+  departmentDefaults?: Record<string, DepartmentRole>
   contacts: Contact[]
   departments: string[]
   revision: string

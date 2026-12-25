@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecipientReview from './RecipientReview.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, req } from '../api'
 import { adjustmentNameError, validAdjustmentName } from '../../shared/payroll'
@@ -18,6 +19,7 @@ import Icon from './Icon.vue'
 
 type PayrollPage = 'generate' | 'insurance' | 'history'
 type Page = 'profiles' | PayrollPage
+const recipientReview = ref<InstanceType<typeof RecipientReview>>()
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
@@ -25,6 +27,7 @@ const profiles = ref<SalaryProfile[]>([])
 const contacts = ref<Contact[]>([])
 const months = ref<string[]>([])
 const runs = ref<PayrollRun[]>([])
+const reviewRequired = ref(false)
 const props=defineProps<{initialMonth?:string;initialRunId?:string;target?:string;onlyProfiles?:boolean;page?:PayrollPage}>()
 const emit = defineEmits<{ (e:'attendance'):void; (e: 'loaded',month:string): void; (e:'month',month:string):void; (e:'update:page',page:PayrollPage):void }>()
 const page=computed<Page>({
@@ -240,6 +243,7 @@ async function load() {
     policies.value=insurance
     profiles.value = p.profiles
     months.value = c.months
+    reviewRequired.value = 'reviewRequired' in m && m.reviewRequired
     runs.value = m.runs
     contacts.value = r.contacts
     const refreshAttendance=!!month.value
@@ -403,10 +407,15 @@ async function removeAdjustment(row: PayrollRow, key: string) {
     busy.value = false
   }
 }
+function actorLabel(id:string) {
+  if (id==='admin') return '管理员'
+  const c = contacts.value.find(person=>person.id===id)
+  return c ? c.name+'（'+c.empNo+'）' : id
+}
 async function lock() {
   const current = run.value
   if (busy.value || current?.month !== month.value || pendingLeaveSync.value ||
-      !confirm(`确认锁定 ${current.month} 第 ${current.version} 版工资条？锁定后需生成新版本才能修改。`)) return
+      !confirm(`${reviewRequired.value?"确认已复核并锁定":"确认锁定"} ${current.month} 第 ${current.version} 版工资条（${current.rows.length} 人，实发合计 ${(current.rows.reduce((sum,row)=>sum+Math.round(Number(row.net)*100),0)/100).toFixed(2)} 元）？锁定后需生成新版本才能修改。`)) return
   busy.value = true
   error.value = message.value = ''
   try {
@@ -427,15 +436,15 @@ async function use(current: PayrollRun) {
     error.value = current.blocked
     return
   }
-  if (!confirm(`载入 ${current.month} 第 ${current.version} 版工资条（${current.rows.length} 人）？当前待发送工资条会被替换。载入后需核对并确认发送。`)) return
   busy.value = true
   error.value = message.value = ''
   try {
-    const r = await api.usePayroll(current.id)
+    if (!await recipientReview.value?.confirmRun(current)) return
+    const r = await api.usePayroll(current.id, current.emailChanges)
     message.value = `已载入 ${r.count} 人工资条，请到发送页核对并确认发送`
     emit('loaded',r.month)
   } catch (e: any) {
-    error.value = e.message
+    await handlePayrollError(e)
   } finally {
     busy.value = false
   }
@@ -449,12 +458,14 @@ onMounted(async()=>{
 
 <template>
   <section class="card directory payroll">
+    <RecipientReview ref="recipientReview" />
     <div class="panel-head">
       <div>
         <h3>{{onlyProfiles?'薪资档案':calcTitles[calcPage]}}</h3>
         <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:page==='history'?calcHints.history:`${month} · ${calcHints[calcPage]}`}}</small>
       </div>
       <span class="spacer" />
+      <span v-if="reviewRequired && (page==='history'||page==='generate')" class="badge">工资条须由他人复核</span>
       <button class="btn sm" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
       <template v-if="page === 'profiles'">
         <label>档案月份 <input type="month" :value="month" min="2000-01" max="2099-12" @change="changeProfileMonth" /></label>
@@ -641,11 +652,13 @@ onMounted(async()=>{
             <div>
               <b>{{ run.month }} · 第 {{ run.version }} 版</b>
               <span class="badge" :class="run.status === 'locked' ? 'success' : 'pending'">{{ run.status === 'locked' ? '已锁定' : '草稿' }}</span>
+              <small v-if="reviewRequired">制单 · {{run.makers?.map(actorLabel).join('、')||'旧版无记录'}}{{run.reviewer?' · 锁定人 '+actorLabel(run.reviewer):''}}</small>
               <small>来源出勤 V{{ run.source.version }} · 锁定于 {{ new Date(run.source.locked).toLocaleString('zh-CN') }}</small>
             </div>
             <div class="run-actions">
               <button class="btn" :disabled="busy||!!exporting" @click="exportExcel(run)"><Icon name="download" :size="16"/>{{exporting===run.id?'导出中…':'导出 Excel'}}</button>
-              <span v-if="run.blocked && !pendingLeaveSync && !requiresLeavePay">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="lock">锁定工资条</button>
+              <span v-if="run.blocked && !pendingLeaveSync && !requiresLeavePay">{{run.blocked}}</span><span v-else-if="run.status==='draft' && run.canLock===false">{{run.makers?.length?'您参与了制单，请其他财务人员或管理员复核锁定':'请先重新核算，补齐制单记录'}}</span>
+              <button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="lock">{{reviewRequired?'复核并锁定':'锁定工资条'}}</button>
               <button v-else class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="use(run)"><Icon name="send" :size="16" />载入待发送</button>
             </div>
           </div>
@@ -702,7 +715,7 @@ onMounted(async()=>{
               <td><b>{{ r.month }}</b></td>
               <td>V{{ r.version }}</td>
               <td><span class="badge" :class="r.status === 'locked' ? 'success' : 'pending'">{{ r.status === 'locked' ? '已锁定' : '草稿' }}</span></td>
-              <td>{{ r.rows.length }} 人</td>
+              <td>{{ r.rows.length }} 人<small v-if="r.emailChanges?.length"> · {{r.emailChanges.length}} 个邮箱待核对</small></td>
               <td class="mini muted">V{{ r.source.version }}</td>
               <td class="mini muted">{{ new Date(r.lockedAt || r.updatedAt).toLocaleString('zh-CN') }}</td>
               <td class="actions">

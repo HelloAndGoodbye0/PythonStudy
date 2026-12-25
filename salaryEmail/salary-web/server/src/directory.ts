@@ -6,8 +6,12 @@ import { authEnabled, employeeVerifier, isManagementUsername } from './auth'
 import { loadSettings } from './config'
 import { resolveEmails, EMAIL_RE } from './review'
 
-function snapshot(): Directory {
+function snapshot(admin = false): Directory {
+  if (admin) return { contacts: store.contacts.map(c => ({...c, accessOverride:store.accessOverride(c.id)})), departmentDefaults:store.departmentRoles(), departments:store.departments, revision:store.directoryRevision }
   return { contacts: store.contacts, departments: store.departments, revision: store.directoryRevision }
+}
+function mask(email?: string) {
+  return email ? email.slice(0,1) + '***' + email.slice(email.indexOf('@')) : '未设置'
 }
 function field(value: unknown, label: string, max = 60, optional = false) {
   const text = typeof value === 'string' ? value.trim() : ''
@@ -39,7 +43,7 @@ function deletionImpact(id: string) {
 }
 
 export function registerDirectory(app: Express) {
-  app.get('/api/contacts', (_, res) => res.json(snapshot()))
+  app.get('/api/contacts', (_, res) => res.json(snapshot(res.locals.role === 'admin')))
   app.get('/api/contacts/:id/login', (req, res) => {
     if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可维护员工登录账号' })
     const employee = store.contacts.find(c => c.id === req.params.id)
@@ -59,6 +63,7 @@ export function registerDirectory(app: Express) {
     if (!employee) return res.status(404).json({ error: '员工不存在' })
     if (req.body?.disable === true) {
       store.saveLeaveAccount(employee.id)
+      store.audit('admin','停用账号 '+employee.empNo+' '+employee.name,'')
       return res.json({ ok: true })
     }
     if (!authEnabled() || !employee.active) throw Error('请先启用系统登录并将员工设为在职')
@@ -76,6 +81,7 @@ export function registerDirectory(app: Express) {
     if ((!current || password) && !validEmployeePassword(password))
       throw Error('密码须为 ' + passwordHint)
     store.saveLeaveAccount(employee.id, password ? employeeVerifier(password) : current, useEmpNo ? undefined : username)
+    store.audit('admin','维护登录账号 '+employee.empNo+' '+employee.name+(password?' · 设置密码':'')+(previousName!==username?' · 登录名已修改':''),'')
     res.json({ ok: true })
   })
   app.get('/api/departments/reviewers', (_req, res) => {
@@ -94,6 +100,8 @@ export function registerDirectory(app: Express) {
         throw Error('审批人须为本部门已开通账号的在职员工')
     }
     store.saveLeaveReviewer(department, { primary, backup })
+    const names = [primary,backup].map(id=>store.contacts.find(c=>c.id===id)?.name || '未设置')
+    store.audit('admin','设置审批人 '+department+' · 主要 '+names[0]+' · 备用 '+names[1],'')
     res.json({ ok: true })
   })
   app.post('/api/departments/access', (req, res) => {
@@ -101,7 +109,9 @@ export function registerDirectory(app: Express) {
     const { department, role } = req.body ?? {}
     if (!store.departments.includes(department)) throw Error('请选择有效部门')
     if (role !== 'employee' && role !== 'hr' && role !== 'finance') throw Error('请选择有效的部门权限')
-    store.saveDepartmentRole(department, role)
+    const before = store.departmentRole(department)
+    store.changeContacts(() => {}, false, () => store.saveDepartmentRole(department, role))
+    store.audit('admin', '部门默认权限 ' + department + ' ' + before + ' → ' + role, '')
     res.json({ ok: true })
   })
   app.get('/api/contacts/:id/deletion', (req, res) => {
@@ -113,7 +123,7 @@ export function registerDirectory(app: Express) {
     checkRevision(revision)
     if (confirmed !== true) throw Error('请确认删除员工档案')
     const contact = store.contacts.find(c => c.id === id)
-    if (contact && !canManagePrivilegedDepartment(res, contact.department))
+    if (contact && (!canManagePrivilegedDepartment(res, contact.department) || (res.locals.role !== 'admin' && store.employeeRole(contact) !== 'employee')))
       return res.status(403).json({ error: '仅管理员可删除有人事或财务权限的员工' })
     const { rows, info } = deletionImpact(id)
     if (batchRevision !== info.batchRevision) throw Error('工资表已变化，请关闭后重新核对删除影响')
@@ -125,8 +135,12 @@ export function registerDirectory(app: Express) {
         row.emailSource = 'none'
         row.valid = false
       }
-    }, rows.length > 0, () => store.saveLeaveAccount(id))
-    res.json(snapshot())
+    }, rows.length > 0, () => {
+      store.saveLeaveAccount(id)
+      store.setAccessOverride(id)
+      store.audit(res.locals.employeeId || res.locals.role, '删除员工 ' + contact?.empNo + ' ' + contact?.name, '')
+    })
+    res.json(snapshot(res.locals.role === 'admin'))
   })
   app.post('/api/departments', (req, res) => {
     const { revision, previous, remove } = req.body
@@ -145,13 +159,21 @@ export function registerDirectory(app: Express) {
       store.setDepartments(previous ? names.flatMap(n => n !== previous ? [n] : remove ? [] : [name]) : [...names, name])
       for (const member of members) member.department = name
     }, false, previous ? () => store.renameDepartmentSettings(previous, remove ? undefined : name) : undefined)
-    res.json(snapshot())
+    res.json(snapshot(res.locals.role === 'admin'))
   })
 
   app.post('/api/contacts', (req, res) => {
     const body = req.body
     checkRevision(body.revision)
     const old = store.contacts.find(c => c.id === body.id)
+    const previousAccess = old && store.accessOverride(old.id)
+    const access = body.accessOverride === undefined ? previousAccess : body.accessOverride || undefined
+    if (body.accessOverride !== undefined && res.locals.role !== 'admin')
+      return res.status(403).json({error:'仅管理员可设置个人权限'})
+    if (access && !['employee','hr','finance'].includes(access)) throw Error('个人权限无效')
+    if (old && res.locals.role !== 'admin' && store.employeeRole(old) !== 'employee' &&
+        (old.email !== body.email || old.empNo !== body.empNo || old.department !== body.department || old.active !== body.active))
+      return res.status(403).json({error:'仅管理员可修改特权员工的账号、邮箱、部门或状态'})
     if (body.id && !old) throw Error('员工不存在')
     const hireDate = old
       ? (body.hireDate === undefined || body.hireDate === '' ? old.hireDate : String(body.hireDate))
@@ -207,16 +229,28 @@ export function registerDirectory(app: Express) {
     const affected = changed ? store.employees.filter(e => identities.some(c =>
       e.empNo === c.empNo || e.name === c.name || !!c.email && e.email.toLowerCase() === c.email.toLowerCase())) : []
     if (affected.length && store.batch?.approved && body.confirmRevision !== store.batch.revision) {
-      res.json({ ...snapshot(), confirmRevision: store.batch.revision })
+      res.json({ ...snapshot(res.locals.role === 'admin'), confirmRevision: store.batch.revision })
       return
     }
     const verifier = initialPassword ? employeeVerifier(initialPassword) : switchToEmployeeNumber ? existingVerifier : undefined
+    const changes = Object.keys(input).filter(k => !old || Reflect.get(old,k) !== Reflect.get(input,k))
+    const previousEmail = old?.email
     let contactId = old?.id ?? ''
     store.changeContacts(() => {
       if (old) store.updateContact(old.id, input)
       else contactId = store.addContact(input).id
       if (affected.length) resolveEmails(affected, loadSettings())
-    }, affected.length > 0, verifier ? () => store.saveLeaveAccount(contactId, verifier) : undefined)
-    res.json(snapshot())
+    }, affected.length > 0, () => {
+      if (verifier) store.saveLeaveAccount(contactId, verifier)
+      if (access !== previousAccess) store.setAccessOverride(contactId, access)
+      const labels:Record<string,string>={empNo:'工号',name:'姓名',active:'在职状态',department:'部门',phone:'手机号',position:'岗位',note:'备注',hireDate:'入职日期',leaveDate:'离职日期'}
+      const details = changes.map(k => k === 'email' ? '邮箱 ' + mask(previousEmail) + ' → ' + mask(input.email) : labels[k] || k)
+      if (old && changes.includes('department')) details.push('调至 '+input.department)
+      if (old && changes.includes('active')) details.push(input.active?'启用':'停用')
+      if (access !== previousAccess) details.push('权限 ' + (previousAccess || '随部门') + ' → ' + (access || '随部门'))
+      if (initialPassword) details.push(old?'重置密码':'设置初始密码')
+      store.audit(res.locals.employeeId || res.locals.role, (old?'编辑':'新增') + '员工 ' + input.empNo + ' ' + input.name + ' · ' + details.join('、'), '')
+    })
+    res.json(snapshot(res.locals.role === 'admin'))
   })
 }

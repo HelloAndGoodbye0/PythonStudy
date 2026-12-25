@@ -180,7 +180,7 @@ export const api = {
       method: 'DELETE',
     }),
   payrollRuns: (month?: string) =>
-    req<{ runs: PayrollRun[] }>('/api/payroll/runs' + (month ? '?month=' + encodeURIComponent(month) : '')),
+    req<{ runs: PayrollRun[];reviewRequired:boolean }>('/api/payroll/runs' + (month ? '?month=' + encodeURIComponent(month) : '')),
   generatePayroll: (month: string, newVersion = false, excluded: string[] = [], draft?: PayrollRun) =>
     req<PayrollRun & { reused: boolean }>('/api/payroll/generate', {
       method: 'POST',
@@ -202,9 +202,9 @@ export const api = {
   lockPayroll: (id: string, updatedAt: string) =>
     req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/lock', { method: 'POST', body: JSON.stringify({ updatedAt }) }),
   sentMail: (id: string) => req<{ mail: SentMail }>('/api/logs/' + encodeURIComponent(id) + '/mail'),
-  usePayroll: (id: string) =>
+  usePayroll: (id: string, confirmedChanges: PayrollRun['emailChanges']) =>
     req<{ ok: boolean; month: string; version: number; count: number; revision: string }>(
       '/api/payroll/runs/' + encodeURIComponent(id) + '/use',
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ confirmedChanges }) },
     ),
 }

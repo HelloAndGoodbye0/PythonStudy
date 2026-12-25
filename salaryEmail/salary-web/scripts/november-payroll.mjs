@@ -13,7 +13,7 @@ import { leaveTypes } from '../shared/leave.ts'
 const month = '2026-11'
 const output = resolve('../示例数据', month + '-模拟核薪')
 const sandbox = mkdtempSync(join(tmpdir(), 'salary-nov-'))
-const password = randomBytes(10).toString('hex')
+const password = randomBytes(8).toString('hex')
 const serve = process.argv.includes('--serve')
 Object.assign(process.env, {
   SALARY_DATA_DIR: sandbox,

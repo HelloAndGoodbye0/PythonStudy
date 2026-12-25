@@ -36,7 +36,7 @@ const month = '2026-10'
 const std = 480
 const baseCents = 500000
 const fullCents = 20000
-const password = 'full-sim-password'
+const password = 'sim-payroll-1234'
 const workdays = dates(month).filter(d => workday({ rules: defaults, calendar: {} }, d))
 const expectedDays = workdays.length
 const monthMinutes = expectedDays * std

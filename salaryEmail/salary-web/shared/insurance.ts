@@ -2,7 +2,7 @@ import { validDeductionName } from './payroll'
 import type { SalaryDeduction, SalaryProfile } from './salary'
 export const insuranceKeys = ['养老保险', '医疗保险', '失业保险']
 export type Rule = { key: string; amount?: number; base?: number; rate?: number; skip?: boolean }
-export type Policy = { month: string; rules: Rule[]; revision: string }
+export type Policy = { savedBy?: string; month: string; rules: Rule[]; revision: string }
 export function policyFor(list: Policy[], month: string) {
   return list.filter((p) => p.month <= month).sort((a, b) => b.month.localeCompare(a.month))[0]
 }

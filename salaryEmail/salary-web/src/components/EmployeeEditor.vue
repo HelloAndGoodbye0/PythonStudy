@@ -10,6 +10,8 @@ const props = defineProps<{ canPay?:boolean; canManageLogin?:boolean; directory:
 const emit = defineEmits<{save:[continuePay:boolean, initialPassword?:string]; cancel:[]; 'clear-error':[]}>()
 type LoginSettings = { enabled: boolean; username: string; defaultUsername: string; available: boolean; signInAlias?: string }
 const login = ref<LoginSettings>()
+const accessLabels = { employee:'普通员工', hr:'人事', finance:'财务' }
+const departmentAccess = computed(() => props.directory.departmentDefaults?.[person.value.department] ?? 'employee')
 const loginPassword = ref('')
 const loginBusy = ref(false)
 const loginError = ref('')
@@ -143,6 +145,16 @@ onBeforeUnmount(()=>modal.value?.close())
           </label>
         </div>
         <p v-if="recipientsChanged" class="warning">收件信息已变更，请核对员工身份和新邮箱。</p>
+      </fieldset>
+      <fieldset v-if="canManageLogin" :disabled="busy">
+        <legend>系统权限</legend>
+        <label>个人权限
+          <select :value="person.accessOverride || ''" @change="person.accessOverride = ($event.target as HTMLSelectElement).value as Contact['accessOverride']">
+            <option value="">跟随部门（{{ accessLabels[departmentAccess] }}）</option>
+            <option v-for="(label, code) in accessLabels" :key="code" :value="code">{{label}}</option>
+          </select>
+        </label>
+        <small>保存后生效 · {{ accessLabels[person.accessOverride || departmentAccess] }}{{person.accessOverride?'（调岗后保留个人设置）':'（随部门调整）'}}</small>
       </fieldset>
       <fieldset v-if="!original || (canManageLogin && (person.active || login?.enabled))" :disabled="busy || loginBusy">
         <legend>员工登录</legend>

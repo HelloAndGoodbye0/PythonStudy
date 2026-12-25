@@ -64,7 +64,7 @@ function employeeLogin(res: Response, empNo: string, password: string) {
   if (!person || !verifier || !valid) return false
   setEmployeeCookie(res, person.id, verifier)
   res.locals.employeeId = person.id
-  res.locals.role = store.departmentRole(person.department)
+  res.locals.role = store.employeeRole(person)
   return true
 }
 function session(req: Request): Session | undefined {
@@ -77,7 +77,7 @@ function session(req: Request): Session | undefined {
     const person = store.contacts.find(c => c.active && encodeURIComponent(c.id) === encoded)
     const verifier = person && store.leaveAccount(person.id)
     if (person && verifier && equalHash(mac, employeeSignature(person.id, exp, verifier)))
-      return { role: store.departmentRole(person.department), employeeId: person.id }
+      return { role: store.employeeRole(person), employeeId: person.id }
     return
   }
   const [key, exp, mac] = token.split('.')

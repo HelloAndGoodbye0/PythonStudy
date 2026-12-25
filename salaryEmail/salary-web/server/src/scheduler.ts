@@ -1,5 +1,6 @@
 import { monthOf, checkEmployees } from './check'
 import { store } from './store'
+import { batchIssue } from './payrollSource'
 import type { JobStatus, Schedule, ScheduleState } from '../../shared/types'
 import { beijingOffsetMs } from '../../shared/beijingTime'
 
@@ -56,6 +57,8 @@ export async function runScheduled(reason = '定时'): Promise<string> {
   running = true
   try {
     if (due) store.setSchedule({ enabled: false })
+    const blocked = batchIssue()
+    if (blocked) return finish(reason + '执行已暂停：' + blocked)
     const emps = store.employees
     if (!emps.length) return finish(`${reason}执行跳过：尚未导入工资表`)
 

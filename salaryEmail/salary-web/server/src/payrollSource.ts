@@ -1,6 +1,7 @@
 import { changedLockedLeaveRequests } from '../../shared/leave'
 import { hasOverlappingLeaveResolution, type Period } from '../../shared/attendance'
-import type { PayrollRun } from '../../shared/salary'
+import { profileFor, calculateRow, type PayrollRun } from '../../shared/salary'
+import { applyPolicy, policyFor } from '../../shared/insurance'
 import { store } from './store'
 
 export function sameAttendance(run: PayrollRun, p: Period | undefined) {
@@ -29,6 +30,39 @@ export function leavePayPolicyChanged(run: PayrollRun, period: Period | undefine
 }
 
 // 历史快照仍可查阅。只允许发送当前考勤对应的最高锁定版本。
+export function emailChanges(run: PayrollRun) {
+  const people = new Map(store.contacts.map(c => [c.id,c]))
+  return run.rows.flatMap(row => {
+    const before = run.recipients?.[row.employeeId]
+    const after = people.get(row.employeeId)?.email.trim() ?? ''
+    return before === after ? [] : [{ name:row.name, empNo:row.empNo, before:before ?? '旧版无快照', after }]
+  })
+}
+
+function payChanges(run: PayrollRun) {
+  const profiles = store.payrollProfiles()
+  const policy = policyFor(store.insurancePolicies(), run.month)
+  const changedPolicy = policy?.revision !== run.insurancePolicy?.revision
+  const details: string[] = []
+  for (const row of run.rows) {
+    const current = profileFor(profiles,row.employeeId,run.month)
+    const changedProfile = current?.updatedAt !== row.profile.updatedAt
+    if (!changedProfile && !changedPolicy) continue
+    const reason = [changedProfile?'薪资档案':'',changedPolicy?'公司扣款':''].filter(Boolean).join('、')
+    let difference = '档案缺失'
+    if (current) {
+      try {
+        const next = calculateRow({ profile:{...current,deductions:applyPolicy(current,policy)},
+          attendance:row.attendance, adjustments:row.adjustments, standardMinutes:run.standardMinutes, penaltyRules:run.penaltyRules })
+        if (JSON.stringify(next.items) === JSON.stringify(row.items)) continue
+        difference = '实发 ' + row.net + ' → ' + (next.netCents/100).toFixed(2) + ' 元'
+      } catch { difference = '请检查扣款基数和档案' }
+    }
+    details.push(row.empNo + ' ' + row.name + '（' + reason + '，' + difference + '）')
+  }
+  return details.length ? '计薪数据已变更，涉及 ' + details.length + ' 人，请生成更正版本：' + details.join('、') : ''
+}
+
 export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)) {
   const p = store.attendance(run.month)
   if (!sameAttendance(run, p))
@@ -43,6 +77,11 @@ export function sourceIssue(run: PayrollRun, runs = store.payrollRuns(run.month)
     return '已有更高锁定版本，请使用新版'
   if (run.rows.some((r) => r.attendance.expected <= 0 || r.profile.effectiveFrom > run.month))
     return '存在零应出勤或未生效档案，请重新算薪'
+  if (run.status === 'locked') {
+    if (store.reviewRequired() && (!run.reviewer || !run.makers?.length || run.makers.includes(run.reviewer)))
+      return '此版本未经他人复核，请生成新版本后由其他人复核锁定'
+    return payChanges(run)
+  }
   return ''
 }
 
@@ -63,6 +102,11 @@ export function batchIssue() {
   if (issue) return issue
   const people = new Map(store.contacts.map((c) => [c.id, c]))
   const rows = new Map(run.rows.map((r) => [r.empNo, r]))
+  if (!b.confirmedEmails || store.employees.some(e => {
+    const row = rows.get(e.empNo || '')
+    return !row || b.confirmedEmails?.[row.empNo] !== e.email ||
+      people.get(row.employeeId)?.email.trim() !== e.email
+  })) return '收件邮箱已变化或未经复核，请重新载入工资条并确认邮箱'
   if (
     run.rows.length !== store.employees.length ||
     store.employees.some((e) => {

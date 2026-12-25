@@ -21,6 +21,7 @@ import ContactsPanel from './components/ContactsPanel.vue'
 import EmployeeQuotaPanel from './components/EmployeeQuotaPanel.vue'
 import PenaltyRulesSettings from './components/PenaltyRulesSettings.vue'
 import LeavePaySettings from './components/LeavePaySettings.vue'
+import PayrollReviewSettings from './components/PayrollReviewSettings.vue'
 import AnnualLeaveQuota from './components/AnnualLeaveQuota.vue'
 import OvertimeConfig from './components/OvertimeConfig.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
@@ -177,7 +178,8 @@ const settingsPages = [
   {id:'penalty',title:'考勤异常扣款规则',icon:'settings'},
   {id:'annual',title:'年假额度规则',icon:'calendar'},
   {id:'overtime',title:'加班时长规则',icon:'clock'},
-  {id:'leavePay',title:'请假计薪规则',icon:'wallet'}
+  {id:'leavePay',title:'请假计薪规则',icon:'wallet'},
+  {id:'review',title:'工资条复核规则',icon:'check'}
 ] as const
 type SettingsPage = typeof settingsPages[number]['id']
 const settingsPage = ref<SettingsPage>('penalty')
@@ -457,7 +459,7 @@ async function doLogout() {
             </button>
           </div>
           <div v-if="entry.id==='config' && currentSection==='config'" class="nav-sub" role="group" aria-label="设置子导航">
-            <button v-for="page in settingsPages" :key="page.id"
+            <button v-for="page in settingsPages.filter(p=>p.id!=='review'||role==='admin')" :key="page.id"
               :disabled="stage>=4" :class="{active:settingsPage===page.id}" :aria-current="settingsPage===page.id?'page':undefined"
               @click="switchSettingsPage(page.id)"><Icon :name="page.icon" :size="15"/>{{page.title}}</button>
           </div>
@@ -601,6 +603,7 @@ async function doLogout() {
       <PenaltyRulesSettings v-if="settingsPage === 'penalty'" />
       <AnnualLeaveQuota v-else-if="settingsPage === 'annual'" :role="role" />
       <OvertimeConfig v-else-if="settingsPage === 'overtime'" :role="role" />
+      <PayrollReviewSettings v-else-if="settingsPage==='review' && role==='admin'" />
       <LeavePaySettings v-else />
     </template>
     <SettingsPanel

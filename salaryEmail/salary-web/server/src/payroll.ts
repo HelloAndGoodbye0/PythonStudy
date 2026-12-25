@@ -1,6 +1,6 @@
 import { adjustmentNameError, validAdjustmentName } from '../../shared/payroll'
 import { payrollWorkbook } from './payrollWorkbook'
-import { leavePayPolicyChanged, lockedLeaveIssue, sameAttendance, sourceIssue } from './payrollSource'
+import { emailChanges, leavePayPolicyChanged, lockedLeaveIssue, sameAttendance, sourceIssue } from './payrollSource'
 import { applyPolicy, policyFor, validateRules } from '../../shared/insurance'
 import crypto from 'node:crypto'
 import type { Express } from 'express'
@@ -175,7 +175,36 @@ function buildRow(
   return row
 }
 
+function actor(res: import('express').Response): string {
+  return res.locals.employeeId || res.locals.role
+}
+function reviewable(run: PayrollRun, who: string) {
+  return !store.reviewRequired() || (!!run.makers?.length && !run.makers.includes(who))
+}
+function viewRun(run: PayrollRun, who:string, versions?:PayrollRun[]) {
+  return { ...run, blocked:sourceIssue(run,versions), canLock:reviewable(run,who),
+    emailChanges:run.status==='locked' ? emailChanges(run) : [] }
+}
+function recordMaker(run: PayrollRun, who:string) {
+  run.makers = [...new Set([...(run.makers || []), who, run.insurancePolicy?.savedBy,
+    ...run.rows.map(row=>row.profile.savedBy)].filter((id):id is string=>!!id))]
+}
+function payrollAudit(run:PayrollRun, who:string, action:string) {
+  store.audit(who, action + ' ' + run.month + ' V' + run.version + ' · ' + run.rows.length + ' 人 · ' + run.id, '')
+}
+
 export function registerPayroll(app: Express) {
+  app.get('/api/payroll/review-setting', (_req,res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({error:'仅管理员可查看复核设置'})
+    res.json({enabled:store.reviewRequired()})
+  })
+  app.post('/api/payroll/review-setting', (req,res) => {
+    if (res.locals.role !== 'admin') return res.status(403).json({error:'仅管理员可以设置工资条复核规则'})
+    ensure(typeof req.body.enabled === 'boolean','请选择复核方式')
+    store.setReviewRequired(req.body.enabled)
+    store.audit(actor(res), (req.body.enabled?'开启':'关闭') + '工资条必须由他人复核','')
+    res.json({ok:true})
+  })
   app.get('/api/payroll/leave-pay', (_req, res) => res.json(store.globalLeavePayPolicy() ?? null))
   app.post('/api/payroll/leave-pay', (req, res) => {
     const { rules, revision } = req.body ?? {}
@@ -185,6 +214,7 @@ export function registerPayroll(app: Express) {
     if (current && JSON.stringify(current.rules) === JSON.stringify(validated)) return res.json(current)
     const policy: LeavePayPolicy = { rules: validated, revision: crypto.randomUUID() }
     store.saveLeavePayPolicy(policy)
+    store.audit(actor(res),'修改请假计薪规则 · '+validated.map(rule=>rule.type).join('、'),'')
     res.json(policy)
   })
 
@@ -194,7 +224,9 @@ export function registerPayroll(app: Express) {
     ensure(typeof month === 'string' && monthPattern.test(month), '请选择生效月份')
     const current = store.insurancePolicies().find((p) => p.month === month)
     ensure(current?.revision === revision, '设置已更新，请刷新后重试')
-    store.saveInsurance({ month, rules: validateRules(rules), revision: crypto.randomUUID() })
+    const checked = validateRules(rules)
+    store.saveInsurance({ month, rules: checked, revision: crypto.randomUUID(), savedBy:actor(res) })
+    store.audit(actor(res), '公司扣款 ' + month + ' · ' + [...new Set([...(current?.rules ?? []),...checked].map(r=>r.key))].join('、'), '')
     res.json(store.insurancePolicies())
   })
   app.get('/api/payroll/progress', (_req,res)=>res.json(store.payrollProgress()))
@@ -208,12 +240,20 @@ export function registerPayroll(app: Express) {
 
   app.post('/api/payroll/profiles', (req, res) => {
     const profile = parseProfile(req.body)
+    const original = store.payrollProfiles().find(p=>p.employeeId===profile.employeeId && p.effectiveFrom===profile.effectiveFrom)
+    const labels = { baseCents:'基本工资', method:'计薪方式', fullAttendanceCents:'全勤奖', incomes:'收入项目', deductions:'扣款项目', insurance:'社保', note:'备注' }
+    const fields = Object.entries(labels).filter(([k])=>!original || JSON.stringify(Reflect.get(original,k))!==JSON.stringify(Reflect.get(profile,k))).map(([,label])=>label)
+    profile.savedBy = actor(res)
     store.savePayrollProfile(profile)
+    store.audit(actor(res), (original?'修改':'新增')+'薪资档案 '+profile.empNo+' '+profile.name+' '+profile.effectiveFrom+' · '+(fields.join('、')||'重新保存'), '')
     res.json({ ok: true, profile })
   })
 
   app.delete('/api/payroll/profiles/:employeeId/:effectiveFrom', (req, res) => {
+    const previous = store.payrollProfiles().find(p=>p.employeeId===req.params.employeeId && p.effectiveFrom===req.params.effectiveFrom)
+    ensure(previous,'薪资档案不存在')
     store.removePayrollProfile(req.params.employeeId, req.params.effectiveFrom)
+    store.audit(actor(res),'删除薪资档案 '+previous.empNo+' '+previous.name+' '+previous.effectiveFrom,'')
     res.json({ ok: true })
   })
 
@@ -221,7 +261,7 @@ export function registerPayroll(app: Express) {
     const month = String(req.query.month ?? '').trim()
     if (month) ensure(monthPattern.test(month), '月份格式无效')
     const runs = store.payrollRuns(month || undefined)
-    res.json({ runs: runs.map((r) => ({ ...r, blocked: sourceIssue(r, runs) })) })
+    res.json({ runs:runs.map(r=>viewRun(r,actor(res),runs)),reviewRequired:store.reviewRequired() })
   })
 
   app.post('/api/payroll/generate', (req, res) => {
@@ -298,8 +338,10 @@ export function registerPayroll(app: Express) {
       draft.source = { month, version: period.version, locked: period.locked!, contentHash: period.contentHash }
       draft.standardMinutes = standard
       draft.updatedAt = now(draft.updatedAt)
+      recordMaker(draft,actor(res))
       store.savePayrollRun(draft)
-      return res.json({ ...draft, reused: true })
+      payrollAudit(draft,actor(res),'重新核算')
+      return res.json({ ...viewRun(draft,actor(res)), reused: true })
     }
     const run: PayrollRun = {
       id: crypto.randomUUID(),
@@ -316,8 +358,10 @@ export function registerPayroll(app: Express) {
       createdAt: now(),
       updatedAt: now(),
     }
+    recordMaker(run,actor(res))
     store.savePayrollRun(run)
-    res.json({ ...run, reused: false })
+    payrollAudit(run,actor(res),'生成草稿')
+    res.json({ ...viewRun(run,actor(res)), reused: false })
   })
 
   app.get('/api/payroll/runs/:id/export', async (req, res, next) => {
@@ -341,7 +385,7 @@ export function registerPayroll(app: Express) {
   app.get('/api/payroll/runs/:id', (req, res) => {
     const run = store.payrollRun(req.params.id)
     if (!run) return res.status(404).json({ error: '工资条不存在' })
-    res.json({ ...run, blocked: sourceIssue(run) })
+    res.json(viewRun(run,actor(res)))
   })
 
   app.delete('/api/payroll/runs/:id', (req, res) => {
@@ -383,7 +427,9 @@ export function registerPayroll(app: Express) {
     else row.adjustments.push(adjustment)
     recalculate(row, run.standardMinutes, run.penaltyRules)
     run.updatedAt = now(run.updatedAt)
+    recordMaker(run,actor(res))
     store.savePayrollRun(run)
+    payrollAudit(run,actor(res),'修改调整项 ' + row.empNo + ' ' + row.name + ' ' + key + ' · 金额详见调整记录')
     res.json({ ok: true, row })
   })
 
@@ -411,7 +457,9 @@ export function registerPayroll(app: Express) {
     ensure(row.adjustments.length !== before, '调整项不存在')
     recalculate(row, run.standardMinutes, run.penaltyRules)
     run.updatedAt = now(run.updatedAt)
+    recordMaker(run,actor(res))
     store.savePayrollRun(run)
+    payrollAudit(run,actor(res),'撤销调整项 ' + row.empNo + ' ' + row.name + ' ' + key)
     res.json({ ok: true, row })
   })
 
@@ -461,10 +509,15 @@ export function registerPayroll(app: Express) {
       run.rows.every((r) => toCents(r.net) > 0),
       '存在实发金额非正数的员工，请先核对',
     )
+    ensure(reviewable(run,actor(res)),run.makers?.length?'您参与了制单，请由其他财务人员或管理员复核锁定':'旧草稿缺少制单记录，请先重新核算')
+    run.reviewer = actor(res)
+    const contacts = new Map(store.contacts.map(c=>[c.id,c.email.trim()]))
+    run.recipients = Object.fromEntries(run.rows.map(row=>[row.employeeId,contacts.get(row.employeeId) ?? '']))
     run.status = 'locked'
     run.lockedAt = now()
     run.updatedAt = now(run.updatedAt)
     store.savePayrollRun(run)
+    payrollAudit(run,actor(res),'复核锁定')
     res.json({ ok: true, run })
   })
 
@@ -474,8 +527,13 @@ export function registerPayroll(app: Express) {
     ensure(run.status === 'locked', '只能使用已锁定的工资条')
     const issue = sourceIssue(run)
     ensure(!issue, issue)
+    const changes = emailChanges(run)
+    if (changes.length && JSON.stringify(req.body?.confirmedChanges) !== JSON.stringify(changes))
+      return res.status(409).json({error:'收件邮箱有变更，请刷新并逐项确认后再载入'})
+    ensure(changes.every(change=>!!change.after),'员工邮箱缺失，请补充后再载入')
+    const people = new Map(store.contacts.map(c=>[c.id,c]))
     const list: Employee[] = run.rows.map((r) => {
-      const contact = store.contacts.find((c) => c.id === r.employeeId)
+      const contact = people.get(r.employeeId)
       ensure(
         contact && contact.empNo === r.empNo && contact.name === r.name,
         r.name + ' 员工身份已变化，请核对',
@@ -495,8 +553,10 @@ export function registerPayroll(app: Express) {
       }
     })
     resolveEmails(list, loadSettings())
+    ensure(list.every((e,i)=>e.email === people.get(run.rows[i].employeeId)?.email.trim()),'收件邮箱匹配异常，请核对员工档案')
     store.setEmployees(list, `薪资管理系统 · ${run.month} 工资条 V${run.version}`, run)
 
+    payrollAudit(run,actor(res),'载入待发送' + (changes.length ? ' · 已确认邮箱变更 ' + changes.map(c=>c.empNo+' '+c.name).join('、') : ''))
     res.json({
       ok: true,
       month: run.month,

@@ -31,6 +31,7 @@ export interface LastStatus {
 }
 
 export interface Batch {
+  confirmedEmails?: Record<string,string>
   payrollId?: string
   id: string
   month: string
@@ -132,6 +133,8 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
     employee_id TEXT NOT NULL, effective_from TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(employee_id, effective_from)
   );
+  CREATE TABLE IF NOT EXISTS employee_access(employee_id TEXT PRIMARY KEY, role TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS payroll_controls(key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS salary_versions(
     month TEXT PRIMARY KEY, highest INTEGER NOT NULL
   );
@@ -309,6 +312,22 @@ export const store = {
   departmentRole(department: string): DepartmentRole {
     const role = sql.prepare('SELECT role FROM department_access WHERE department=?').get(department)?.role
     return role === 'hr' || role === 'finance' ? role : 'employee'
+  },
+  accessOverride(id:string) {
+    return sql.prepare('SELECT role FROM employee_access WHERE employee_id=?').get(id)?.role as DepartmentRole | undefined
+  },
+  employeeRole(person: {id:string;department:string}) {
+    return this.accessOverride(person.id) ?? this.departmentRole(person.department)
+  },
+  setAccessOverride(id:string,role?:DepartmentRole) {
+    if(role) sql.prepare('INSERT OR REPLACE INTO employee_access VALUES(?,?)').run(id,role)
+    else sql.prepare('DELETE FROM employee_access WHERE employee_id=?').run(id)
+  },
+  reviewRequired() {
+    return sql.prepare("SELECT value FROM payroll_controls WHERE key='review'").get()?.value === '1'
+  },
+  setReviewRequired(enabled:boolean) {
+    sql.prepare("INSERT OR REPLACE INTO payroll_controls VALUES('review',?)").run(enabled?'1':'0')
   },
   departmentRoles(): Record<string, DepartmentRole> {
     return Object.fromEntries(this.departments.map(department => [department, this.departmentRole(department)]))
@@ -558,7 +577,7 @@ export const store = {
             payrollId: previous.payrollId,
           }
         : draft(source)
-      if(run) Object.assign(db.batch,{payrollId:run.id, month:run.month,version:run.version})
+      if(run) Object.assign(db.batch,{confirmedEmails:Object.fromEntries(list.map(e=>[e.empNo,e.email])),payrollId:run.id, month:run.month,version:run.version})
     }
     invalidate()
     db.source = source

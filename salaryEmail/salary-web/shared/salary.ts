@@ -48,6 +48,7 @@ export interface SalaryIncomeItem {
 
 /** 员工薪资档案：按员工和生效月份维护档案，历次修改保存在历史记录中 */
 export interface SalaryProfile {
+  savedBy?: string
  insurance?:import('./insurance').Rule[]
   employeeId: string
   empNo: string
@@ -129,6 +130,12 @@ export interface AdjustmentEvent extends PayrollAdjustment {
   name: string
 }
 export interface PayrollRun {
+  makers?: string[]
+  reviewer?: string
+  recipients?: Record<string,string>
+  canLock?: boolean
+  emailChanges?: { name:string; empNo:string; before:string; after:string }[]
+
  insurancePolicy?:import('./insurance').Policy
   penaltyRules?: PenaltyRules
   leavePayPolicy?: LeavePayPolicy

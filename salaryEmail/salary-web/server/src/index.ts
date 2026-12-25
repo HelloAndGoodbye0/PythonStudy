@@ -509,8 +509,9 @@ async function sendAll(): Promise<JobStatus> {
 app.post('/api/send', (req, res) => {
   const { ids, revision, force } = req.body
   if (!Array.isArray(ids)) throw Error('请选择人员')
-  if (force === true) store.audit(req.ip || 'local', '强制重发 ' + ids.length + ' 人')
   const { job } = startJob(ids, revision, force === true)
+  const recipients = new Map(store.employees.map(e=>[e.id,e.empNo || e.name]))
+  store.audit(res.locals.employeeId || res.locals.role,(force===true?'强制重发':'启动发送')+' · '+ids.length+' 人 · '+ids.map((id:string)=>recipients.get(id)).join('、')+' · 任务 '+job.id)
   res.json({ jobId: job.id })
 })
 app.post('/api/simulate', (req, res) => {
@@ -565,7 +566,7 @@ app.post('/api/batch', (req, res) => {
     const report = review()
     if (!report.ok) throw Error(report.issues.find((i) => i.level === 'error')!.text)
     store.revise({ approved: true, fingerprint: fingerprint() })
-    store.audit(req.ip || 'local', '确认 ' + period(b))
+    store.audit(res.locals.employeeId || res.locals.role, '确认待发送批次 ' + period(b))
   } else {
     if (
       !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
@@ -603,7 +604,14 @@ app.post('/api/reconcile', (req, res) => {
   res.json({ ok: true })
 })
 app.get('/api/history', (_req, res) =>
-  res.json({ batches: store.history(), audit: store.audits(), backup: store.backup() }),
+  {
+    const people = new Map(store.contacts.map(c=>[c.id, c.empNo + ' ' + c.name]))
+    const audit = store.audits().map(entry=>{
+      const id = String(entry.actor).replace(/^员工 /,'')
+      return people.has(id) ? {...entry,actor:people.get(id)+' · '+id} : entry
+    })
+    res.json({ batches:store.history(), audit, backup:store.backup() })
+  },
 )
 app.get('/api/history/:id', (req, res) => {
   const batch = store.archive(req.params.id)

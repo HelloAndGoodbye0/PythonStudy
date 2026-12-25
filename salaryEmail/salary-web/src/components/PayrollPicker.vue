@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecipientReview from './RecipientReview.vue'
 import { onMounted, ref } from 'vue'
 import { api } from '../api'
 import type { PayrollRun } from '../../shared/salary'
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 }>()
 const runs = ref<PayrollRun[]>([])
 const loading = ref(true)
+const recipientReview = ref<InstanceType<typeof RecipientReview>>()
 const busy = ref(false)
 const usingId = ref('')
 
@@ -35,13 +37,14 @@ async function load() {
 
 async function pick(run: PayrollRun) {
   if (run.status !== 'locked' || busy.value) return
-  if (!confirm(`载入 ${run.month} 第 ${run.version} 版工资条（${run.rows.length} 人）？当前待发送工资条会被替换。载入后需核对并确认发送。`)) return
   busy.value = true
   usingId.value = run.id
   try {
-    const res = await api.usePayroll(run.id)
+    if (!await recipientReview.value?.confirmRun(run)) return
+    const res = await api.usePayroll(run.id, run.emailChanges)
     emit('loaded', { month: res.month, version: res.version, count: res.count })
   } catch (e: any) {
+    if (e.status===409) await load()
     emit('error', e.message)
   } finally {
     busy.value = false
@@ -54,6 +57,7 @@ onMounted(load)
 
 <template>
   <section class="card picker">
+    <RecipientReview ref="recipientReview" />
     <div class="panel-head">
       <div>
         <h3>选择已生成的工资条</h3>

@@ -77,9 +77,10 @@ function saveDepartmentAccess() {
   if (!values) return
   run(async () => {
     await req('/api/departments/access', { method: 'POST', body: JSON.stringify(values) })
+    data.value = await api.contacts()
     await loadReviewers()
     accessForm.value = undefined
-    message.value = '部门权限已保存'
+    message.value = '部门默认权限已保存，使用个人设置的员工不受影响'
   })
 }
 const reviewers = ref<Record<string, LeaveReviewer>>({})
@@ -149,6 +150,7 @@ function save(continuePay=false, initialPassword?:string) {
   const person = draft.value
   if(!person)return
   run(async()=>{
+    if (props.canManageLogin && !person.accessOverride) Object.assign(person,{accessOverride:''})
     const useEmployeeNumber = !!props.canManageLogin && person.active
     let result = await api.saveContact(person,data.value.revision,undefined,initialPassword,useEmployeeNumber)
     if(result.confirmRevision){
@@ -221,7 +223,8 @@ function changeDepartment(target?:string){
         <tbody><tr v-for="c in filtered.slice((page-1)*size,page*size)" :key="c.id">
           <td class="who"><div class="identity"><span class="avatar" aria-hidden="true">{{c.name.slice(0,1)}}</span>
             <div><b>{{c.name}}</b><small>{{c.empNo||'待补工号'}}</small></div></div></td>
-          <td class="unit">{{c.department||'待分配'}}<small>{{c.position ?? c.extra?.['岗位']}}</small></td>
+          <td class="unit">{{c.department||'待分配'}}<small>{{c.position ?? c.extra?.['岗位']}}</small>
+            <small v-if="canManageLogin">{{roleLabels[c.accessOverride || data.departmentDefaults?.[c.department] || 'employee']}} · {{c.accessOverride?'个人设置':'随部门'}}</small></td>
           <td class="phone">{{(c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码']) || '—'}}</td>
           <td class="mail">{{c.email||'—'}}</td>
           <td class="state"><span class="badge" :class="c.active?'success':'warn'">{{c.active?'在职':'已停用'}}</span></td>
@@ -274,7 +277,7 @@ function changeDepartment(target?:string){
               <b>{{n}}</b><span class="mini muted">{{counts.get(n)||0}} 人</span><span class="spacer"/>
               <span v-if="canManageLogin" class="badge">{{roleLabels[departmentRoles[n] ?? 'employee']}}</span>
               <span v-if="canManageLogin" class="mini muted">负责人 · {{reviewerName(n, reviewers[n]?.primary)||'未设置'}}</span>
-              <button v-if="canManageLogin" class="text-btn" :disabled="busy" @click="editDepartmentAccess(n)">设置权限</button>
+              <button v-if="canManageLogin" class="text-btn" :disabled="busy" @click="editDepartmentAccess(n)">默认权限</button>
               <button v-if="canManageLogin" class="text-btn" :disabled="busy" @click="editReviewers(n)">设置审批人</button>
               <button class="text-btn" :disabled="busy" @click="previous=n;name=n;error=message=''">改名</button>
               <button class="btn sm" :disabled="busy||counts.has(n)||!!previous" @click="changeDepartment(n)">删除</button>
@@ -287,7 +290,7 @@ function changeDepartment(target?:string){
                     <option value="finance">财务</option>
                   </select>
                 </label>
-                <p class="mini muted">本部门所有在职员工使用个人账号登录时，都会获得此权限。</p>
+                <p class="mini muted">仅影响跟随部门的员工。个人权限优先，可在编辑员工时单独设置。</p>
                 <div class="toolbar">
                   <button class="btn primary sm" :disabled="busy">保存权限</button>
                   <button type="button" class="btn sm" :disabled="busy" @click="accessForm=undefined">取消</button>

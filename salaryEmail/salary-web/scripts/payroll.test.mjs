@@ -62,7 +62,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   const directory = await call('contacts')
   const withDepartment = await call('departments', { revision: directory.revision, name: '技术部' })
   const added = await call('contacts', {
-    initialPassword: 'onboarding-test-pass',
+    initialPassword: 'onboarding-1234',
     revision: withDepartment.revision,
     name: '测试甲',
     empNo: 'P001',
@@ -286,7 +286,27 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     400,
   )
 
-  await call('payroll/runs/' + generated.id + '/lock', revision(generated.id))
+  // 同一份工资条的制单账号不可复核，个人授权优先于部门。
+  await call('payroll/review-setting',{enabled:true})
+  const lockPath = 'payroll/runs/'+generated.id+'/lock'
+  await call(lockPath,revision(generated.id),400)
+  assert.equal((await call('payroll/runs/'+generated.id)).canLock,false)
+  const adminSession = cookie
+  const setPerson = async (changes) => {
+    const directory = await call('contacts')
+    const original = directory.contacts.find(c=>c.id===contact.id)
+    return call('contacts',{...original,revision:directory.revision,...changes})
+  }
+  await setPerson({accessOverride:'finance'})
+  await call('auth/login',{username:contact.empNo,password:'onboarding-1234'})
+  assert.equal((await call('auth/state')).role,'finance')
+  await call('payroll/review-setting',{enabled:false},403)
+  assert.equal((await call('payroll/runs/'+generated.id)).canLock,true)
+  await call(lockPath,revision(generated.id))
+  cookie=adminSession
+  assert.equal(store.payrollRun(generated.id).reviewer,contact.id)
+  await setPerson({accessOverride:''})
+  await call('payroll/review-setting',{enabled:false})
   const individual = await download('?employeeId=' + encodeURIComponent(contact.id))
   assert.match(individual.getCell('A1').value, /已锁定/)
   assert.equal(individual.getCell('A4').value, 'P001')
@@ -311,7 +331,22 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     409,
   )
 
-  const used = await call('payroll/runs/' + generated.id + '/use', {})
+  const usePath='payroll/runs/'+generated.id+'/use'
+  await setPerson({email:'changed@example.org'})
+  const changedRun = await call('payroll/runs/'+generated.id)
+  assert.equal(changedRun.emailChanges[0].before,'jia@example.org')
+  assert.equal(changedRun.emailChanges[0].after,'changed@example.org')
+  await call(usePath,{},409)
+  await call(usePath,{confirmedChanges:changedRun.emailChanges.map(c=>({...c,after:'other@example.org'}))},409)
+  await call(usePath,{confirmedChanges:changedRun.emailChanges})
+  const audit = (await call('history')).audit
+  assert.ok(audit.some(a=>a.action.includes('邮箱变更') && a.action.includes('P001')))
+  assert.ok(audit.some(a=>a.action.includes('权限') && a.action.includes('finance')))
+  assert.ok(audit.some(a=>a.action.includes('复核锁定') && a.actor.includes('P001')))
+  assert.ok(!JSON.stringify(audit).includes('changed@example.org'))
+  await setPerson({email:'jia@example.org'})
+  assert.ok((await call('check')).issues.some(i=>i.text.includes('邮箱')))
+  const used = await call(usePath, {})
   assert.equal(used.count, 1)
   assert.equal(used.month, '2026-11')
   const { employees, meta } = await call('employees')
@@ -323,6 +358,15 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   const check = await call('check')
   assert.equal(check.ok, true, JSON.stringify(check.issues))
   const approved = await call('batch', { revision: meta.batch.revision, approve: true })
+  // 在批次确认后变更生效月工资，手动发送与预约执行都需再次核对。
+  const snapshot=store.payrollProfiles().find(p=>p.employeeId===contact.id && p.effectiveFrom==='2026-11')
+  await call('payroll/profiles',{employeeId:contact.id,effectiveFrom:'2026-11',method:'fixed',base:'9700'})
+  await call('send',{ids:employees.map(e=>e.id),revision:approved.revision,force:true},400)
+  await call('schedule/run',{revision:approved.revision},400)
+  const {runScheduled}=await import('../server/src/scheduler.ts')
+  assert.match(await runScheduled('定时'),/暂停.*9700.00/)
+  assert.equal(sent,0)
+  store.savePayrollProfile(snapshot)
   const job = await call('send', {
     ids: employees.map((e) => e.id),
     force: false,
@@ -369,6 +413,13 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     method: 'fixed',
     base: '9000',
   })
+  assert.equal((await call(path)).blocked,'','未来月份调薪不影响当月')
+  const priorProfile=store.payrollProfiles().find(p=>p.employeeId===contact.id && p.effectiveFrom==='2026-11')
+  await call('payroll/profiles',{employeeId:contact.id,effectiveFrom:'2026-11',method:'fixed',base:'9800'})
+  assert.match((await call(path)).blocked,/测试甲.*8500.00.*9800.00/)
+  await call(path+'/use',{},400)
+  assert.equal((await call('check')).ok,false)
+  store.savePayrollProfile(priorProfile)
   const newer = await call('payroll/generate', { month: '2026-11', newVersion: true })
   assert.equal(newer.rows[0].profile.baseCents, 600000)
   await call('payroll/generate', { month: newer.month, newVersion: true }, 409)
@@ -390,7 +441,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(recalculatedDraft.id, newer.id)
   assert.equal(recalculatedDraft.rows[0].adjustments[0].key, '版本调整')
   const { reused: _, ...untouchedDraft } = latestDraft
-  assert.deepEqual(await call('payroll/runs/' + latestDraft.id), { ...untouchedDraft, blocked: '' })
+  assert.deepEqual(await call('payroll/runs/' + latestDraft.id), { ...untouchedDraft, blocked: '', emailChanges:[], canLock:true })
   assert.match((await call('payroll/generate', { month: '2026-11', draftId: generated.id }, 409)).error, /锁定/)
   await call('payroll/runs/' + newer.id + '/lock', revision(newer.id))
   const deleteRun = (row, status) => call('payroll/runs/' + row.id + '?updatedAt=' + encodeURIComponent(row.updatedAt), undefined, status, 'DELETE')
@@ -638,7 +689,7 @@ test('未参与算薪名单需确认，锁定前再次核对', async () => {
   await call('auth/login', { username:'admin', password: 'payroll-secret' })
   const dir = await call('contacts')
   const added = await call('contacts', {
-    initialPassword: 'onboarding-test-pass',
+    initialPassword: 'onboarding-1234',
     revision: dir.revision,
     name: '范围乙',
     empNo: 'P002',
@@ -661,7 +712,7 @@ test('未参与算薪名单需确认，锁定前再次核对', async () => {
   assert.deepEqual(run.excluded, ['P002 范围乙'])
   await call('contacts', {
     revision: added.revision,
-    initialPassword: 'onboarding-test-pass',
+    initialPassword: 'onboarding-1234',
     name: '范围丙',
     empNo: 'P003',
     email: 'three@example.org',
@@ -696,7 +747,10 @@ test('公司社保按月继承，个人按险种例外，旧扣款不重复，�
   assert.deepEqual(fees(next),{'养老保险':54000,'医疗保险':7500})
   await call('payroll/runs/'+next.id+'/lock',revision(next.id))
   await call(endpoint,{month,rules:[]})
-  assert.deepEqual(fees(await call('payroll/runs/'+next.id)),fees(next))
+  const obsolete = await call('payroll/runs/'+next.id)
+  assert.deepEqual(fees(obsolete),fees(next))
+  assert.match(obsolete.blocked,/公司扣款/)
+  await call('payroll/runs/'+next.id+'/use',{},400)
 })
 
 test('自定义扣款支持金额、比例、个人覆盖及同名替换',async()=>{
@@ -762,7 +816,7 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
     directory = await call('departments', {revision:directory.revision, name:department})
     const details = {revision:directory.revision, empNo, name:empNo, department, active:true, email:empNo+'@example.org'}
     await call('contacts',{...details,initialPassword:'short'},400)
-    directory = await call('contacts',{...details,initialPassword:'personal-test-123'})
+    directory = await call('contacts',{...details,initialPassword:'personal-te1234'})
     const employee = directory.contacts.find(c => c.empNo === empNo)
     assert.equal(Object.hasOwn(employee,'initialPassword'),false)
     const login = await call('contacts/'+employee.id+'/login')
@@ -776,7 +830,7 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   await call('departments/access',{department:'人事部',role:'hr'})
   await call('departments/access',{department:'财务部',role:'finance'})
 
-  await call('auth/login',{username:'HR001',password:'personal-test-123'})
+  await call('auth/login',{username:'HR001',password:'personal-te1234'})
   const hrState = await call('auth/state')
   assert.equal(hrState.role,'hr')
   assert.equal(hrState.employeeId,hr.id)
@@ -785,12 +839,12 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   const onboarding = {revision:directory.revision, department:'技术部', empNo:'HR-NEW-001',
     name:'人事新增员工', active:true, email:'hr-new-001@example.org'}
   await call('contacts',onboarding,400)
-  await call('contacts',{...onboarding,department:'财务部',initialPassword:'hr-created-employee'},403)
+  await call('contacts',{...onboarding,department:'财务部',initialPassword:'hr-created-1234'},403)
   const hrCookie = cookie
-  const created = await call('contacts',{...onboarding,initialPassword:'hr-created-employee'})
+  const created = await call('contacts',{...onboarding,initialPassword:'hr-created-1234'})
   const newEmployee = created.contacts.find(c=>c.empNo===onboarding.empNo)
-  await call('contacts',{...newEmployee,revision:created.revision,initialPassword:'another-test-pass'},403)
-  assert.equal((await call('auth/login',{username:onboarding.empNo,password:'hr-created-employee'})).ok,true)
+  await call('contacts',{...newEmployee,revision:created.revision,initialPassword:'another-tes1234'},403)
+  assert.equal((await call('auth/login',{username:onboarding.empNo,password:'hr-created-1234'})).ok,true)
   assert.equal((await call('auth/state')).role,'employee')
   cookie = hrCookie
   await call('departments/access',{department:'人事部',role:'finance'},403)
@@ -802,7 +856,7 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   assert.equal(mine.canReview,false)
   await call('leave/requests/'+mine.id,{action:'approve'},409)
 
-  await call('auth/login',{username:'FIN001',password:'personal-test-123'})
+  await call('auth/login',{username:'FIN001',password:'personal-te1234'})
   const financeCookie = cookie
   const financeState = await call('auth/state')
   assert.equal(financeState.role,'finance')
@@ -819,7 +873,16 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
 
   cookie = admin
   const current = await call('contacts')
-  await call('contacts',{...finance,department:'技术部',revision:current.revision})
+  const limited=await call('contacts',{...finance,accessOverride:'employee',revision:current.revision})
+  cookie=financeCookie
+  assert.equal((await call('auth/state')).role,'employee')
+  await call('payroll/runs',undefined,403)
+  cookie=admin
+  const inherited=await call('contacts',{...finance,accessOverride:'',revision:limited.revision})
+  cookie=financeCookie
+  assert.equal((await call('auth/state')).role,'finance')
+  cookie=admin
+  await call('contacts',{...finance,department:'技术部',revision:inherited.revision})
   cookie = financeCookie
   assert.equal((await call('auth/state')).role,'employee')
   await call('payroll/runs',undefined,403)

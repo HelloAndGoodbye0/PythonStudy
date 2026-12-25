@@ -106,7 +106,7 @@ test('conflicting employee number, inactive contact and duplicate address block 
   const dir=await call('departments',{revision:initial.revision,name:'技术部'})
   const person={name:'甲',empNo:'002',department:'技术部',email:'b@example.org',active:true,phone:'10000000001'}
   await call('contacts',{...person,revision:dir.revision,initialPassword:'Test123'},400)
-  await call('contacts',{...person,revision:dir.revision,initialPassword:'a'.repeat(65)},400)
+  await call('contacts',{...person,revision:dir.revision,initialPassword:'a'.repeat(17)},400)
   const added=await call('contacts',{...person,revision:dir.revision,initialPassword:'Test1234'})
   await upload(pay)
   assert.equal(store.employees[0].empNo, '001')
@@ -519,7 +519,7 @@ test('employee removal requires confirmation, protects history and invalidates a
 test('attendance round trip: imported punches, anomalies and monthly lock',async()=>{
   const {default:ExcelJS}=await import('exceljs')
   const dir=await call('contacts')
-  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org',initialPassword:'a'.repeat(64)})
+  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org',initialPassword:'a'.repeat(16)})
   const person=added.contacts[0].id
   await setContactDates(person, { hireDate: '2020-01-01' })
   const path='attendance/2024-04'
@@ -831,7 +831,7 @@ test('attendance scope follows the latest file while the full roster remains ava
   const path='attendance/2024-11'
   let dir=await call('contacts')
   for(const empNo of ['002','003']){
-    dir=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤'+empNo,empNo,active:true,email:empNo+'@example.org',initialPassword:'onboarding-test-pass'})
+    dir=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤'+empNo,empNo,active:true,email:empNo+'@example.org',initialPassword:'onboarding-1234'})
   }
   for(const empNo of ['002','003'])
     await setContactDates(dir.contacts.find(c=>c.empNo===empNo).id, { hireDate: '2020-01-01' })
@@ -881,12 +881,12 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   const dept = await call('departments',{revision:directory.revision,name:'独立测试部'})
   await setContactDates(employee.id, { hireDate: '2025-01-02', leaveDate: '2025-01-03' })
   const updated = await call('contacts',{revision:(await call('contacts')).revision,department:'独立测试部',
-    name:'跨部门测试',empNo:'L004',active:true,email:'l004@example.org',initialPassword:'onboarding-test-pass'})
+    name:'跨部门测试',empNo:'L004',active:true,email:'l004@example.org',initialPassword:'onboarding-1234'})
   const outsider = updated.contacts.find(p => p.empNo === 'L004')
   for (const person of [employee, reviewer, outsider])
     await call('contacts/' + person.id + '/login', {
       username: person.id === employee.id ? 'self.002' : person.empNo,
-      password: 'employee-example-password',
+      password: 'employee-ex1234',
     })
   await call('departments/reviewers', { department: employee.department, primary: reviewer.id, backup: employee.id })
   const adminCookie = cookie
@@ -898,7 +898,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
     punches: ['13:00:00','18:00:00'].map(time => ({ person: employee.id, source: '文件导入', date: '2025-01-03', time })),
   })
   const signIn = async person => {
-    assert.equal((await call('auth/login', { username: person.id === employee.id ? 'self.002' : person.empNo, password: 'employee-example-password' })).ok, true)
+    assert.equal((await call('auth/login', { username: person.id === employee.id ? 'self.002' : person.empNo, password: 'employee-ex1234' })).ok, true)
     assert.equal((await call('auth/state')).role, 'employee')
   }
   await signIn(employee)
@@ -986,26 +986,26 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   const updatedProfile = await call('contacts', { ...savedEmployee, revision: latest.revision, useEmployeeNumber: true, position: '测试岗位' })
   assert.equal(updatedProfile.contacts.find(c => c.id === employee.id).position, '测试岗位')
   assert.equal((await call('contacts/' + employee.id + '/login')).username, employee.empNo)
-  assert.equal((await call('auth/login', { username: employee.empNo, password:'employee-example-password' })).ok, true)
+  assert.equal((await call('auth/login', { username: employee.empNo, password:'employee-ex1234' })).ok, true)
   const profile = await call('auth/state')
   assert.equal(profile.employeeId, employee.id)
   assert.equal(profile.employeeName, employee.name)
   const oldSession = cookie
   await call('auth/password', { currentPassword:'incorrect-password', newPassword:'Pass1234' }, 400)
-  await call('auth/password', { currentPassword:'employee-example-password', newPassword:'Pass123' }, 400)
-  await call('auth/password', { currentPassword:'employee-example-password', newPassword:'a'.repeat(65) }, 400)
+  await call('auth/password', { currentPassword:'employee-ex1234', newPassword:'Pass123' }, 400)
+  await call('auth/password', { currentPassword:'employee-ex1234', newPassword:'a'.repeat(17) }, 400)
   await call('auth/password', {
-    employeeId: reviewer.id, currentPassword:'employee-example-password', newPassword:'Pass1234',
+    employeeId: reviewer.id, currentPassword:'employee-ex1234', newPassword:'Pass1234',
   })
   assert.notEqual(cookie, oldSession)
   assert.equal((await call('auth/state')).employeeId, employee.id)
   cookie = oldSession
-  await call('auth/password', { currentPassword:'Pass1234', newPassword:'another-new-password' }, 401)
-  assert.equal((await call('auth/login', { username:employee.empNo, password:'employee-example-password' })).ok,false)
+  await call('auth/password', { currentPassword:'Pass1234', newPassword:'another-new1234' }, 401)
+  assert.equal((await call('auth/login', { username:employee.empNo, password:'employee-ex1234' })).ok,false)
   assert.equal((await call('auth/login', { username:employee.empNo, password:'Pass1234' })).ok,true)
   await signIn(reviewer)
   cookie = adminCookie
-  await call('auth/password', { currentPassword:'test-secret', newPassword:'another-new-password' },403)
+  await call('auth/password', { currentPassword:'test-secret', newPassword:'another-new1234' },403)
   await setContactDates(employee.id, { hireDate: '2020-01-01', leaveDate: '' })
 })
 
@@ -1142,7 +1142,7 @@ test('员工本人可查看已锁定月份的出勤月历，且无法看到他�
   const directory = await call('contacts')
   const [a, b] = directory.contacts.filter(c => c.active).slice(0, 2)
   assert.ok(a && b)
-  for (const c of [a, b]) store.saveLeaveAccount(c.id, employeeVerifier('calendar-test-pass'))
+  for (const c of [a, b]) store.saveLeaveAccount(c.id, employeeVerifier('calendar-te1234'))
   const month = '2025-04', day = '2025-04-01'
   const period = {
     month, people: [a, b], rules: structuredClone(defaults),
@@ -1160,7 +1160,7 @@ test('员工本人可查看已锁定月份的出勤月历，且无法看到他�
   const signIn = async person => {
     const r = await fetch(base + 'auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: person.empNo, password: 'calendar-test-pass' }),
+      body: JSON.stringify({ username: person.empNo, password: 'calendar-te1234' }),
     })
     const setCookie = r.headers.get('set-cookie')
     assert.ok(setCookie)
@@ -1232,7 +1232,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     const created = await call('contacts', {
       revision: directory.revision, name: '年假测试', empNo: 'Q001',
       active: true, email: 'q001@example.org', department: baseDept,
-      initialPassword: 'annual-leave-password',
+      initialPassword: 'annual-leav1234',
     })
     const person = created.contacts.find(c => c.empNo === 'Q001')
     assert.equal(person.hireDate, today)
@@ -1247,7 +1247,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
       ...config, adjustments: [{ employeeId: person.id, year, days: -14 }],
     })
     assert.notEqual(saved.revision, config.revision)
-    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leav1234' })
     assert.equal((await call('auth/state')).role, 'employee')
     assert.equal((await call('leave/quota')).mine.days, 1)
     assert.equal((await call('leave/requests')).annualQuota.days, 1)
@@ -1283,7 +1283,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     const rejected = (await call('leave/requests')).requests.find(r => r.id === first.id)
     assert.equal(rejected.status, 'rejected')
     assert.equal(rejected.history.at(-1).note, '')
-    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leav1234' })
     const afterReject = await call('leave/quota')
     assert.equal(afterReject.mine.usedMinutes, 0)
     assert.equal(afterReject.mine.remainingDays, 1)
@@ -1307,7 +1307,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
       ...dir2.contacts.find(c => c.id === person.id), revision: dir2.revision, department: '年假财务测试部',
     })
     await call('departments/access', { department: '年假财务测试部', role: 'finance' })
-    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leav1234' })
     assert.equal((await call('auth/state')).role, 'finance')
     await call('leave/quota-config', undefined, 403)
     await call('attendance/overtime-config', undefined, 403)
@@ -1317,7 +1317,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2016-01-01' }, 403)
     cookie = adminCookie
     await call('departments/access', { department: '年假财务测试部', role: 'hr' })
-    await call('auth/login', { username: 'Q001', password: 'annual-leave-password' })
+    await call('auth/login', { username: 'Q001', password: 'annual-leav1234' })
     assert.equal((await call('auth/state')).role, 'hr')
     assert.equal((await call('leave/quota-config')).revision, saved.revision)
     await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2015-03-01' })
@@ -1339,7 +1339,7 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     const created = await call('contacts', {
       revision: directory.revision, name: '加班测试', empNo: 'OT001',
       active: true, email: 'ot001@example.org', department: dept,
-      initialPassword: 'overtime-test-password',
+      initialPassword: 'overtime-te1234',
     })
     const person = created.contacts.find(c => c.empNo === 'OT001')
     store.saveAttendance(month, {
@@ -1347,7 +1347,7 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
       calendar: { [workdayDate]: true, [restdayDate]: false },
       punches: [], leaves: [], resolutions: [], events: [], version: 0,
     })
-    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    await call('auth/login', { username: 'OT001', password: 'overtime-te1234' })
     assert.equal((await call('auth/state')).role, 'employee')
     const duration = (date, startTime, endTime) =>
       call('overtime/duration?' + new URLSearchParams({ date, startTime, endTime }))
@@ -1379,7 +1379,7 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     assert.equal(pending.minutes, 120)
     await call('overtime/requests/' + pending.id, { action: 'approve' })
     cookie = ''
-    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    await call('auth/login', { username: 'OT001', password: 'overtime-te1234' })
     assert.equal((await call('leave/quota')).comp.earnedHours, 2)
     assert.equal((await call('overtime/requests')).compQuota.remainingHours, 2)
     await compLeave(month + '-12', '09:00', '11:00')
@@ -1394,7 +1394,7 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
     await call('overtime/requests/' + pending.id, { action: 'withdraw' }, 409)
     assert.equal((await call('overtime/requests')).requests.find(r => r.id === pending.id).status, 'approved')
     cookie = ''
-    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    await call('auth/login', { username: 'OT001', password: 'overtime-te1234' })
     await call('overtime/requests', { from: restdayDate, to: restdayDate, startTime: '10:00', endTime: '11:30' }, 201)
     const [restOvertime] = (await call('overtime/requests')).requests.filter(r => r.date === restdayDate)
     assert.equal(restOvertime.minutes, 90)
@@ -1429,7 +1429,7 @@ test('加班申请、审批、1:1 折算调休与调休超额拦截', async () =
       { start: '12:00', end: '13:00' }, { start: '18:00', end: '19:00' },
     ])
     cookie = ''
-    await call('auth/login', { username: 'OT001', password: 'overtime-test-password' })
+    await call('auth/login', { username: 'OT001', password: 'overtime-te1234' })
     const configuredDuration = (from, to, startTime, endTime) =>
       call('overtime/duration?' + new URLSearchParams({ from, to, startTime, endTime }))
     assert.equal((await configuredDuration(workdayDate, workdayDate, '18:30', '20:30')).minutes, 90)
@@ -1454,11 +1454,11 @@ test('人事可维护薪资档案但不能进入算薪与工资条发送', async
     const created = await call('contacts', {
       revision: dir2.revision, name: '人事薪资测试', empNo: 'HRP001',
       active: true, email: 'hrp001@example.org', department: dept,
-      initialPassword: 'hr-payroll-profile-password',
+      initialPassword: 'hr-payroll-1234',
     })
     await call('departments/access', { department: dept, role: 'hr' })
     cookie = ''
-    await call('auth/login', { username: 'HRP001', password: 'hr-payroll-profile-password' })
+    await call('auth/login', { username: 'HRP001', password: 'hr-payroll-1234' })
     assert.equal((await call('auth/state')).role, 'hr')
     const person = created.contacts.find(c => c.empNo === 'HRP001')
     await call('payroll/insurance')
@@ -1486,12 +1486,12 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     await call('contacts', {
       revision: dir2.revision, name: '设置权限测试', empNo: 'SET001',
       active: true, email: 'set001@example.org', department: dept,
-      initialPassword: 'settings-permission-password',
+      initialPassword: 'settings-pe1234',
     })
     const original = await call('attendance/penalty-rules')
     assert.ok(Array.isArray(original.items) && original.items.length)
     cookie = ''
-    await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
+    await call('auth/login', { username: 'SET001', password: 'settings-pe1234' })
     assert.equal((await call('auth/state')).role, 'employee')
     await call('attendance/penalty-rules', undefined, 403)
     await call('attendance/overtime-config', undefined, 403)
@@ -1504,7 +1504,7 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     })
     await call('departments/access', { department: dept, role: 'finance' })
     cookie = ''
-    await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
+    await call('auth/login', { username: 'SET001', password: 'settings-pe1234' })
     assert.equal((await call('auth/state')).role, 'finance')
     await call('attendance/penalty-rules', undefined, 403)
     await call('attendance/penalty-rules', { rules: original }, 403, 'POST')
@@ -1515,7 +1515,7 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     cookie = adminCookie
     await call('departments/access', { department: dept, role: 'hr' })
     cookie = ''
-    await call('auth/login', { username: 'SET001', password: 'settings-permission-password' })
+    await call('auth/login', { username: 'SET001', password: 'settings-pe1234' })
     assert.equal((await call('auth/state')).role, 'hr')
     assert.equal((await call('attendance/penalty-rules')).revision, original.revision)
     const changed = {
@@ -1542,7 +1542,7 @@ test('离职日期校验与按档案自动同步本月在岗名单，移除手�
     const created = await call('contacts', {
       revision: dir.revision, name: '离职日期测试', empNo: 'LD001',
       active: true, email: 'ld001@example.org', department: dept,
-      initialPassword: 'leave-date-password',
+      initialPassword: 'leave-date-1234',
     })
     const person = created.contacts.find(c => c.empNo === 'LD001')
     await setContactDates(person.id, { leaveDate: '2026-02-30' }, 400)
