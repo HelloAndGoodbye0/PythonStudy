@@ -40,6 +40,14 @@ export interface Batch {
   version: number
   approved: boolean
 }
+export interface AuditEntry {
+  time: string
+  /** 操作人展示名：工号 + 姓名，或角色 / IP */
+  actor: string
+  role: string
+  action: string
+  batch: string
+}
 export interface Meta {
   scheduled: string | null
   smtpReady: boolean
@@ -140,9 +148,9 @@ export const api = {
         uncertain: number
         sending: number
       }[]
-      audit: { time: string; actor: string; action: string; batch: string }[]
       backup: string
     }>('/api/history'),
+  audit: () => req<{ entries: AuditEntry[] }>('/api/audit'),
   detail: (id: string) =>
     req<{ employees: { name: string; email: string; empNo: string; total: string }[]; logs: LogEntry[] }>(
       '/api/history/' + id,

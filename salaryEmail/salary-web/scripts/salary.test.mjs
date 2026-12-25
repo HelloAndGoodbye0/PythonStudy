@@ -195,7 +195,7 @@ test('a due schedule can run once only, and editing invalidates it', async () =>
   assert.notEqual(store.batch.id, id)
   assert.equal((await call('history/' + id)).logs[0].status, 'success')
   const history=await call('history')
-  assert.ok(history.audit.length)
+  assert.ok((await call('audit')).entries.length)
   const archived=history.batches.find(b=>b.id===id)
   assert.equal(archived.sent,1)
   assert.equal(archived.failed,0)

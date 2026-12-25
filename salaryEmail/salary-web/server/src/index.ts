@@ -15,6 +15,7 @@ import { registerLeave } from './leave'
 import { registerOvertime } from './overtime'
 import { registerAttendance } from './attendance'
 import { registerDirectory } from './directory'
+import { sensitiveAction, roleNames } from './audit'
 import { batchIssue } from './payrollSource'
 import { registerPayroll } from './payroll'
 import { parseWorkbook, type ParseOptions } from './excel'
@@ -248,9 +249,15 @@ app.use(
     if (req.method !== 'GET') {
       if (active && !req.path.startsWith('/job/') && !req.path.startsWith('/auth/'))
         return res.status(409).json({ error: '发送中，暂不能修改或启动其他任务' })
-      res.on('finish', () =>
-        store.audit(res.locals.employeeId ? '员工 ' + res.locals.employeeId : req.ip || 'local', (res.locals.role||'guest')+' '+req.method + ' ' + req.path + ' ' + res.statusCode),
-      )
+      // 必须在请求进入时取路由：响应结束时 req.path 已恢复成带 /api 的完整路径
+      const label = sensitiveAction(req.method, req.path)
+      const before = store.auditSequence()
+      res.on('finish', () => {
+        if (!label || before !== store.auditSequence()) return
+        const actor = res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local'
+        const failed = res.statusCode >= 400 ? ' · 失败（' + res.statusCode + '）' : ''
+        store.audit(actor, label + failed)
+      })
     }
     next()
   },
@@ -603,16 +610,29 @@ app.post('/api/reconcile', (req, res) => {
   store.reconcileDelivery(l.batchId, l.id, status, actor)
   res.json({ ok: true })
 })
-app.get('/api/history', (_req, res) =>
-  {
-    const people = new Map(store.contacts.map(c=>[c.id, c.empNo + ' ' + c.name]))
-    const audit = store.audits().map(entry=>{
-      const id = String(entry.actor).replace(/^员工 /,'')
-      return people.has(id) ? {...entry,actor:people.get(id)+' · '+id} : entry
-    })
-    res.json({ batches:store.history(), audit, backup:store.backup() })
-  },
-)
+app.get('/api/history', (_req, res) => res.json({ batches: store.history(), backup: store.backup() }))
+
+/** 操作记录：仅管理员可查看，汇总人事 / 财务 / 管理员的敏感数据操作 */
+app.get('/api/audit', (_req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: '仅管理员可以查看操作记录' })
+  const people = new Map(store.contacts.map((c) => [c.id, c]))
+  const entries = store.audits().map((entry) => {
+    const raw = String(entry.actor)
+    const id = raw.startsWith('员工 ') ? raw.slice(3) : raw
+    const person = people.get(id)
+    const known = roleNames[raw]
+    // 旧记录把角色写在操作内容里，这里补出来，避免显示为未登录
+    const legacy = /^(admin|hr|finance|guest) [A-Z]+ \/\S+ \d{3}$/.exec(String(entry.action))?.[1]
+    let role = known ? raw : legacy ?? 'guest'
+    let actor = known ?? raw
+    if (person) {
+      actor = person.empNo + ' ' + person.name
+      role = store.employeeRole(person)
+    }
+    return { time: entry.time, actor, role, action: entry.action, batch: entry.batch }
+  })
+  res.json({ entries })
+})
 app.get('/api/history/:id', (req, res) => {
   const batch = store.archive(req.params.id)
   if (!batch) throw Error('批次不存在')

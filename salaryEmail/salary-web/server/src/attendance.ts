@@ -460,6 +460,11 @@ export function registerAttendance(
         `整月导入 ${added.length} 条打卡，替换旧打卡 ${previous} 条（含补卡和作废记录），重置核对 ${reviewed} 条`,
         req.body.remember === 'true' ? remember : undefined,
       )
+      store.audit(
+        res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || 'local',
+        '导入打卡记录 ' + key + ' · ' + added.length + ' 条（替换 ' + previous + ' 条）',
+        '',
+      )
       res.json(view(p))
     } catch (e) {
       next(e)
@@ -471,6 +476,13 @@ export function registerAttendance(
     ensure(!p.locked || ['unlock', 'penaltyRules'].includes(req.body.action), '月份已锁定，请先解锁')
     const action = change(p, req.body)
     save(req.params.key, p, action, undefined, req.body.action === 'lock')
+    const verb = req.body.action
+    if (verb === 'lock' || verb === 'unlock' || verb === 'config' || verb === 'penaltyRules')
+      store.audit(
+        res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || 'local',
+        (verb === 'lock' ? '锁定考勤 ' : verb === 'unlock' ? '解锁考勤 ' : '修改考勤规则 ') + p.month,
+        '',
+      )
     res.json(view(p))
   })
 }

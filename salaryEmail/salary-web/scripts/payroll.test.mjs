@@ -300,6 +300,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   await setPerson({accessOverride:'finance'})
   await call('auth/login',{username:contact.empNo,password:'onboarding-1234'})
   assert.equal((await call('auth/state')).role,'finance')
+  await call('audit',undefined,403)
   await call('payroll/review-setting',{enabled:false},403)
   assert.equal((await call('payroll/runs/'+generated.id)).canLock,true)
   await call(lockPath,revision(generated.id))
@@ -339,7 +340,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   await call(usePath,{},409)
   await call(usePath,{confirmedChanges:changedRun.emailChanges.map(c=>({...c,after:'other@example.org'}))},409)
   await call(usePath,{confirmedChanges:changedRun.emailChanges})
-  const audit = (await call('history')).audit
+  const audit = (await call('audit')).entries
   assert.ok(audit.some(a=>a.action.includes('邮箱变更') && a.action.includes('P001')))
   assert.ok(audit.some(a=>a.action.includes('权限') && a.action.includes('finance')))
   assert.ok(audit.some(a=>a.action.includes('复核锁定') && a.actor.includes('P001')))
@@ -455,7 +456,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   await deleteRun(following, 200)
   assert.equal((await call('payroll/runs/' + newer.id)).status, 'locked')
   assert.equal((await call('payroll/runs/' + generated.id)).status, 'locked')
-  assert.ok((await call('history')).audit.some(entry => entry.action.includes(latestDraft.id)))
+  assert.ok((await call('audit')).entries.some(entry => entry.action.includes(latestDraft.id)))
   await call(path + '/use', {}, 400)
   await call('schedule/run', { revision: approved.revision }, 400)
   await call('send', { revision: approved.revision, ids: [employees[0].id], force: true }, 400)

@@ -159,6 +159,11 @@ export function registerDirectory(app: Express) {
       store.setDepartments(previous ? names.flatMap(n => n !== previous ? [n] : remove ? [] : [name]) : [...names, name])
       for (const member of members) member.department = name
     }, false, previous ? () => store.renameDepartmentSettings(previous, remove ? undefined : name) : undefined)
+    store.audit(
+      res.locals.employeeId || res.locals.role,
+      remove ? '删除部门 ' + previous : previous ? '重命名部门 ' + previous + ' → ' + name : '新增部门 ' + name,
+      '',
+    )
     res.json(snapshot(res.locals.role === 'admin'))
   })
 

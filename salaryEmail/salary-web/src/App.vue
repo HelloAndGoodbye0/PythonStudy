@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import Icon from './components/Icon.vue'
 import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
+import AuditPanel from './components/AuditPanel.vue'
 import { formatBeijingTime } from '../shared/beijingTime'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary } from '../shared/types'
@@ -136,7 +137,7 @@ const problem=ref('')
 
 const batch = ref<Batch | null>(null)
 const bcc = ref('')
-type Tab = 'leave' | 'myattendance' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings' | 'config'
+type Tab = 'leave' | 'myattendance' | 'home' | 'attendance' | 'payroll' | 'history' | 'send' | 'contacts' | 'settings' | 'config' | 'audit'
 
 const booted = ref(false)
 const needPassword = ref(false)
@@ -167,8 +168,10 @@ const sections = [
   {id:'payroll',title:'薪资核算',icon:'wallet'},
   {id:'send',title:'工资条',icon:'send'},
   {id:'config',title:'规则设置',icon:'settings'},
+  {id:'audit',title:'操作记录',icon:'logs'},
 ] as const
 const visibleSections = computed(() => sections.filter(x => {
+  if (x.id === 'audit') return role.value === 'admin'
   if (role.value === 'admin') return x.id !== 'myattendance'
   if (role.value === 'employee') return ['home', 'myattendance', 'leave'].includes(x.id)
   if (role.value === 'hr') return ['home', 'contacts', 'attendance', 'myattendance', 'leave', 'config'].includes(x.id)
@@ -188,7 +191,7 @@ function switchSettingsPage(page: SettingsPage) {
   settingsPage.value = page
 }
 const currentSection = computed(() => tab.value === 'config' ? 'config'
-  : ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave'].includes(tab.value) ? tab.value : 'send')
+  : ['home', 'contacts', 'attendance', 'myattendance', 'payroll', 'leave', 'audit'].includes(tab.value) ? tab.value : 'send')
 const payrollCalcPages = [
   {id:'generate',title:'月度工资核算',icon:'wallet'},
   {id:'insurance',title:'社保与自定义扣款',icon:'settings'},
@@ -196,7 +199,7 @@ const payrollCalcPages = [
 ] as const
 const payrollPages = [
   {id:'send',title:'发送工资条'},
-  {id:'history',title:'批次与审计'},
+  {id:'history',title:'批次记录'},
   {id:'settings',title:'邮件设置'}
 ] as const
 
@@ -222,6 +225,7 @@ function navigate(id:Tab){
   const blocked =
     (role.value === 'employee' && !['home', 'myattendance', 'leave'].includes(id)) ||
     (role.value === 'admin' && id === 'myattendance') ||
+    (role.value !== 'admin' && id === 'audit') ||
     (role.value === 'hr' && ['payroll', 'send', 'history', 'settings'].includes(id)) ||
     (role.value === 'finance' && ['settings', 'config'].includes(id))
   if(blocked){notify('请联系管理员处理','err');return}
@@ -511,7 +515,7 @@ async function doLogout() {
           <p v-else-if="missing.length">可以逐人补邮箱，也可以到员工管理中新增或编辑员工。工号或姓名冲突时，请到员工管理修正员工资料。</p>
           <p v-else-if="checkErrors.length">查看下方红色提示，修改员工资料，或回到薪资核算调整档案后重新生成工资条。即使只发给部分员工，也需要整张工资条通过检查。</p>
           <p v-else-if="needsReview">请对照发件箱或服务器记录，在下方标记结果。无法确认时，请勿重复发送。</p>
-          <p v-else-if="allSent">可前往「批次与审计」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
+          <p v-else-if="allSent">可前往「批次记录」查看记录，或重新选择工资条开始下一期。服务器接受不代表已经送达。</p>
         </div>
         <button class="btn primary" v-if="dirty" :disabled="preparing" @click="prepare()">保存并检查</button>
         <button class="btn primary" v-else-if="missing.length" @click="bindId=missing[0].id">为 {{missing[0].name}} 补邮箱</button>
@@ -530,7 +534,7 @@ async function doLogout() {
           {{ e.name }} · {{ e.email }} 提交结果未知
           <button class="btn sm" @click="reconcile(e.id, 'success')">已核实提交</button>
           <button class="btn sm" @click="reconcile(e.id, 'failed')">已核实未提交</button>
-          <button class="text-btn" @click="navigate('history')">前往批次与审计</button>
+          <button class="text-btn" @click="navigate('history')">前往批次记录</button>
         </div>
       </section>
       </template>
@@ -592,6 +596,7 @@ async function doLogout() {
     <LeavePanel v-else-if="tab==='leave'" :key="leaveKind" :kind="leaveKind" :role="role" :employee-id="employeeId"
       :initial-page="leavePage" @open-attendance="openAttendanceMonth" />
     <HistoryPanel v-else-if="tab === 'history'" @error="notify($event, 'err')" />
+    <AuditPanel v-else-if="tab === 'audit'" @error="notify($event, 'err')" />
     <AttendancePanel :guided="guided" :can-pay="role!=='hr'" @month="workMonth=$event" @payroll="followTask('payroll')" :initial-month="workMonth" :readonly="role==='finance'" :role="role" v-else-if="tab === 'attendance'" />
     <PayrollPanel @month="workMonth=$event" :initial-month="workMonth" :initial-run-id="payrollTarget" :page="payrollPage" @update:page="payrollPage=$event" v-else-if="tab === 'payroll'" @loaded="openLoadedPayroll" @attendance="followTask('attendance')" />
     <template v-else-if="tab === 'contacts'">

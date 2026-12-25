@@ -187,6 +187,8 @@ if (sql.prepare('PRAGMA table_info(runs)').all().some(column => column.name === 
   `))
 }
 let editing = false
+/** 审计写入计数，用于判断一次请求是否已写入明细日志 */
+let auditWrites = 0
 function persist(afterWrite?: () => void) {
   if (editing) return
   transaction(() => {
@@ -463,10 +465,15 @@ export const store = {
       .all()
   },
   audit(actor: string, action: string, batch = db.batch?.id || '') {
+    auditWrites++
     sql.prepare('INSERT INTO audit VALUES(?,?,?,?)').run(new Date().toISOString(), actor, action, batch)
   },
-  audits() {
-    return sql.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500').all()
+  /** 审计写入次数：请求处理中已有明细日志时，兜底日志据此跳过 */
+  auditSequence() {
+    return auditWrites
+  },
+  audits(limit = 1000) {
+    return sql.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT ?').all(limit)
   },
   backup,
   claim(due: string, batchId = db.batch?.id || '') {

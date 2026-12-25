@@ -12,7 +12,6 @@ type Detail = Awaited<ReturnType<typeof api.detail>>
 const history = ref<History>()
 const detail = ref<Detail>()
 const selected = ref('')
-const tab = ref<'batches' | 'audit'>('batches')
 const attempts = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -22,9 +21,6 @@ const stage = ref('')
 const keyword = ref('')
 const person = ref('')
 const result = ref('')
-const auditSearch = ref('')
-const related = ref('')
-const auditDate = ref('')
 const page = ref(1)
 const batchPage = ref(1)
 const mailId = ref('')
@@ -94,61 +90,9 @@ function amount(text: string) {
   const value = text.replace(/[,\s¥￥]/g, '')
   return value && Number.isFinite(Number(value)) ? money.format(Number(value)) : text || '—'
 }
-const operations: Record<string, string> = {
-  'POST /auth/login': '登录请求',
-  'POST /auth/logout': '退出登录',
-  'PUT /settings': '保存邮件设置',
-  'POST /settings/test': '发送测试邮件',
-  'POST /import': '导入工资表',
-  'DELETE /employees': '移除当前工资表',
-  'DELETE /contacts': '删除员工档案',
-  'POST /contacts': '维护员工资料',
-  'POST /departments': '维护部门',
-  'POST /contacts/import': '导入通讯录',
-  'POST /employees/bind': '修改收件邮箱',
-  'POST /employees/resolve': '重新匹配邮箱',
-  'POST /simulate':'模拟发送',
-    'POST /test-slip':'测试单人工资条',
-    'POST /send': '提交发送任务',
-  'POST /batch': '保存或确认工资批次',
-  'POST /reconcile': '核对发送结果',
-  'PUT /schedule': '修改预约',
-  'POST /schedule/run': '立即执行预约',
-}
-function describe(raw: string) {
-  const match = raw.match(/^([A-Z]+ \/\S+) (\d{3})$/)
-  if (!match)
-    return raw.replace(
-      /^人工核对 (\S+) (success|failed)$/,
-      (_, id, s) => '人工核对 ' + code(id) + (s === 'success' ? ' · 已提交' : ' · 未提交'),
-    )
-  const action = operations[match[1]] || (match[1].endsWith('/cancel') ? '中止发送' : match[1])
-  return action + (Number(match[2]) >= 400 ? ' · 请求失败 (' + match[2] + ')' : '')
-}
-const audits = computed(() =>
-  (history.value?.audit ?? [])
-    .map((a) => {
-      const b = lookup.value.get(a.batch)
-      const title = b ? period(b) : ''
-      const label = describe(a.action)
-      return { ...a, title, label }
-    })
-    .filter(
-      (a) =>
-        (!related.value || a.batch === related.value) &&
-        (!auditDate.value || new Date(a.time).toLocaleDateString('sv-SE') === auditDate.value) &&
-        matches(auditSearch.value, [a.actor, a.action, a.label, a.title, a.batch].join(' ')),
-    ),
-)
-const listMode = computed(() => tab.value === 'batches' && !selected.value)
+const listMode = computed(() => !selected.value)
 const total = computed(() =>
-  tab.value === 'audit'
-    ? audits.value.length
-    : listMode.value
-      ? batches.value.length
-      : attempts.value
-        ? logs.value.length
-        : employees.value.length,
+  listMode.value ? batches.value.length : attempts.value ? logs.value.length : employees.value.length,
 )
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size)))
 const number = computed({
@@ -161,7 +105,7 @@ const number = computed({
 function slice<T>(items: T[]) {
   return items.slice((number.value - 1) * size, number.value * size)
 }
-watch([number, month, kind, stage, keyword, person, result, attempts, related, auditSearch, auditDate], () => {
+watch([number, month, kind, stage, keyword, person, result, attempts], () => {
   tableArea.value?.scrollTo(0, 0)
 })
 function filterPeople(status: string) {
@@ -174,7 +118,7 @@ function showAttempts() {
   result.value = ''
 }
 watch([month, kind, stage, keyword], () => (batchPage.value = 1))
-watch([person, result, attempts, related, auditSearch, auditDate, tab], () => (page.value = 1))
+watch([person, result, attempts], () => (page.value = 1))
 watch(pages, (n) => {
   if (number.value > n) number.value = n
 })
@@ -200,7 +144,6 @@ async function load(id = selected.value) {
 function view(id = '') {
   reconcileNotice.value = ''
   selected.value = id
-  tab.value = 'batches'
   page.value = 1
   person.value = result.value = ''
   attempts.value = false
@@ -227,25 +170,13 @@ async function reconcile(log: LogEntry, status: 'success' | 'failed') {
     reconciling.value = ''
   }
 }
-function audit(id = '') {
-  related.value = id
-  selected.value = ''
-  auditSearch.value = auditDate.value = ''
-  tab.value = 'audit'
-  window.scrollTo(0, 0)
-}
 onMounted(() => load())
 </script>
 
 <template>
   <section class="card archive">
     <div class="bar">
-      <div class="switch">
-        <button :class="{ chosen: tab === 'batches' }" @click="view()">
-          <Icon name="history" />工资历史
-        </button>
-        <button :class="{ chosen: tab === 'audit' }" @click="audit()"><Icon name="logs" />操作记录</button>
-      </div>
+      <h3 class="title"><Icon name="history" />工资历史</h3>
       <button class="btn sm" :disabled="busy" @click="load()">
         <Icon name="refresh" :size="15" />{{ busy ? '加载中…' : '刷新' }}
       </button>
@@ -336,57 +267,9 @@ onMounted(() => load())
           }}
         </div>
       </template>
-      <template v-else-if="tab === 'audit'">
-        <div class="toolbar">
-          <label class="search"
-            ><Icon name="search" :size="16" /><input
-              v-model="auditSearch"
-              type="text"
-              placeholder="搜索操作、来源或批次"
-          /></label>
-          <input type="date" aria-label="操作日期" v-model="auditDate" />
-          <select v-model="related" aria-label="关联批次">
-            <option value="">全部批次</option>
-            <option v-for="b in all" :key="b.id" :value="b.id">{{ period(b) }} · {{ code(b.id) }}</option>
-          </select>
-          <button class="text-btn" @click="audit()">重置筛选</button>
-        </div>
-        <p class="note">显示最近 500 条操作。来源为请求地址或定时任务。点击操作名称可查看原始记录。</p>
-        <div v-if="audits.length" class="table-wrap" ref="tableArea">
-          <table class="grid">
-            <thead>
-              <tr>
-                <th>操作时间</th>
-                <th>操作内容</th>
-                <th>来源</th>
-                <th>关联批次</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(a, i) in slice(audits)" :key="number + '-' + i + '-' + a.time">
-                <td>{{ date(a.time) }}</td>
-                <td class="wrap">
-                  <details>
-                    <summary>{{ a.label }}</summary>
-                    <code>{{ a.action }}</code>
-                  </details>
-                </td>
-                <td>{{ a.actor === 'scheduler' ? '定时任务' : a.actor }}</td>
-                <td>
-                  <button v-if="a.title" class="text-btn" @click="view(a.batch)">
-                    {{ a.title }} · {{ code(a.batch) }}</button
-                  ><span v-else>{{ code(a.batch) }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-else class="empty">未找到操作记录</div>
-      </template>
       <template v-else-if="current && detail">
         <div class="bar">
           <button class="text-btn" @click="view()">← 返回工资历史</button>
-          <button class="text-btn" @click="audit(current.id)">查看本批次操作记录 →</button>
         </div>
         <div class="overview">
           <h3>{{ period(current) }}</h3>
@@ -521,6 +404,13 @@ onMounted(() => load())
 .bar {
   justify-content: space-between;
   margin-bottom: 20px;
+}
+.bar .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
 }
 .switch {
   background: #eff4f6;
