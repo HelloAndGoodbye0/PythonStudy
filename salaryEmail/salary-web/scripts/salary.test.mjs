@@ -105,7 +105,8 @@ test('conflicting employee number, inactive contact and duplicate address block 
   const initial=await call('contacts')
   const dir=await call('departments',{revision:initial.revision,name:'技术部'})
   const person={name:'甲',empNo:'002',department:'技术部',email:'b@example.org',active:true,phone:'10000000001'}
-  const added=await call('contacts',{...person,revision:dir.revision,initialPassword:'onboarding-test-pass'})
+  await call('contacts',{...person,revision:dir.revision,initialPassword:'Test123'},400)
+  const added=await call('contacts',{...person,revision:dir.revision,initialPassword:'Test1234'})
   await upload(pay)
   assert.equal(store.employees[0].empNo, '001')
   await call('batch', { ...(await current()), approve: true }, 400)
@@ -989,17 +990,17 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   assert.equal(profile.employeeId, employee.id)
   assert.equal(profile.employeeName, employee.name)
   const oldSession = cookie
-  await call('auth/password', { currentPassword:'incorrect-password', newPassword:'employee-new-password' }, 400)
-  await call('auth/password', { currentPassword:'employee-example-password', newPassword:'short' }, 400)
+  await call('auth/password', { currentPassword:'incorrect-password', newPassword:'Pass1234' }, 400)
+  await call('auth/password', { currentPassword:'employee-example-password', newPassword:'Pass123' }, 400)
   await call('auth/password', {
-    employeeId: reviewer.id, currentPassword:'employee-example-password', newPassword:'employee-new-password',
+    employeeId: reviewer.id, currentPassword:'employee-example-password', newPassword:'Pass1234',
   })
   assert.notEqual(cookie, oldSession)
   assert.equal((await call('auth/state')).employeeId, employee.id)
   cookie = oldSession
-  await call('auth/password', { currentPassword:'employee-new-password', newPassword:'another-new-password' }, 401)
+  await call('auth/password', { currentPassword:'Pass1234', newPassword:'another-new-password' }, 401)
   assert.equal((await call('auth/login', { username:employee.empNo, password:'employee-example-password' })).ok,false)
-  assert.equal((await call('auth/login', { username:employee.empNo, password:'employee-new-password' })).ok,true)
+  assert.equal((await call('auth/login', { username:employee.empNo, password:'Pass1234' })).ok,true)
   await signIn(reviewer)
   cookie = adminCookie
   await call('auth/password', { currentPassword:'test-secret', newPassword:'another-new-password' },403)

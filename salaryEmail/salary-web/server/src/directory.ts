@@ -1,3 +1,4 @@
+import { passwordHint, validEmployeePassword } from '../../shared/employeePassword'
 import type { Express, Response } from 'express'
 import type { ContactInput, Directory } from '../../shared/types'
 import { store } from './store'
@@ -72,8 +73,8 @@ export function registerDirectory(app: Express) {
       throw Error('登录账号已被使用')
     const password = typeof req.body?.password === 'string' ? req.body.password : ''
     const current = store.leaveAccount(employee.id)
-    if ((!current || password) && (password.length < 10 || password.length > 128))
-      throw Error('密码须为 10 到 128 个字符')
+    if ((!current || password) && !validEmployeePassword(password))
+      throw Error('密码须为 ' + passwordHint)
     store.saveLeaveAccount(employee.id, password ? employeeVerifier(password) : current, useEmpNo ? undefined : username)
     res.json({ ok: true })
   })
@@ -182,7 +183,7 @@ export function registerDirectory(app: Express) {
     const switchToEmployeeNumber = input.active && useEmployeeNumber && old && !!store.leaveLoginName(old.id)
     if (initialPassword) {
       if (old && (!authEnabled() || !input.active)) throw Error('请先启用系统登录并将员工设为在职')
-      if (initialPassword.length < 10 || initialPassword.length > 128) throw Error('登录密码须为 10 到 128 个字符')
+      if (!validEmployeePassword(initialPassword)) throw Error('登录密码须为 ' + passwordHint)
     }
     if ((initialPassword || switchToEmployeeNumber) && isManagementUsername(input.empNo) &&
       (!existingVerifier || old?.empNo.toLowerCase() !== 'admin'))

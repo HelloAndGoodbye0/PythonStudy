@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { minPasswordLength, maxPasswordLength, passwordHint } from '../../shared/employeePassword'
 import { nextTick, onMounted, ref } from 'vue'
 import { api } from '../api'
 
@@ -43,14 +44,14 @@ function close() {
       <h2 id="change-password-title">修改登录密码</h2>
       <div class="fields">
         <label class="field">当前密码
-          <input v-model="current" type="password" autocomplete="current-password" required maxlength="128" autofocus />
+          <input v-model="current" type="password" autocomplete="current-password" required :maxlength="maxPasswordLength" autofocus />
         </label>
         <label class="field">新密码
-          <input v-model="password" type="password" autocomplete="new-password" required minlength="10" maxlength="128"
-            placeholder="10 到 128 个字符" />
+          <input v-model="password" type="password" autocomplete="new-password" required :minlength="minPasswordLength" :maxlength="maxPasswordLength"
+            :placeholder="passwordHint" />
         </label>
         <label class="field">确认新密码
-          <input id="confirm-password" v-model="confirmation" type="password" autocomplete="new-password" required minlength="10" maxlength="128" />
+          <input id="confirm-password" v-model="confirmation" type="password" autocomplete="new-password" required :minlength="minPasswordLength" :maxlength="maxPasswordLength" />
         </label>
       </div>
       <p v-if="error" class="alerts" role="alert">{{error}}</p>

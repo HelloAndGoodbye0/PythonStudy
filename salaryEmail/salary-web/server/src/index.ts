@@ -1,3 +1,4 @@
+import { passwordHint, validEmployeePassword } from '../../shared/employeePassword'
 import { APP_ENV, loadedEnvFiles } from './env' // 必须第一个导入：先加载 .env / .env.{环境} / .env.local
 
 import crypto from 'node:crypto'
@@ -280,8 +281,8 @@ app.post('/api/auth/password', (req, res) => {
   const { currentPassword, newPassword } = req.body ?? {}
   if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128)
     return res.status(400).json({ error: '请输入有效的当前密码' })
-  if (typeof newPassword !== 'string' || newPassword.length < 10 || newPassword.length > 128)
-    return res.status(400).json({ error: '新密码须为 10 到 128 个字符' })
+  if (!validEmployeePassword(newPassword))
+    return res.status(400).json({ error: '新密码须为 ' + passwordHint })
   if (newPassword === currentPassword)
     return res.status(400).json({ error: '新密码需与当前密码不同' })
   if (!checkPassword(req, () => changeEmployeePassword(res, employeeId, currentPassword, newPassword), employeeId))

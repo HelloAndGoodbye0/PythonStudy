@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { minPasswordLength, maxPasswordLength, passwordHint, validEmployeePassword } from '../../shared/employeePassword'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import type { Contact, Directory } from '../../shared/types'
 import { req } from '../api'
@@ -50,8 +51,7 @@ const errors = computed(()=>{
   else if(other.some(c=>c.empNo.toLowerCase()===p.empNo.toLowerCase())) result.empNo='工号已存在，请核对'
   if (!original || (props.canManageLogin && p.active && loginPassword.value)) {
     if (!loginPassword.value) result.initialPassword = '请设置员工的登录密码'
-    else if (loginPassword.value.length < 10 || loginPassword.value.length > 128)
-      result.initialPassword = '登录密码须为 10 到 128 个字符'
+    else if (!validEmployeePassword(loginPassword.value)) result.initialPassword = '登录密码须为 ' + passwordHint
     else if (p.empNo.toLowerCase() === 'admin' && (!login.value?.enabled || original?.empNo.toLowerCase() !== 'admin')) result.empNo = 'admin 是管理员账号，请使用其他工号开通登录'
   }
   if(!p.name) result.name='请填写员工姓名'
@@ -154,9 +154,9 @@ onBeforeUnmount(()=>modal.value?.close())
           当前使用 {{login.signInAlias || login.username}}，保存修改后改用工号登录。
         </p>
         <label v-if="!original || person.active"><span>{{!original?'登录密码':login?.enabled?'新密码（选填）':'登录密码（选填）'}} <i v-if="!original">*</i></span>
-          <input name="initialPassword" v-model="loginPassword" type="password" minlength="10" maxlength="128"
+          <input name="initialPassword" v-model="loginPassword" type="password" :minlength="minPasswordLength" :maxlength="maxPasswordLength"
             autocomplete="new-password" :required="!original"
-            :placeholder="!original?'至少 10 个字符':login?.enabled?'留空沿用原密码':'至少 10 个字符，留空暂不开通'"
+            :placeholder="!original?passwordHint:login?.enabled?'留空沿用原密码':passwordHint+'，留空暂不开通'"
             :aria-invalid="!!issue('initialPassword')" />
           <small v-if="issue('initialPassword')">{{errors.initialPassword}}</small>
         </label>
