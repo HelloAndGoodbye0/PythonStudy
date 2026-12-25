@@ -21,6 +21,26 @@ const status = ref('')
 const draft = ref<Contact>()
 /** 新增员工默认填充当天（北京时间），与后端自动记录的入职日期一致 */
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+/** 按现有工号的前缀 + 递增规则给新员工一个建议工号，找不到规律时留空 */
+function suggestEmpNo(contacts: Contact[]) {
+  const groups = new Map<string, { value: number; width: number }[]>()
+  for (const c of contacts) {
+    const matched = /^(.*?)(\d+)$/.exec(c.empNo.trim())
+    if (!matched) continue
+    const item = { value: Number(matched[2]), width: matched[2].length }
+    groups.set(matched[1], [...(groups.get(matched[1]) ?? []), item])
+  }
+  const ranked = [...groups.entries()].sort(
+    (a, b) => b[1].length - a[1].length || Math.max(...b[1].map(x => x.value)) - Math.max(...a[1].map(x => x.value)),
+  )
+  if (!ranked.length) return ''
+  const [prefix, items] = ranked[0]
+  const width = Math.max(...items.map(x => x.width))
+  let next = Math.max(...items.map(x => x.value)) + 1
+  const taken = new Set(contacts.map(c => c.empNo.trim().toLowerCase()))
+  while (taken.has((prefix + String(next).padStart(width, '0')).toLowerCase())) next++
+  return prefix + String(next).padStart(width, '0')
+}
 const managing = ref(false)
 const previous = ref<string>()
 const name = ref('')
@@ -146,7 +166,7 @@ function edit(c?:Contact) {
   error.value=message.value=''
   draft.value=c ? {...c,phone:c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码'] ?? '',
     position:c.position ?? c.extra?.['岗位'] ?? ''} :
-    {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true,hireDate:today(),leaveDate:''}
+    {id:'',empNo:suggestEmpNo(data.value.contacts),name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true,hireDate:today(),leaveDate:''}
 }
 function save(continuePay=false, initialPassword?:string) {
   const person = draft.value
