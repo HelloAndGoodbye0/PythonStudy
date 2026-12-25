@@ -190,7 +190,7 @@ const currentSection = computed(() => tab.value === 'config' ? 'config'
 const payrollCalcPages = [
   {id:'generate',title:'月度工资核算',icon:'wallet'},
   {id:'insurance',title:'社保与自定义扣款',icon:'settings'},
-  {id:'history',title:'工资记录',icon:'history'}
+  {id:'history',title:'工资条管理',icon:'history'}
 ] as const
 const payrollPages = [
   {id:'send',title:'发送工资条'},

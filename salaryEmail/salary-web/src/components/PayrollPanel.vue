@@ -31,11 +31,11 @@ const page=computed<Page>({
   get:()=>props.onlyProfiles?'profiles':props.page||'generate',
   set:(value)=>{if(value!=='profiles')emit('update:page',value)}
 })
-const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'社保与自定义扣款',history:'工资记录'}
+const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insurance:'社保与自定义扣款',history:'工资条管理'}
 const calcHints:Record<PayrollPage,string>={
   generate:'锁定考勤后核算工资，核对并锁定工资条后即可发送',
   insurance:'公司统一扣款与个人例外，修改后需重新核算草稿',
-  history:'查看与导出历史工资条版本，可切换草稿重新核算'
+  history:'查看和导出各月工资条。草稿可删除，已锁定的版本可交给财务发送。'
 }
 const calcPage=computed<PayrollPage>(()=>page.value==='profiles'?'generate':page.value)
 const month = ref('')
@@ -315,6 +315,26 @@ async function generate(newVersion = false) {
     busy.value = false
   }
 }
+async function deleteDraft(draft: PayrollRun) {
+  if (draft.status !== 'draft' || busy.value || exporting.value) return
+  const label = `${draft.month} 第 ${draft.version} 版草稿（${draft.rows.length} 人）`
+  if (!confirm(`确定删除 ${label}？\n该版工资明细和调整记录将一并删除，无法恢复。考勤和薪资档案会保留。`)) return
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    await api.deletePayrollDraft(draft.id, draft.updatedAt)
+    runs.value = runs.value.filter(item => item.id !== draft.id)
+    if (run.value?.id === draft.id) {
+      run.value = latestRun()
+      adjustForm.value = { employeeId: '', key: '', amount: '', reason: '' }
+    }
+    message.value = '已删除 ' + label
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
 async function openRun(id: string) {
   busy.value = true
   error.value = message.value = ''
@@ -411,7 +431,7 @@ onMounted(async()=>{
     <div class="panel-head">
       <div>
         <h3>{{onlyProfiles?'薪资档案':calcTitles[calcPage]}}</h3>
-        <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:`${month} · ${calcHints[calcPage]}`}}</small>
+        <small>{{onlyProfiles?`${month||'全部月份'} · 按员工与生效月份维护薪资标准`:page==='history'?calcHints.history:`${month} · ${calcHints[calcPage]}`}}</small>
       </div>
       <span class="spacer" />
       <button class="btn sm" :disabled="busy" @click="load"><Icon name="refresh" :size="15" />刷新</button>
@@ -664,9 +684,10 @@ onMounted(async()=>{
               <td class="mini muted">V{{ r.source.version }}</td>
               <td class="mini muted">{{ new Date(r.lockedAt || r.updatedAt).toLocaleString('zh-CN') }}</td>
               <td class="actions">
-                <button class="text-btn" @click="openRun(r.id)">查看</button>
+                <button class="text-btn" :disabled="busy" @click="openRun(r.id)">查看</button>
                 <button class="text-btn" :disabled="busy||!!exporting" @click="exportExcel(r)">{{exporting===r.id?'导出中…':'导出 Excel'}}</button>
-                <span v-if="r.blocked">{{r.blocked}}</span><button v-else-if="r.status === 'locked'" class="text-btn" @click="run = r; use()">发送</button>
+                <button v-if="r.status==='draft'" class="text-btn remove" :disabled="busy || !!exporting" @click="deleteDraft(r)">删除草稿</button>
+                <span v-if="r.blocked">{{r.blocked}}</span><button v-else-if="r.status === 'locked'" class="text-btn" :disabled="busy" @click="run = r; use()">发送</button>
               </td>
             </tr>
           </tbody>

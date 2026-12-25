@@ -187,6 +187,8 @@ export const api = {
       body: JSON.stringify({ month, newVersion, excluded, draftId }),
     }),
   payrollRun: (id: string) => req<PayrollRun>('/api/payroll/runs/' + encodeURIComponent(id)),
+  deletePayrollDraft: (id: string, updatedAt: string) =>
+    req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '?updatedAt=' + encodeURIComponent(updatedAt), { method: 'DELETE' }),
   adjustPayroll: (id: string, body: { employeeId: string; key: string; amount: string; reason: string }) =>
     req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/adjust', {
       method: 'POST',

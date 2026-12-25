@@ -732,6 +732,10 @@ export const store = {
       .prepare('INSERT OR REPLACE INTO salary_runs VALUES(?,?,?,?,?)')
       .run(run.id, run.month, run.version, run.status, JSON.stringify(run))
   },
+  deletePayrollDraft(id: string, updatedAt: string) {
+    return sql.prepare("DELETE FROM salary_runs WHERE id=? AND status='draft' AND json_extract(data,'$.updatedAt')=?")
+      .run(id, updatedAt).changes === 1
+  },
 
   find(id: string) {
     return db.employees.find((e) => e.id === id)

@@ -331,6 +331,16 @@ export function registerPayroll(app: Express) {
     res.json({ ...run, blocked: sourceIssue(run) })
   })
 
+  app.delete('/api/payroll/runs/:id', (req, res) => {
+    const run = store.payrollRun(req.params.id)
+    if (!run) return res.status(404).json({ error: '该工资条已删除或不存在，请刷新列表' })
+    if (run.status !== 'draft') return res.status(409).json({ error: '已锁定的工资条不能删除' })
+    if (typeof req.query.updatedAt !== 'string' || !store.deletePayrollDraft(run.id, req.query.updatedAt))
+      return res.status(409).json({ error: '草稿已更新，请刷新并重新核对后再删除' })
+    store.audit(res.locals.employeeId || res.locals.role, `删除工资条草稿 ${run.month} V${run.version} · ${run.rows.length} 人 · ${run.id}`, '')
+    res.json({ ok: true })
+  })
+
   app.post('/api/payroll/runs/:id/adjust', (req, res) => {
     const run = store.payrollRun(req.params.id)
     ensure(run, '工资条不存在')
