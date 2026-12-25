@@ -476,13 +476,12 @@ export function registerAttendance(
     ensure(!p.locked || ['unlock', 'penaltyRules'].includes(req.body.action), '月份已锁定，请先解锁')
     const action = change(p, req.body)
     save(req.params.key, p, action, undefined, req.body.action === 'lock')
-    const verb = req.body.action
-    if (verb === 'lock' || verb === 'unlock' || verb === 'config' || verb === 'penaltyRules')
-      store.audit(
-        res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || 'local',
-        (verb === 'lock' ? '锁定考勤 ' : verb === 'unlock' ? '解锁考勤 ' : '修改考勤规则 ') + p.month,
-        '',
-      )
+    // 逐条记录具体改了什么：谁、哪一天、补卡/作废/核对/锁定等，避免只留一句笼统的“修改考勤”
+    store.audit(
+      res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || 'local',
+      action + (action.includes(req.params.key) ? '' : '（' + req.params.key + '）'),
+      '',
+    )
     res.json(view(p))
   })
 }

@@ -23,18 +23,16 @@ const currentYear = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4)
 const year = ref(currentYear)
 const years = Array.from({ length: 7 }, (_, i) => String(Number(currentYear) - 3 + i))
 const overview = ref<Overview>()
-const hireDrafts = reactive<Record<string, string>>({})
 const adjustDrafts = reactive<Record<string, number>>({})
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
 
+const savedDays = (id: string) =>
+  overview.value?.config.adjustments.find(a => a.employeeId === id && a.year === year.value)?.days ?? 0
+const dirty = (e: EmployeeQuota) => Number(adjustDrafts[e.id] ?? 0) !== savedDays(e.id)
 function loadDrafts() {
-  for (const e of overview.value?.employees ?? []) {
-    hireDrafts[e.id] = e.hireDate
-    adjustDrafts[e.id] = overview.value?.config.adjustments
-      .find(a => a.employeeId === e.id && a.year === year.value)?.days ?? 0
-  }
+  for (const e of overview.value?.employees ?? []) adjustDrafts[e.id] = savedDays(e.id)
 }
 async function load() {
   busy.value = true
@@ -45,15 +43,14 @@ async function load() {
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
-async function saveAdjustments() {
-  if (busy.value || readonly.value || !overview.value) return
+async function saveOne(e: EmployeeQuota) {
+  if (busy.value || readonly.value || !overview.value || !dirty(e)) return
   const config = overview.value.config
+  const days = Number(adjustDrafts[e.id] ?? 0)
   const adjustments = [
-    ...config.adjustments.filter(a => a.year !== year.value),
-    ...Object.entries(adjustDrafts).filter(([, days]) => Number(days) !== 0)
-      .map(([employeeId, days]) => ({ employeeId, year: year.value, days: Number(days) })),
+    ...config.adjustments.filter(a => !(a.year === year.value && a.employeeId === e.id)),
+    ...(days !== 0 ? [{ employeeId: e.id, year: year.value, days }] : []),
   ]
-  if (JSON.stringify(adjustments) === JSON.stringify(config.adjustments)) return
   busy.value = true
   error.value = message.value = ''
   try {
@@ -64,26 +61,9 @@ async function saveAdjustments() {
         tiers: config.tiers, adjustments,
       }),
     })
-    message.value = `${year.value} 年年假额度调整已保存。`
     await load()
-  } catch (e) { error.value = (e as Error).message }
-  finally { busy.value = false }
-}
-async function saveHireDates() {
-  if (busy.value || readonly.value || !overview.value) return
-  const dirty = overview.value.employees.filter(e => (hireDrafts[e.id] ?? '') !== e.hireDate)
-  if (!dirty.length) return
-  busy.value = true
-  error.value = message.value = ''
-  try {
-    for (const e of dirty) {
-      await req('/api/leave/quota/hire-date', {
-        method: 'POST', body: JSON.stringify({ employeeId: e.id, hireDate: hireDrafts[e.id] }),
-      })
-    }
-    message.value = '入职日期已更新，年假额度已重新计算。'
-    await load()
-  } catch (e) { error.value = (e as Error).message }
+    message.value = `${e.name} ${year.value} 年额度调整已保存。`
+  } catch (err) { error.value = (err as Error).message }
   finally { busy.value = false }
 }
 onMounted(load)
@@ -91,7 +71,7 @@ onMounted(load)
 
 <template>
   <div class="quota-panel">
-    <form class="card" @submit.prevent="saveAdjustments">
+    <section class="card">
       <div class="panel-head">
         <div>
           <h3>员工假期额度</h3>
@@ -101,7 +81,7 @@ onMounted(load)
           <select v-model="year" :disabled="busy" @change="load"><option v-for="y in years" :key="y" :value="y">{{ y }}</option></select>
         </label>
       </div>
-      <p class="muted mini">年假按「规则设置 → 年假额度规则」的分档与每天折算小时数（当前 {{ overview?.config.hoursPerDay ?? 8 }} 小时/天）计算；入职日期新增员工时自动记录创建当天，历史员工可在此补录。</p>
+      <p class="muted mini">年假按「规则设置 → 年假额度规则」的分档与每天折算小时数（当前 {{ overview?.config.hoursPerDay ?? 8 }} 小时/天）计算；入职日期在「员工档案」维护，可在员工管理中补录或更正历史员工。</p>
       <div class="table-wrap">
         <table class="grid overview-grid">
           <thead>
@@ -110,6 +90,7 @@ onMounted(load)
               <th>年假年度（天）</th><th>年假已用（天）</th><th>年假剩余（天）</th>
               <th>调休已折算（小时）</th><th>调休已用（小时）</th><th>调休剩余（小时）</th>
               <th>年假额度调整（天）</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -117,7 +98,7 @@ onMounted(load)
               <td>{{ e.empNo }}</td>
               <td>{{ e.name }}</td>
               <td>{{ e.department }}</td>
-              <td><input type="date" v-model="hireDrafts[e.id]" :disabled="busy||readonly" :aria-label="e.name + '入职日期'" /></td>
+              <td>{{ e.hireDate || '—' }}</td>
               <td>{{ e.days }}</td>
               <td>{{ e.usedDays }}</td>
               <td>{{ e.remainingDays }}</td>
@@ -125,17 +106,16 @@ onMounted(load)
               <td>{{ e.comp?.usedHours ?? 0 }}</td>
               <td>{{ e.comp?.remainingHours ?? 0 }}</td>
               <td><input type="number" step="0.01" v-model.number="adjustDrafts[e.id]" :disabled="busy||readonly" :aria-label="e.name + '额度调整'" /></td>
+              <td class="row-actions">
+                <button v-if="!readonly && dirty(e)" type="button" class="btn sm primary" :disabled="busy" @click="saveOne(e)" :aria-label="'保存' + e.name + '额度调整'">保存</button>
+                <span v-else class="muted mini">—</span>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div class="toolbar" v-if="!readonly">
-        <span class="muted mini">额度调整与入职日期分别保存；调整可补录旧系统已休或特批天数。</span>
-        <span class="spacer"/>
-        <button type="button" class="btn" :disabled="busy" @click="saveHireDates">保存入职日期</button>
-        <button class="btn primary" :disabled="busy">保存额度调整</button>
-      </div>
-    </form>
+      <p v-if="!readonly" class="muted mini">修改「年假额度调整」后，点该行「保存」即可生效；调整可补录旧系统已休或特批天数。</p>
+    </section>
     <p v-if="error" class="alerts" role="alert">{{ error }}</p>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
   </div>
@@ -143,9 +123,10 @@ onMounted(load)
 
 <style scoped>
 .quota-panel .card{margin-bottom:16px}
-.toolbar{margin-block:12px;gap:10px;flex-wrap:wrap;align-items:center}
 .field{margin:0;display:flex;align-items:center;gap:8px}
 .table-wrap{overflow-x:auto;margin-block:12px}
-.overview-grid{min-width:980px}
-.grid input[type=number],.grid input[type=date]{width:100%;min-width:110px}
+.overview-grid{min-width:1040px}
+.grid input[type=number]{width:100%;min-width:110px}
+.row-actions{white-space:nowrap;width:80px}
+.row-actions .btn.sm{padding:4px 10px}
 </style>

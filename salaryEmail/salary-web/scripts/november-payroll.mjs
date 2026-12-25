@@ -2,7 +2,6 @@
 // node --import tsx scripts/november-payroll.mjs [--serve]
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { randomBytes } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -13,12 +12,14 @@ import { leaveTypes } from '../shared/leave.ts'
 const month = '2026-11'
 const output = resolve('../示例数据', month + '-模拟核薪')
 const sandbox = mkdtempSync(join(tmpdir(), 'salary-nov-'))
-const password = randomBytes(8).toString('hex')
+// 演示环境默认固定端口和密码，便于重复打开；可用 PORT / WEB_PASSWORD 覆盖
+const port = process.env.PORT || '4180'
+const password = process.env.WEB_PASSWORD || 'demo-2026-11'
 const serve = process.argv.includes('--serve')
 Object.assign(process.env, {
   SALARY_DATA_DIR: sandbox,
   HOST: '127.0.0.1',
-  PORT: '0',
+  PORT: port,
   WEB_PASSWORD: password,
   SMTP_USER: '',
   SMTP_PASS: '',
@@ -32,7 +33,13 @@ const { DATA_DIR } = await import('../server/src/config.ts')
 assert.equal(DATA_DIR, sandbox)
 if (existsSync(join(sandbox, 'salary.sqlite'))) throw Error('请使用全新的模拟库')
 const { server } = await import('../server/src/index.ts')
-if (!server.listening) await once(server, 'listening')
+try {
+  if (!server.listening) await once(server, 'listening')
+} catch (e) {
+  if (e?.code === 'EADDRINUSE')
+    throw Error('端口 ' + port + ' 已被占用，请关闭上一次启动的模拟系统，或用 PORT=其他端口 重新运行')
+  throw e
+}
 const origin = 'http://127.0.0.1:' + server.address().port
 async function login(username) {
   let cookie = ''
@@ -630,7 +637,7 @@ try {
     ],
     [
       '查看方式',
-      '在 salary-web 目录执行 node --import tsx scripts/november-payroll.mjs --serve，按终端给出的地址和临时密码登录 admin。每次运行使用新的隔离库。',
+      '在 salary-web 目录双击「启动11月模拟系统.cmd」，或执行 node --import tsx scripts/november-payroll.mjs --serve。默认地址 http://127.0.0.1:4180，密码 demo-2026-11，可用 PORT / WEB_PASSWORD 覆盖。每次运行都使用新的隔离库。',
     ],
     [
       '测试说明',
@@ -926,7 +933,7 @@ try {
   }
   if (serve) {
     assert.ok(existsSync('dist/index.html'), '请先运行 npm run build')
-    console.log('仅本机访问 · 模拟数据，每次运行重新生成。演示账号：admin，临时密码：' + password)
+    console.log('仅本机访问 · 模拟数据，每次运行重新生成。演示账号：admin，密码：' + password + '（可用 WEB_PASSWORD 覆盖）')
     console.log('模拟系统：' + origin + ' （按 Ctrl+C 停止）')
     await once(server, 'close')
   }
