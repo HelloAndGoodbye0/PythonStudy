@@ -106,6 +106,7 @@ test('conflicting employee number, inactive contact and duplicate address block 
   const dir=await call('departments',{revision:initial.revision,name:'技术部'})
   const person={name:'甲',empNo:'002',department:'技术部',email:'b@example.org',active:true,phone:'10000000001'}
   await call('contacts',{...person,revision:dir.revision,initialPassword:'Test123'},400)
+  await call('contacts',{...person,revision:dir.revision,initialPassword:'a'.repeat(65)},400)
   const added=await call('contacts',{...person,revision:dir.revision,initialPassword:'Test1234'})
   await upload(pay)
   assert.equal(store.employees[0].empNo, '001')
@@ -518,7 +519,7 @@ test('employee removal requires confirmation, protects history and invalidates a
 test('attendance round trip: imported punches, anomalies and monthly lock',async()=>{
   const {default:ExcelJS}=await import('exceljs')
   const dir=await call('contacts')
-  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org',initialPassword:'onboarding-test-pass'})
+  const added=await call('contacts',{revision:dir.revision,department:'行政部',name:'考勤甲',empNo:'001',active:true,email:'check@example.org',initialPassword:'a'.repeat(64)})
   const person=added.contacts[0].id
   await setContactDates(person, { hireDate: '2020-01-01' })
   const path='attendance/2024-04'
@@ -992,6 +993,7 @@ test('员工独立登录、部门审批、半天请假及锁定后撤销', async
   const oldSession = cookie
   await call('auth/password', { currentPassword:'incorrect-password', newPassword:'Pass1234' }, 400)
   await call('auth/password', { currentPassword:'employee-example-password', newPassword:'Pass123' }, 400)
+  await call('auth/password', { currentPassword:'employee-example-password', newPassword:'a'.repeat(65) }, 400)
   await call('auth/password', {
     employeeId: reviewer.id, currentPassword:'employee-example-password', newPassword:'Pass1234',
   })
