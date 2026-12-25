@@ -436,7 +436,7 @@ async function doLogout() {
 
   <div v-else-if="booted" class="layout">
     <aside class="sidebar">
-      <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>薪勤</div>
+      <div class="brand"><img src="/favicon.svg" alt="" width="36" height="36"/>企务通</div>
       <nav aria-label="主导航">
         <template v-for="entry in visibleSections" :key="entry.id">
           <button :disabled="stage>=4" :class="{active:currentSection===entry.id}" :aria-current="currentSection===entry.id?'location':undefined" @click="navigate(entry.id)">

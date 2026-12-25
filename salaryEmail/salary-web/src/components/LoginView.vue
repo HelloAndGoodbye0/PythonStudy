@@ -27,7 +27,7 @@ async function submit() {
 <template>
   <main class="modal-mask login">
     <form class="modal" style="max-width:380px" @submit.prevent="submit">
-      <div class="brand"><img src="/favicon.svg" width="38" alt=""/>薪勤</div>
+      <div class="brand"><img src="/favicon.svg" width="38" alt=""/>企务通</div>
       <label class="field"><span>登录账号</span>
         <input v-model.trim="username" autocomplete="username" autocapitalize="none" spellcheck="false"
           placeholder="请输入登录账号" required maxlength="49" :disabled="loading"/>
