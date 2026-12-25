@@ -19,6 +19,7 @@ const roleLabels: Record<string, string> = {
   finance: '财务',
   employee: '员工',
   scheduler: '定时任务',
+  unknown: '历史角色未知',
   guest: '未登录',
 }
 /** 旧版本按原始请求记录，这里补一份可读名称，仍可展开查看原文 */
@@ -145,7 +146,11 @@ onMounted(load)
               <td>{{ time(a.time) }}</td>
               <td>
                 <b>{{ a.actor }}</b>
-                <small><span class="badge">{{ roleLabels[a.role] || a.role }}</span></small>
+                <small
+                  ><span class="badge" :class="{ unknown: a.role === 'unknown' }">{{
+                    roleLabels[a.role] || a.role
+                  }}</span></small
+                >
               </td>
               <td class="wrap">
                 <details v-if="isLegacy(a.action)">
@@ -212,6 +217,10 @@ small {
 .audit td small .badge {
   font-size: 12px;
   padding: 1px 7px;
+}
+.audit td small .badge.unknown {
+  color: var(--muted);
+  border-style: dashed;
 }
 input[type='date'] {
   border: 1px solid var(--border);

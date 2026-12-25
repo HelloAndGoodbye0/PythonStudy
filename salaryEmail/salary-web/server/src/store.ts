@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { DATA_DIR } from './config'
+import { roleNames } from './audit'
 import type {
   DepartmentRole,
   Contact,
@@ -124,7 +125,10 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, batch TEXT, period TEXT, data TEXT);
   CREATE INDEX IF NOT EXISTS delivery_period ON deliveries(period);
   CREATE INDEX IF NOT EXISTS delivery_batch ON deliveries(batch);
-  CREATE TABLE IF NOT EXISTS audit(time TEXT, actor TEXT, action TEXT, batch TEXT);
+  CREATE TABLE IF NOT EXISTS audit(
+    time TEXT, actor TEXT, action TEXT, batch TEXT,
+    role TEXT, emp_no TEXT, emp_name TEXT
+  );
   CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS runs(due TEXT NOT NULL, batch TEXT NOT NULL, result TEXT, PRIMARY KEY(batch, due));
   CREATE TABLE IF NOT EXISTS leave_pay_policies(month TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -156,6 +160,12 @@ if (!sql.prepare("PRAGMA table_info(leave_accounts)").all().some(column => colum
   sql.exec('ALTER TABLE leave_accounts ADD COLUMN login_name TEXT COLLATE NOCASE')
 }
 sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS leave_accounts_login_name ON leave_accounts(login_name)')
+// 旧库补齐审计快照列：写入时记录操作人当时的工号、姓名与角色，调岗后历史记录不再变化
+for (const column of ['role TEXT', 'emp_no TEXT', 'emp_name TEXT']) {
+  const name = column.split(' ')[0]
+  if (!sql.prepare('PRAGMA table_info(audit)').all().some((item) => item.name === name))
+    sql.exec('ALTER TABLE audit ADD COLUMN ' + column)
+}
 // 当前档案补录到历史记录，保证每位员工在历史中至少有一条当前版本
 sql.exec(`INSERT OR IGNORE INTO salary_profile_history(id, employee_id, saved_at, data)
   SELECT employee_id || ':' || COALESCE(json_extract(data, '$.updatedAt'), ''),
@@ -466,7 +476,14 @@ export const store = {
   },
   audit(actor: string, action: string, batch = db.batch?.id || '') {
     auditWrites++
-    sql.prepare('INSERT INTO audit VALUES(?,?,?,?)').run(new Date().toISOString(), actor, action, batch)
+    // 快照操作人身份：之后调岗、改名都不影响这条历史记录
+    const raw = String(actor)
+    const id = raw.startsWith('员工 ') ? raw.slice(3) : raw
+    const person = db.contacts.find((c) => c.id === id)
+    const role = person ? store.employeeRole(person) : roleNames[raw] ? raw : 'guest'
+    sql
+      .prepare('INSERT INTO audit(time,actor,action,batch,role,emp_no,emp_name) VALUES(?,?,?,?,?,?,?)')
+      .run(new Date().toISOString(), actor, action, batch, role, person?.empNo ?? '', person?.name ?? roleNames[raw] ?? raw)
   },
   /** 审计写入次数：请求处理中已有明细日志时，兜底日志据此跳过 */
   auditSequence() {

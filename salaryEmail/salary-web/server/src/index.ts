@@ -620,15 +620,14 @@ app.get('/api/audit', (_req, res) => {
     const raw = String(entry.actor)
     const id = raw.startsWith('员工 ') ? raw.slice(3) : raw
     const person = people.get(id)
-    const known = roleNames[raw]
-    // 旧记录把角色写在操作内容里，这里补出来，避免显示为未登录
+    const stored = entry.role == null ? '' : String(entry.role)
+    // 旧记录把角色写在操作内容里，这里补出来
     const legacy = /^(admin|hr|finance|guest) [A-Z]+ \/\S+ \d{3}$/.exec(String(entry.action))?.[1]
-    let role = known ? raw : legacy ?? 'guest'
-    let actor = known ?? raw
-    if (person) {
-      actor = person.empNo + ' ' + person.name
-      role = store.employeeRole(person)
-    }
+    // 优先用写入时的快照，避免调岗后历史记录的角色被改写；旧记录确实无法判断就标注未知
+    const role = stored || legacy || 'unknown'
+    const name = entry.emp_name == null ? '' : String(entry.emp_name)
+    const no = entry.emp_no == null ? '' : String(entry.emp_no)
+    const actor = name ? (no ? no + ' ' + name : name) : person ? person.empNo + ' ' + person.name : roleNames[raw] ?? raw
     return { time: entry.time, actor, role, action: entry.action, batch: entry.batch }
   })
   res.json({ entries })

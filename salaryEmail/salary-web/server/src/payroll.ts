@@ -365,19 +365,37 @@ export function registerPayroll(app: Express) {
   })
 
   app.get('/api/payroll/runs/:id/export', async (req, res, next) => {
+    const run = store.payrollRun(req.params.id)
+    const employeeId = req.query.employeeId
+    const target = run && typeof employeeId === 'string' ? run.rows.find((row) => row.employeeId === employeeId) : undefined
+    const scope = typeof employeeId === 'string' ? '个人 ' + (target ? target.empNo + ' ' + target.name : employeeId) : '整月'
+    const summary = (run ? run.month + ' V' + run.version + ' · ' : '') + scope
+    let recorded = false
+    const record = (result: string) => {
+      recorded = true
+      store.audit(actor(res), '导出工资条 ' + summary + ' · ' + result, '')
+    }
     try {
-      const run = store.payrollRun(req.params.id)
-      if (!run) return res.status(404).json({ error: '工资条不存在' })
-      if (req.query.updatedAt !== undefined && req.query.updatedAt !== run.updatedAt)
+      if (!run) {
+        record('失败（工资条不存在）')
+        return res.status(404).json({ error: '工资条不存在' })
+      }
+      if (req.query.updatedAt !== undefined && req.query.updatedAt !== run.updatedAt) {
+        record('失败（工资条已更新，需刷新）')
         return res.status(409).json({ error: '工资条已更新，请刷新后重新导出' })
-      const id = req.query.employeeId
-      const rows = id === undefined ? run.rows : run.rows.filter(row => row.employeeId === id)
-      if (!rows.length) return res.status(404).json({ error: '没有可导出的员工工资条' })
+      }
+      const rows = employeeId === undefined ? run.rows : run.rows.filter(row => row.employeeId === employeeId)
+      if (!rows.length) {
+        record('失败（没有可导出的员工工资条）')
+        return res.status(404).json({ error: '没有可导出的员工工资条' })
+      }
       const bytes = await payrollWorkbook({ ...run, blocked: sourceIssue(run) }, rows)
+      record('成功 · ' + rows.length + ' 行')
       res.set('Cache-Control', 'private, no-store')
         .attachment('payroll-' + run.month + '-V' + run.version + '-' + run.status + '.xlsx')
         .send(Buffer.from(bytes))
     } catch (error) {
+      if (!recorded) record('失败（' + (error as Error).message + '）')
       next(error)
     }
   })

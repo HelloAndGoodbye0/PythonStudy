@@ -188,6 +188,11 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(exported('实发总计'), 8000)
   await call(exportPath+'?employeeId=missing',undefined,404)
   await call(exportPath+'?updatedAt=old',undefined,409)
+  const exportAudit = async () => (await call('audit')).entries.filter(a => a.action.startsWith('导出工资条'))
+  const draftExports = await exportAudit()
+  assert.ok(draftExports.some(a => a.action.includes('整月') && a.action.includes('成功')), '整月导出应写入操作记录')
+  assert.ok(draftExports.some(a => a.action.includes('失败（没有可导出的员工工资条）')))
+  assert.ok(draftExports.some(a => a.action.includes('失败（工资条已更新')))
   assert.equal(adjusted.rows[0].net, '8000.00')
 
   const refreshed = await recalculate(generated)
@@ -312,6 +317,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.match(individual.getCell('A1').value, /已锁定/)
   assert.equal(individual.getCell('A4').value, 'P001')
   assert.equal(individual.rowCount, 4)
+  assert.ok((await exportAudit()).some(a => a.action.includes('个人 P001') && a.action.includes('成功 · 1 行')), '个人导出应写入操作记录')
   assert.equal((await call('payroll/runs/' + generated.id)).status, 'locked')
   await call(
     'payroll/runs/' + generated.id + '/adjust',
@@ -344,6 +350,9 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.ok(audit.some(a=>a.action.includes('邮箱变更') && a.action.includes('P001')))
   assert.ok(audit.some(a=>a.action.includes('权限') && a.action.includes('finance')))
   assert.ok(audit.some(a=>a.action.includes('复核锁定') && a.actor.includes('P001')))
+  const lockedAudit = audit.find(a => a.action.includes('复核锁定'))
+  assert.equal(lockedAudit.role, 'finance', '调岗后历史记录仍保留写入时的角色')
+  assert.match(lockedAudit.actor, /^P001 /, '操作人应显示工号姓名快照')
   assert.ok(!JSON.stringify(audit).includes('changed@example.org'))
   await setPerson({email:'jia@example.org'})
   assert.ok((await call('check')).issues.some(i=>i.text.includes('邮箱')))
