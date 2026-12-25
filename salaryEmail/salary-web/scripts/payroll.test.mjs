@@ -47,6 +47,13 @@ async function call(path, body, status = 200, method = body ? 'POST' : 'GET') {
   return data
 }
 
+function revision(id) {
+  return { updatedAt: store.payrollRun(id).updatedAt }
+}
+function recalculate(run, options = {}) {
+  return call('payroll/generate', { month:run.month, draftId:run.id, ...revision(run.id), ...options })
+}
+
 test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async () => {
   assert.equal((await call('auth/login', { password: 'payroll-secret' })).ok, false)
   assert.equal((await call('auth/login', { username:'hr', password: 'payroll-secret' })).ok, false)
@@ -144,10 +151,11 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal(generated.rows[0].gross, '8500.00')
   assert.equal(generated.rows[0].net, '7500.00')
   assert.equal(generated.reused, false)
-  assert.equal((await call('payroll/generate', { month: '2026-11' })).reused, true)
+  assert.equal((await recalculate(generated)).reused, true)
 
   for (const key of ['应发合计', '扣款合计', '实发总计']) {
     const rejected = await call('payroll/runs/' + generated.id + '/adjust', {
+    ...revision(generated.id),
       employeeId: contact.id,
       key,
       amount: '100',
@@ -156,6 +164,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     assert.match(rejected.error, /工资条系统字段/)
   }
   await call('payroll/runs/' + generated.id + '/adjust', {
+    ...revision(generated.id),
     employeeId: contact.id,
     key: '绩效奖金',
     amount: '500',
@@ -181,7 +190,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   await call(exportPath+'?updatedAt=old',undefined,409)
   assert.equal(adjusted.rows[0].net, '8000.00')
 
-  const refreshed = await call('payroll/generate', { month: '2026-11' })
+  const refreshed = await recalculate(generated)
   assert.equal(refreshed.reused, true)
   assert.equal(refreshed.id, generated.id)
   assert.equal(refreshed.rows[0].net, '8000.00')
@@ -217,11 +226,12 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   })
   assert.equal(history.history[1].baseCents, 500000)
 
-  const recalculated = await call('payroll/generate', { month: '2026-11' })
+  const recalculated = await recalculate(generated)
   assert.equal(recalculated.rows[0].gross, '10000.00')
   assert.equal(recalculated.rows[0].net, '9000.00')
 
   const removed = await call('payroll/runs/' + generated.id + '/adjust/remove', {
+    ...revision(generated.id),
     employeeId: contact.id,
     key: '绩效奖金',
   })
@@ -276,7 +286,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
     400,
   )
 
-  await call('payroll/runs/' + generated.id + '/lock', {})
+  await call('payroll/runs/' + generated.id + '/lock', revision(generated.id))
   const individual = await download('?employeeId=' + encodeURIComponent(contact.id))
   assert.match(individual.getCell('A1').value, /已锁定/)
   assert.equal(individual.getCell('A4').value, 'P001')
@@ -290,7 +300,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       amount: '100',
       reason: '锁定后应拒绝',
     },
-    400,
+    409,
   )
   await call(
     'payroll/runs/' + generated.id + '/adjust/remove',
@@ -298,7 +308,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
       employeeId: contact.id,
       key: '绩效奖金',
     },
-    400,
+    409,
   )
 
   const used = await call('payroll/runs/' + generated.id + '/use', {})
@@ -361,23 +371,37 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   })
   const newer = await call('payroll/generate', { month: '2026-11', newVersion: true })
   assert.equal(newer.rows[0].profile.baseCents, 600000)
-  const latestDraft = await call('payroll/generate', { month: '2026-11', newVersion: true })
+  await call('payroll/generate', { month: newer.month, newVersion: true }, 409)
+  await call('payroll/generate', { month: newer.month }, 409)
+  const latestDraft = { ...newer, id:crypto.randomUUID(), version:newer.version+1 }
+  delete latestDraft.reused
+  store.savePayrollRun(latestDraft)
   await call('payroll/runs/' + newer.id + '/adjust', {
+    ...revision(newer.id),
     employeeId: contact.id, key: '版本调整', amount: '100', reason: '验证指定草稿',
   })
-  const recalculatedDraft = await call('payroll/generate', { month: '2026-11', draftId: newer.id })
+  const stale = { updatedAt:newer.updatedAt }
+  for (const action of ['adjust','adjust/remove','lock']) {
+    await call('payroll/runs/'+newer.id+'/'+action, stale, 409)
+    await call('payroll/runs/'+newer.id+'/'+action, {}, 409)
+  }
+  await call('payroll/generate',{month:newer.month,draftId:newer.id,...stale},409)
+  const recalculatedDraft = await recalculate(newer)
   assert.equal(recalculatedDraft.id, newer.id)
   assert.equal(recalculatedDraft.rows[0].adjustments[0].key, '版本调整')
   const { reused: _, ...untouchedDraft } = latestDraft
   assert.deepEqual(await call('payroll/runs/' + latestDraft.id), { ...untouchedDraft, blocked: '' })
-  assert.match((await call('payroll/generate', { month: '2026-11', draftId: generated.id }, 400)).error, /所选草稿/)
-  await call('payroll/runs/' + newer.id + '/lock', {})
+  assert.match((await call('payroll/generate', { month: '2026-11', draftId: generated.id }, 409)).error, /锁定/)
+  await call('payroll/runs/' + newer.id + '/lock', revision(newer.id))
   const deleteRun = (row, status) => call('payroll/runs/' + row.id + '?updatedAt=' + encodeURIComponent(row.updatedAt), undefined, status, 'DELETE')
   await deleteRun(newer, 409)
   await deleteRun({ ...latestDraft, updatedAt:'stale' }, 409)
   assert.equal((await call('payroll/runs/' + latestDraft.id)).status, 'draft')
   await deleteRun(latestDraft, 200)
   await deleteRun(latestDraft, 404)
+  const following = await call('payroll/generate', {month:newer.month,newVersion:true})
+  assert.equal(following.version, latestDraft.version + 1)
+  await deleteRun(following, 200)
   assert.equal((await call('payroll/runs/' + newer.id)).status, 'locked')
   assert.equal((await call('payroll/runs/' + generated.id)).status, 'locked')
   assert.ok((await call('history')).audit.some(entry => entry.action.includes(latestDraft.id)))
@@ -644,7 +668,8 @@ test('未参与算薪名单需确认，锁定前再次核对', async () => {
     department: '技术部',
     active: true,
   })
-  await call('payroll/runs/' + run.id + '/lock', {}, 400)
+  await call('payroll/runs/' + run.id + '/lock', revision(run.id), 400)
+  await call('payroll/runs/'+run.id+'?updatedAt='+encodeURIComponent(run.updatedAt),undefined,200,'DELETE')
 })
 
 test('公司社保按月继承，个人按险种例外，旧扣款不重复，旧草稿需重算',async()=>{
@@ -656,20 +681,20 @@ test('公司社保按月继承，个人按险种例外，旧扣款不重复，�
   const [saved]=await call(endpoint,{month:'2026-10',rules})
   const contacts=(await call('contacts')).contacts
   const body={month,excluded:contacts.filter(c=>c.empNo!=='P001').map(c=>c.id)}
-  const run=await call('payroll/generate',body)
+  const run=await call('payroll/generate',{...body,newVersion:true})
   const fees=r=>Object.fromEntries(r.rows[0].profile.deductions.map(d=>[d.key,d.amountCents]))
   assert.equal(fees(run)['养老保险'],40000)
   assert.equal(run.rows[0].profile.deductions.filter(d=>d.key==='养老保险').length,1)
   assert.equal(fees(run)['失业保险'],2500)
   await call(endpoint,{month:'2026-10',rules},400)
   await call(endpoint,{month:'2026-10',revision:saved.revision,rules:[{...rules[0],rate:9},...rules.slice(1)]})
-  await call('payroll/runs/'+run.id+'/lock',{},400)
+  await call('payroll/runs/'+run.id+'/lock',revision(run.id),400)
   const employeeId=run.rows[0].employeeId
   const data={employeeId,effectiveFrom:month,base:'6000',insurance:[{key:'养老保险',base:6000},{key:'医疗保险',rate:1.5},{key:'失业保险',skip:true}]}
   await call('payroll/profiles',data)
-  const next=await call('payroll/generate',body)
+  const next=await recalculate(run,body)
   assert.deepEqual(fees(next),{'养老保险':54000,'医疗保险':7500})
-  await call('payroll/runs/'+next.id+'/lock',{})
+  await call('payroll/runs/'+next.id+'/lock',revision(next.id))
   await call(endpoint,{month,rules:[]})
   assert.deepEqual(fees(await call('payroll/runs/'+next.id)),fees(next))
 })
@@ -991,7 +1016,7 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   assert.equal(otherRun.leavePayPolicy.revision,policy.revision)
   assert.equal(otherRun.rows[0].items.find(i=>i.key==='请假扣款')?.value,'3300.00')
   const lock='payroll/runs/'+run.id+'/lock'
-  await call(lock,{})
+  await call(lock,revision(run.id))
   const changed=rules.map(rule=>rule.type==='事假'?{...rule,mode:'paid',affectsFullAttendance:false}:rule)
   await call(endpoint,{rules:changed,revision:policy.revision})
   const result=await call('payroll/runs/'+run.id)
@@ -1003,7 +1028,7 @@ test('请假计薪规则为公司统一配置，规则变化后须重新核算',
   assert.equal(changedLockedLeaveRequests(p,[request]).size,0)
   assert.deepEqual([...changedLockedLeaveRequests({...p,approvedLeaves:[]},[request])],[request.id])
   const freshPath='payroll/runs/'+fresh.id
-  await call(freshPath+'/lock',{})
+  await call(freshPath+'/lock',revision(fresh.id))
   await call(freshPath+'/use',{})
   const workspace = await call('employees')
   const employeeId = workspace.employees[0].id

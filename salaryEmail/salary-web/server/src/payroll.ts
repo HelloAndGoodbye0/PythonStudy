@@ -26,7 +26,14 @@ const monthPattern = /^20\d\d-(0[1-9]|1[0-2])$/
 function ensure(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message)
 }
-const now = () => new Date().toISOString()
+const now = (previous?: string) => new Date(Math.max(Date.now(), (Date.parse(previous || '') || 0) + 1)).toISOString()
+
+function draftConflict(run: PayrollRun | undefined, updatedAt: unknown) {
+  if (!run) return '草稿已删除，请刷新列表'
+  if (run.status !== 'draft') return '工资条已锁定，请刷新后查看'
+  if (!updatedAt || updatedAt !== run.updatedAt) return '草稿已修改，请刷新后重新核对金额'
+  return ''
+}
 
 function standardMinutes(run: { rules: { start: string; lunch: string; resume: string; end: string } }) {
   const r = run.rules
@@ -230,8 +237,14 @@ export function registerPayroll(app: Express) {
     const draftId = req.body?.draftId
     if (draftId !== undefined)
       ensure(typeof draftId === 'string' && !!draftId && !newVersion, '请指定需要重新核算的草稿')
-    const draft = existing.find(r => r.status === 'draft' && (draftId === undefined || r.id === draftId))
-    if (draftId !== undefined) ensure(draft, '所选草稿已锁定或不属于本月，请刷新后重试')
+    const pending = existing.find(r => r.status === 'draft')
+    if (pending && (newVersion || draftId === undefined))
+      return res.status(409).json({ error: '本月已有 V' + pending.version + ' 草稿，请继续核算该草稿' })
+    const draft = existing.find(r => r.id === draftId)
+    if (draftId !== undefined) {
+      const issue = draftConflict(draft, req.body.updatedAt)
+      if (issue) return res.status(409).json({ error: issue })
+    }
     if (existing.length && !draft && !newVersion) throw Error('本月已有锁定工资条，请选择生成新版本')
 
     const excluded = store.contacts.filter(
@@ -284,14 +297,14 @@ export function registerPayroll(app: Express) {
       draft.rows = rows
       draft.source = { month, version: period.version, locked: period.locked!, contentHash: period.contentHash }
       draft.standardMinutes = standard
-      draft.updatedAt = now()
+      draft.updatedAt = now(draft.updatedAt)
       store.savePayrollRun(draft)
       return res.json({ ...draft, reused: true })
     }
     const run: PayrollRun = {
       id: crypto.randomUUID(),
       month,
-      version: Math.max(0, ...existing.map((r) => r.version)) + 1,
+      version: store.nextPayrollVersion(month, existing),
       excluded: excludedNames,
       insurancePolicy,
       leavePayPolicy,
@@ -343,8 +356,8 @@ export function registerPayroll(app: Express) {
 
   app.post('/api/payroll/runs/:id/adjust', (req, res) => {
     const run = store.payrollRun(req.params.id)
-    ensure(run, '工资条不存在')
-    ensure(run.status === 'draft', '已锁定的工资条不能修改，请生成新版本')
+    const issue = draftConflict(run, req.body?.updatedAt)
+    if (issue || !run) return res.status(409).json({ error: issue })
     const employeeId = String(req.body?.employeeId ?? '').trim()
     const row = run.rows.find((r) => r.employeeId === employeeId)
     ensure(row, '员工不在本期工资条中')
@@ -369,15 +382,15 @@ export function registerPayroll(app: Express) {
     if (old >= 0) row.adjustments[old] = adjustment
     else row.adjustments.push(adjustment)
     recalculate(row, run.standardMinutes, run.penaltyRules)
-    run.updatedAt = now()
+    run.updatedAt = now(run.updatedAt)
     store.savePayrollRun(run)
     res.json({ ok: true, row })
   })
 
   app.post('/api/payroll/runs/:id/adjust/remove', (req, res) => {
     const run = store.payrollRun(req.params.id)
-    ensure(run, '工资条不存在')
-    ensure(run.status === 'draft', '已锁定的工资条不能修改，请生成新版本')
+    const issue = draftConflict(run, req.body?.updatedAt)
+    if (issue || !run) return res.status(409).json({ error: issue })
     const employeeId = String(req.body?.employeeId ?? '').trim()
     const key = String(req.body?.key ?? '').trim()
     const row = run.rows.find((r) => r.employeeId === employeeId)
@@ -397,15 +410,15 @@ export function registerPayroll(app: Express) {
     row.adjustments = row.adjustments.filter((a) => a.key !== key)
     ensure(row.adjustments.length !== before, '调整项不存在')
     recalculate(row, run.standardMinutes, run.penaltyRules)
-    run.updatedAt = now()
+    run.updatedAt = now(run.updatedAt)
     store.savePayrollRun(run)
     res.json({ ok: true, row })
   })
 
   app.post('/api/payroll/runs/:id/lock', (req, res) => {
     const run = store.payrollRun(req.params.id)
-    ensure(run, '工资条不存在')
-    ensure(run.status === 'draft', '工资条已锁定')
+    const issue = draftConflict(run, req.body?.updatedAt)
+    if (issue || !run) return res.status(409).json({ error: issue })
     const period = store.attendance(run.month)
     ensure(
       sameAttendance(run, period),
@@ -450,7 +463,7 @@ export function registerPayroll(app: Express) {
     )
     run.status = 'locked'
     run.lockedAt = now()
-    run.updatedAt = now()
+    run.updatedAt = now(run.updatedAt)
     store.savePayrollRun(run)
     res.json({ ok: true, run })
   })

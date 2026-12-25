@@ -132,6 +132,14 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
     employee_id TEXT NOT NULL, effective_from TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(employee_id, effective_from)
   );
+  CREATE TABLE IF NOT EXISTS salary_versions(
+    month TEXT PRIMARY KEY, highest INTEGER NOT NULL
+  );
+  -- 旧系统只有删除日志保留了被删草稿的版本号。
+  INSERT OR IGNORE INTO salary_versions(month,highest)
+    SELECT substr(action,9,7), MAX(CAST(substr(action,18) AS INTEGER))
+    FROM audit WHERE action GLOB '删除工资条草稿 ????-?? V[0-9]* · *'
+    GROUP BY substr(action,9,7);
   CREATE TABLE IF NOT EXISTS salary_runs(
     id TEXT PRIMARY KEY, month TEXT NOT NULL, version INTEGER NOT NULL,
     status TEXT NOT NULL, data TEXT NOT NULL
@@ -732,9 +740,19 @@ export const store = {
       .prepare('INSERT OR REPLACE INTO salary_runs VALUES(?,?,?,?,?)')
       .run(run.id, run.month, run.version, run.status, JSON.stringify(run))
   },
+  nextPayrollVersion(month: string, existing: PayrollRun[]) {
+    const row = sql.prepare("SELECT highest FROM salary_versions WHERE month=?").get(month)
+    return Math.max(Number(row?.highest ?? 0), ...existing.map(r => r.version)) + 1
+  },
   deletePayrollDraft(id: string, updatedAt: string) {
-    return sql.prepare("DELETE FROM salary_runs WHERE id=? AND status='draft' AND json_extract(data,'$.updatedAt')=?")
-      .run(id, updatedAt).changes === 1
+    return transaction(() => {
+      const deleted = sql.prepare("DELETE FROM salary_runs WHERE id=? AND status='draft' AND json_extract(data,'$.updatedAt')=? RETURNING month,version")
+        .get(id, updatedAt)
+      if (!deleted) return false
+      sql.prepare('INSERT INTO salary_versions(month,highest) VALUES(?,?) ON CONFLICT(month) DO UPDATE SET highest=MAX(highest,excluded.highest)')
+        .run(deleted.month, deleted.version)
+      return true
+    })
   },
 
   find(id: string) {

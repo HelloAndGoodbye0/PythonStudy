@@ -35,7 +35,7 @@ const calcTitles:Record<PayrollPage,string>={generate:'月度工资核算',insur
 const calcHints:Record<PayrollPage,string>={
   generate:'锁定考勤后核算工资，核对并锁定工资条后即可发送',
   insurance:'公司统一扣款与个人例外，修改后需重新核算草稿',
-  history:'查看和导出各月工资条。草稿可删除，已锁定的版本可交给财务发送。'
+  history:'查看和导出各月工资条。草稿可删除，已锁定的版本可载入待发送区。'
 }
 const calcPage=computed<PayrollPage>(()=>page.value==='profiles'?'generate':page.value)
 const month = ref('')
@@ -198,6 +198,24 @@ function changeProfileMonth(event:Event){
   if(input.value&&input.validity.valid)month.value=input.value
   else input.value=month.value
 }
+const existingDraft = computed(() => monthRuns.value.find(r => r.status === 'draft'))
+
+async function handlePayrollError(e: any) {
+  if (e.status === 409 || e.status === 404) {
+    slip.value?.close()
+    selectedId.value = ''
+    adjustForm.value = { employeeId: '', key: '', amount: '', reason: '' }
+    await load()
+    if (error.value) {
+      error.value = e.message + '。列表刷新失败，请重新加载页面'
+      return
+    }
+    error.value = e.message.replace(/，请刷新.*$/, '') + '。列表已刷新，请重新核对'
+    return
+  }
+  error.value = e.message
+}
+
 function latestRun(){
   return [...monthRuns.value].sort((a,b)=>b.version-a.version)[0]??null
 }
@@ -295,12 +313,12 @@ async function generate(newVersion = false) {
   if (busy.value || !readyToGenerate.value) return
   const target = month.value
   const excludedEmployees = excluded.value
-  const draftId = !newVersion && run.value?.month === target && run.value.status === 'draft' ? run.value.id : undefined
+  const draft = !newVersion && run.value?.month === target && run.value.status === 'draft' ? run.value : undefined
   busy.value = true
   error.value = message.value = ''
   try {
     if (excludedEmployees.length && !confirm('确认跳过以下在职员工？\n' + excludedEmployees.map(c=>c.empNo+' '+c.name).join('、'))) return
-    const next = await api.generatePayroll(target, newVersion, excludedEmployees.map(c=>c.id), draftId)
+    const next = await api.generatePayroll(target, newVersion, excludedEmployees.map(c=>c.id), draft)
     if (month.value === target && next.month === target && page.value === 'generate') {
       run.value = next
       message.value = next.reused
@@ -310,7 +328,7 @@ async function generate(newVersion = false) {
     runs.value = (await api.payrollRuns()).runs
     if (month.value !== target && page.value === 'generate') run.value = latestRun()
   } catch (e: any) {
-    if (month.value === target) error.value = e.message
+    if (month.value === target) await handlePayrollError(e)
   } finally {
     busy.value = false
   }
@@ -330,7 +348,7 @@ async function deleteDraft(draft: PayrollRun) {
     }
     message.value = '已删除 ' + label
   } catch (e: any) {
-    error.value = e.message
+    await handlePayrollError(e)
   } finally {
     busy.value = false
   }
@@ -343,7 +361,7 @@ async function openRun(id: string) {
     month.value = run.value.month
     page.value = 'generate'
   } catch (e: any) {
-    error.value = e.message
+    await handlePayrollError(e)
   } finally {
     busy.value = false
   }
@@ -357,14 +375,14 @@ async function adjust(inSlip=false) {
   try {
     const entry=inSlip?{...inlineAdjustment.value,employeeId:selectedId.value}:adjustForm.value
     if (!validAdjustmentName(entry.key)) throw Error(adjustmentNameError)
-    await api.adjustPayroll(run.value.id, entry)
+    await api.adjustPayroll(run.value.id, { ...entry, updatedAt: run.value.updatedAt })
     run.value = await api.payrollRun(run.value.id)
     runs.value=runs.value.map(r=>r.id===run.value?.id?run.value:r)
     if(inSlip)inlineAdjustment.value={key:'',amount:'',reason:''}
     else adjustForm.value = { employeeId: '', key: '', amount: '', reason: '' }
     message.value = '调整已保存，工资条已重新计算'
   } catch (e: any) {
-    error.value = e.message
+    await handlePayrollError(e)
   } finally {
     busy.value = false
   }
@@ -375,12 +393,12 @@ async function removeAdjustment(row: PayrollRow, key: string) {
   busy.value = true
   error.value = message.value = ''
   try {
-    await api.removePayrollAdjustment(run.value.id, { employeeId: row.employeeId, key })
+    await api.removePayrollAdjustment(run.value.id, { employeeId: row.employeeId, key, updatedAt: run.value.updatedAt })
     run.value = await api.payrollRun(run.value.id)
     runs.value=runs.value.map(r=>r.id===run.value?.id?run.value:r)
     message.value = '调整项已撤销，工资条已重新计算'
   } catch (e: any) {
-    error.value = e.message
+    await handlePayrollError(e)
   } finally {
     busy.value = false
   }
@@ -392,26 +410,29 @@ async function lock() {
   busy.value = true
   error.value = message.value = ''
   try {
-    await api.lockPayroll(current.id)
+    await api.lockPayroll(current.id, current.updatedAt)
     const updated = await api.payrollRun(current.id)
     if (month.value === current.month) run.value = updated
     runs.value = (await api.payrollRuns()).runs
-    message.value = '工资条已锁定，可到「工资条」使用'
+    message.value = '工资条已锁定，可载入待发送区'
   } catch (e: any) {
-    error.value = e.message
+    await handlePayrollError(e)
   } finally {
     busy.value = false
   }
 }
-async function use() {
-  const current = run.value
-  if (busy.value || current?.month !== month.value || pendingLeaveSync.value ||
-      !confirm('将本期工资条载入「工资条」？当前待发送工资条会被替换。')) return
+async function use(current: PayrollRun) {
+  if (busy.value) return
+  if (current.blocked) {
+    error.value = current.blocked
+    return
+  }
+  if (!confirm(`载入 ${current.month} 第 ${current.version} 版工资条（${current.rows.length} 人）？当前待发送工资条会被替换。载入后需核对并确认发送。`)) return
   busy.value = true
   error.value = message.value = ''
   try {
     const r = await api.usePayroll(current.id)
-    message.value = `已载入 ${r.count} 人工资条，请到「工资条」核对并发送`
+    message.value = `已载入 ${r.count} 人工资条，请到发送页核对并确认发送`
     emit('loaded',r.month)
   } catch (e: any) {
     error.value = e.message
@@ -607,7 +628,8 @@ onMounted(async()=>{
             来源出勤 V{{ attendance.period.version }} · 锁定于 {{ new Date(attendance.period.locked).toLocaleString('zh-CN') }}
           </span>
           <span class="spacer" />
-          <button v-if="run?.status==='locked'" class="btn" :disabled="busy || !readyToGenerate" @click="generate(true)">生成新版本</button>
+          <button v-if="run?.status==='locked' && existingDraft" class="btn" :disabled="busy" @click="openRun(existingDraft.id)">继续核算 V{{ existingDraft.version }}</button>
+          <button v-else-if="run?.status==='locked'" class="btn" :disabled="busy || !readyToGenerate" @click="generate(true)">生成新版本</button>
           <button v-if="!run||run.status==='draft'" class="btn" :class="{primary:!run||run.blocked}" :disabled="busy || !readyToGenerate" @click="generate(false)">
             <Icon name="wallet" :size="16" />{{run?'重新核算草稿':'根据出勤生成工资条'}}
           </button>
@@ -624,7 +646,7 @@ onMounted(async()=>{
             <div class="run-actions">
               <button class="btn" :disabled="busy||!!exporting" @click="exportExcel(run)"><Icon name="download" :size="16"/>{{exporting===run.id?'导出中…':'导出 Excel'}}</button>
               <span v-if="run.blocked && !pendingLeaveSync && !requiresLeavePay">{{run.blocked}}</span><button v-else-if="run.status === 'draft'" class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="lock">锁定工资条</button>
-              <button v-else class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="use"><Icon name="send" :size="16" />交给工资邮件发送</button>
+              <button v-else class="btn primary" :disabled="busy || !!pendingLeaveSync || requiresLeavePay" @click="use(run)"><Icon name="send" :size="16" />载入待发送</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -687,7 +709,7 @@ onMounted(async()=>{
                 <button class="text-btn" :disabled="busy" @click="openRun(r.id)">查看</button>
                 <button class="text-btn" :disabled="busy||!!exporting" @click="exportExcel(r)">{{exporting===r.id?'导出中…':'导出 Excel'}}</button>
                 <button v-if="r.status==='draft'" class="text-btn remove" :disabled="busy || !!exporting" @click="deleteDraft(r)">删除草稿</button>
-                <span v-if="r.blocked">{{r.blocked}}</span><button v-else-if="r.status === 'locked'" class="text-btn" :disabled="busy" @click="run = r; use()">发送</button>
+                <span v-if="r.blocked">{{r.blocked}}</span><button v-else-if="r.status === 'locked'" class="text-btn" :disabled="busy" @click="use(r)">载入待发送</button>
               </td>
             </tr>
           </tbody>

@@ -27,7 +27,7 @@ export async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
   } catch {
     data = null
   }
-  if (!res.ok) throw new Error(data?.error || `请求失败 (${res.status})`)
+  if (!res.ok) throw Object.assign(new Error(data?.error || `请求失败 (${res.status})`), { status: res.status })
   return data as T
 }
 
@@ -181,26 +181,26 @@ export const api = {
     }),
   payrollRuns: (month?: string) =>
     req<{ runs: PayrollRun[] }>('/api/payroll/runs' + (month ? '?month=' + encodeURIComponent(month) : '')),
-  generatePayroll: (month: string, newVersion = false, excluded: string[] = [], draftId?: string) =>
+  generatePayroll: (month: string, newVersion = false, excluded: string[] = [], draft?: PayrollRun) =>
     req<PayrollRun & { reused: boolean }>('/api/payroll/generate', {
       method: 'POST',
-      body: JSON.stringify({ month, newVersion, excluded, draftId }),
+      body: JSON.stringify({ month, newVersion, excluded, draftId: draft?.id, updatedAt: draft?.updatedAt }),
     }),
   payrollRun: (id: string) => req<PayrollRun>('/api/payroll/runs/' + encodeURIComponent(id)),
   deletePayrollDraft: (id: string, updatedAt: string) =>
     req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '?updatedAt=' + encodeURIComponent(updatedAt), { method: 'DELETE' }),
-  adjustPayroll: (id: string, body: { employeeId: string; key: string; amount: string; reason: string }) =>
+  adjustPayroll: (id: string, body: { employeeId: string; key: string; updatedAt: string; amount: string; reason: string }) =>
     req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/adjust', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  removePayrollAdjustment: (id: string, body: { employeeId: string; key: string }) =>
+  removePayrollAdjustment: (id: string, body: { employeeId: string; key: string; updatedAt: string }) =>
     req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/adjust/remove', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  lockPayroll: (id: string) =>
-    req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/lock', { method: 'POST' }),
+  lockPayroll: (id: string, updatedAt: string) =>
+    req<{ ok: boolean }>('/api/payroll/runs/' + encodeURIComponent(id) + '/lock', { method: 'POST', body: JSON.stringify({ updatedAt }) }),
   sentMail: (id: string) => req<{ mail: SentMail }>('/api/logs/' + encodeURIComponent(id) + '/mail'),
   usePayroll: (id: string) =>
     req<{ ok: boolean; month: string; version: number; count: number; revision: string }>(

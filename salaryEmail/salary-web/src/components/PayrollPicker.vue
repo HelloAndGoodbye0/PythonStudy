@@ -35,7 +35,7 @@ async function load() {
 
 async function pick(run: PayrollRun) {
   if (run.status !== 'locked' || busy.value) return
-  if (!confirm(`载入 ${run.month} 第 ${run.version} 版工资条（${run.rows.length} 人）？当前待发送工资条会被替换。`)) return
+  if (!confirm(`载入 ${run.month} 第 ${run.version} 版工资条（${run.rows.length} 人）？当前待发送工资条会被替换。载入后需核对并确认发送。`)) return
   busy.value = true
   usingId.value = run.id
   try {
@@ -90,7 +90,7 @@ onMounted(load)
               <td class="actions">
                 <span v-if="r.blocked">{{r.blocked}}</span>
                 <button v-else-if="r.status === 'locked'" class="btn primary sm" :disabled="busy" @click="pick(r)">
-                  {{ usingId === r.id ? '载入中…' : '选择并载入' }}
+                  {{ usingId === r.id ? '载入中…' : '载入待发送' }}
                 </button>
                 <button v-else class="text-btn" :disabled="busy" @click="emit('navigate', r)">去锁定</button>
               </td>
