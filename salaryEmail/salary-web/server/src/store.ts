@@ -511,7 +511,12 @@ export const store = {
         status,
         error: '人工核对 ' + new Date().toISOString() + ' ' + (log.error || ''),
       })
-      this.audit(actor, '人工核对 ' + log.id + ' ' + status, batchId)
+      this.audit(
+        actor,
+        '人工核对发送结果 ' + (log.empNo ? log.empNo + ' ' : '') + (log.name || log.email) + ' · ' +
+          (status === 'success' ? '确认已送达' : '确认未送达') + (log.period ? ' · ' + log.period : ''),
+        batchId,
+      )
     })
   },
   record,

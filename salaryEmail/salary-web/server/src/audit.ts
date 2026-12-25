@@ -36,10 +36,8 @@ const rules: Rule[] = [
   { method: ['POST'], path: /^\/payroll\/(?:insurance|leave-pay|review-setting)$/, label: '修改计薪规则' },
   { method: ['POST', 'DELETE'], path: /^\/payroll\/profiles(?:\/.*)?$/, label: '维护薪资档案' },
   { path: /^\/payroll\/runs(?:\/.*)?$/, label: '调整工资条' },
-  { method: ['POST'], path: /^\/leave\/requests\/[^/]+$/, label: '审批请假申请' },
-  { method: ['POST'], path: /^\/overtime\/requests\/[^/]+$/, label: '审批加班申请' },
-  { method: ['POST'], path: /^\/leave\/quota-config$/, label: '修改年假额度规则' },
-  { method: ['POST'], path: /^\/leave\/quota\/hire-date$/, label: '修改入职日期' },
+  { method: ['POST'], path: /^\/leave\/quota-config$/, label: '修改年假额度配置' },
+  { method: ['POST'], path: /^\/leave\/quota\/hire-date$/, label: '修改员工入职日期' },
 ]
 
 /** 把写请求映射为中文操作名；非敏感接口返回 undefined，不记录 */

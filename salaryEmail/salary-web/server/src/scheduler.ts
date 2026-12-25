@@ -34,7 +34,7 @@ export function nextRunAt(s: Schedule, from = new Date()): Date | null {
 }
 
 /** 按当前配置执行一次（定时任务到点 / 界面点「立即执行」） */
-export async function runScheduled(reason = '定时'): Promise<string> {
+export async function runScheduled(reason = '定时', actor = 'scheduler'): Promise<string> {
   const s = store.schedule
   if (!sender) throw new Error('发送器未就绪')
   if (running) throw new Error('上一次任务还在运行中')
@@ -51,7 +51,7 @@ export async function runScheduled(reason = '定时'): Promise<string> {
   function finish(result: string) {
     if (due) store.finish(due, result, batchId)
     store.setScheduleRun({ key: due, result })
-    store.audit('scheduler', result, batchId)
+    store.audit(actor, result, batchId)
     return result
   }
   running = true

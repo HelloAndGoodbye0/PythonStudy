@@ -226,7 +226,7 @@ export function registerPayroll(app: Express) {
     ensure(current?.revision === revision, '设置已更新，请刷新后重试')
     const checked = validateRules(rules)
     store.saveInsurance({ month, rules: checked, revision: crypto.randomUUID(), savedBy:actor(res) })
-    store.audit(actor(res), '公司扣款 ' + month + ' · ' + [...new Set([...(current?.rules ?? []),...checked].map(r=>r.key))].join('、'), '')
+    store.audit(actor(res), '修改公司扣款规则 ' + month + ' · ' + [...new Set([...(current?.rules ?? []),...checked].map(r=>r.key))].join('、'), '')
     res.json(store.insurancePolicies())
   })
   app.get('/api/payroll/progress', (_req,res)=>res.json(store.payrollProgress()))
@@ -434,12 +434,13 @@ export function registerPayroll(app: Express) {
     ensure(reason, '请填写调整原因')
     const adjustment: PayrollAdjustment = { employeeId, key, amountCents, reason }
     const old = row.adjustments.findIndex((a) => a.key === key)
+    const previousCents = old >= 0 ? row.adjustments[old].amountCents : undefined
     ;(run.adjustmentsLog ??= []).push({
       ...adjustment,
       name: row.name,
       actor: res.locals.employeeId ? '财务 · ' + res.locals.employeeId : res.locals.role,
       at: now(),
-      beforeCents: row.adjustments[old]?.amountCents ?? 0,
+      beforeCents: previousCents ?? 0,
     })
     if (old >= 0) row.adjustments[old] = adjustment
     else row.adjustments.push(adjustment)
@@ -447,7 +448,15 @@ export function registerPayroll(app: Express) {
     run.updatedAt = now(run.updatedAt)
     recordMaker(run,actor(res))
     store.savePayrollRun(run)
-    payrollAudit(run,actor(res),'修改调整项 ' + row.empNo + ' ' + row.name + ' ' + key + ' · 金额详见调整记录')
+    const yuan = (cents: number) =>
+      (cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    payrollAudit(
+      run,
+      actor(res),
+      '修改调整项 ' + row.empNo + ' ' + row.name + ' ' + key + ' ' + yuan(amountCents) + ' 元 · ' +
+        (previousCents === undefined ? '' : '原 ' + yuan(previousCents) + ' 元 · ') +
+        (reason.length > 50 ? reason.slice(0, 50) + '…' : reason),
+    )
     res.json({ ok: true, row })
   })
 
@@ -477,7 +486,12 @@ export function registerPayroll(app: Express) {
     run.updatedAt = now(run.updatedAt)
     recordMaker(run,actor(res))
     store.savePayrollRun(run)
-    payrollAudit(run,actor(res),'撤销调整项 ' + row.empNo + ' ' + row.name + ' ' + key)
+    payrollAudit(
+      run,
+      actor(res),
+      '撤销调整项 ' + row.empNo + ' ' + row.name + ' ' + key + ' ' +
+        (removed.amountCents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 元',
+    )
     res.json({ ok: true, row })
   })
 

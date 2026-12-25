@@ -278,7 +278,7 @@ app.post('/api/auth/login', (req, res) => {
   const pwd = String(req.body?.password ?? '')
   const username = String(req.body?.username ?? req.body?.empNo ?? '').trim()
   const ok = checkPassword(req, () => login(res, username, pwd))
-  if (!ok) store.audit(req.ip || 'local', '登录失败')
+  if (!ok) store.audit(req.ip || 'local', '登录失败 · 账号 ' + (username || '未填写'))
   res.json(ok ? { ok: true } : { ok: false, error: '账号或密码不正确' })
 })
 
@@ -518,7 +518,8 @@ app.post('/api/send', (req, res) => {
   if (!Array.isArray(ids)) throw Error('请选择人员')
   const { job } = startJob(ids, revision, force === true)
   const recipients = new Map(store.employees.map(e=>[e.id,e.empNo || e.name]))
-  store.audit(res.locals.employeeId || res.locals.role,(force===true?'强制重发':'启动发送')+' · '+ids.length+' 人 · '+ids.map((id:string)=>recipients.get(id)).join('、')+' · 任务 '+job.id)
+  const names = ids.map((id:string)=>recipients.get(id))
+  store.audit(res.locals.employeeId || res.locals.role,(force===true?'强制重发':'启动发送')+' · '+ids.length+' 人 · '+names.slice(0,8).join('、')+(names.length>8?' 等 '+names.length+' 人':'')+' · 任务 '+job.id)
   res.json({ jobId: job.id })
 })
 app.post('/api/simulate', (req, res) => {
@@ -555,7 +556,10 @@ app.post(
         html: renderHtml(slip, subject, s.footer, s.style),
         text: renderText(slip, subject, s.footer, s.style),
       })
-      store.audit(req.ip || 'local', '测试工资条 ' + emp.id + ' 至 ' + s.smtpUser)
+      store.audit(
+        res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local',
+        '发送测试工资条 ' + (emp.empNo ? emp.empNo + ' ' : '') + emp.name + '（仅发往发件邮箱 ' + s.smtpUser + '）',
+      )
       res.json({ ok: true })
     } finally {
       transport.close()
@@ -584,6 +588,7 @@ app.post('/api/batch', (req, res) => {
       throw Error('请核对月份、类型和版本')
     if(b.payrollId) throw Error('工资月份、类型和版本由锁定工资条确定，请在薪资核算生成更正版本')
     store.revise({ month, type, version })
+    store.audit(res.locals.employeeId || res.locals.role, '修改工资批次 ' + month + ' ' + type + ' V' + version)
   }
   res.json({ ok: true, revision: store.batch!.revision })
 })
@@ -668,7 +673,10 @@ app.post(
     requireApproved(req.body.revision)
     const { smtpUser, smtpPass, smtpHost } = loadSettings()
     if (!smtpUser || !smtpPass || !smtpHost) throw Error('请先在邮件设置中配置发件邮箱，再发送工资条')
-    const result = await runScheduled('手动')
+    const result = await runScheduled(
+      '手动',
+      res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local',
+    )
     res.json({ ...scheduleState(), result })
   }),
 )
@@ -753,6 +761,12 @@ app.post('/api/employees/bind', (req, res) => {
   emp.emailSource = source
   emp.valid = true
   store.setEmployees(store.employees, store.meta.source ?? '')
+  store.audit(
+    res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local',
+    '修改收件邮箱 ' + (emp.empNo ? emp.empNo + ' ' : '') + emp.name + ' → ' + mail +
+      (source === 'contact' ? ' · 取自通讯录' : ' · 手工填写'),
+    '',
+  )
   res.json({ ok: true, employee: summaries().find((e) => e.id === emp.id) })
 })
 
@@ -777,6 +791,11 @@ app.post('/api/employees/resolve', (req, res) => {
       if (replacement) Object.assign(employee, replacement)
     }
     store.setEmployees(store.employees, store.meta.source ?? '')
+    store.audit(
+      res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local',
+      '重新匹配收件邮箱 · 更新 ' + changed.length + ' 人 · 未匹配 ' + unmatched + ' 人',
+      '',
+    )
   }
   res.json({ employees: summaries(), warnings, unmatched, changedCount: changed.length, appointmentCancelled: !!due && changed.length > 0 })
 })

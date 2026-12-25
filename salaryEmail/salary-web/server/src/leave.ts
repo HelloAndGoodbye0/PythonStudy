@@ -200,7 +200,14 @@ export function registerLeave(app: Express) {
     ensure(person, '员工不存在')
     ensure(typeof hireDate === 'string' && /^20\d\d-\d\d-\d\d$/.test(hireDate) &&
       new Date(hireDate + 'T00:00:00Z').toISOString().slice(0, 10) === hireDate, '入职日期格式不正确')
+    const before = person.hireDate || '未填写'
     store.updateContact(person.id, { hireDate })
+    if (before !== hireDate)
+      store.audit(
+        res.locals.employeeId || res.locals.role,
+        '修改入职日期 ' + person.empNo + ' ' + person.name + ' · ' + before + ' → ' + hireDate,
+        '',
+      )
     res.json({ ok: true })
   })
   app.post('/api/leave/quota-config', (req, res) => {
@@ -212,6 +219,39 @@ export function registerLeave(app: Express) {
     if (JSON.stringify({ ...validated, revision: current.revision }) === JSON.stringify(current)) return res.json(current)
     const config: LeaveQuotaConfig = { ...validated, revision: randomUUID() }
     store.saveLeaveQuotaConfig(config)
+    // 额度规则和单人额度调整共用一个接口，按实际改动分别记录
+    const who = (id: string) => {
+      const person = store.contacts.find(c => c.id === id)
+      return person ? person.empNo + ' ' + person.name : id
+    }
+    const days = (n: number) => (n > 0 ? '+' + n : String(n))
+    const before = new Map(current.adjustments.map(a => [a.employeeId + '|' + a.year, a.days]))
+    const after = new Map(validated.adjustments.map(a => [a.employeeId + '|' + a.year, a.days]))
+    const changes: string[] = []
+    for (const [key, value] of after) {
+      const old = before.get(key)
+      if (old === value) continue
+      const [id, year] = key.split('|')
+      changes.push(who(id) + ' ' + year + ' 年 ' + (old === undefined ? '设置 ' + days(value) : old + ' → ' + days(value)) + ' 天')
+    }
+    for (const [key, value] of before) {
+      if (after.has(key)) continue
+      const [id, year] = key.split('|')
+      changes.push(who(id) + ' ' + year + ' 年 清除调整（原 ' + days(value) + ' 天）')
+    }
+    const detail: string[] = []
+    if (
+      validated.hoursPerDay !== current.hoursPerDay ||
+      JSON.stringify(validated.tiers) !== JSON.stringify(current.tiers)
+    )
+      detail.push(
+        '修改年假额度规则（每天折算 ' + validated.hoursPerDay + ' 小时 · ' + validated.tiers.length + ' 档）',
+      )
+    if (changes.length)
+      detail.push(
+        '年假额度调整 ' + changes.slice(0, 5).join('、') + (changes.length > 5 ? ' 等 ' + changes.length + ' 人' : ''),
+      )
+    store.audit(res.locals.employeeId || res.locals.role, detail.join('；') || '更新年假额度配置', '')
     res.json(config)
   })
   app.get('/api/leave/my-attendance', (_req, res) => {
@@ -366,6 +406,14 @@ export function registerLeave(app: Express) {
     }
     request.history.push({ at: new Date().toISOString(), actor: describeActor(res), action: label, note })
     store.saveLeaveRequest(request)
+    // 只记录审批类操作：员工本人撤回/申请撤销属于自助操作，不进入操作记录
+    if (reviewer)
+      store.audit(
+        res.locals.employeeId || res.locals.role,
+        label + ' ' + request.name + ' ' + request.type + ' ' + request.from +
+          (request.to !== request.from ? ' 至 ' + request.to : ''),
+        '',
+      )
     res.json({ ok: true })
   })
 }

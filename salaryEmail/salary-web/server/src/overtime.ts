@@ -100,6 +100,13 @@ export function registerOvertime(app: Express) {
     }
     request.history.push({ at: new Date().toISOString(), actor: describeActor(res), action: label, note })
     store.saveOvertimeRequest(request)
+    if (reviewer)
+      store.audit(
+        res.locals.employeeId || res.locals.role,
+        label + ' ' + request.name + ' ' + request.date + (request.toDate && request.toDate !== request.date ? ' 至 ' + request.toDate : '') +
+          ' · ' + request.startTime + '–' + request.endTime,
+        '',
+      )
     res.json({ ok: true })
   })
 }

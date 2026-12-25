@@ -111,7 +111,8 @@ export function registerDirectory(app: Express) {
     if (role !== 'employee' && role !== 'hr' && role !== 'finance') throw Error('请选择有效的部门权限')
     const before = store.departmentRole(department)
     store.changeContacts(() => {}, false, () => store.saveDepartmentRole(department, role))
-    store.audit('admin', '部门默认权限 ' + department + ' ' + before + ' → ' + role, '')
+    const roleName: Record<string, string> = { employee: '普通员工', hr: '人事', finance: '财务' }
+    store.audit('admin', '部门默认权限 ' + department + '：' + (roleName[before] || before) + ' → ' + (roleName[role] || role), '')
     res.json({ ok: true })
   })
   app.get('/api/contacts/:id/deletion', (req, res) => {
