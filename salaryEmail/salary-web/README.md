@@ -8,7 +8,7 @@
 
 ## 启动
 
-使用 Node.js 22.13 或更高的 22.x 版本，项目使用内置 `node:sqlite`。运行配置写在 `.env`（已 gitignore，可参考 `docker-compose.yml` 末尾注释与 `.env.development` / `.env.production`）。生产和 Docker 必须设置 `WEB_PASSWORD` 作为管理员密码，仅本机开发模式（`HOST=127.0.0.1` 且非 production）允许留空。请勿将 `.env`、数据目录或备份提交到版本库。
+使用 Node.js 22.13 或更高的 22.x 版本，项目使用内置 `node:sqlite`。运行配置写在 `.env`（已 gitignore，可参考 `.env.example` 与 `.env.production`）。生产和 Docker 必须设置 `WEB_PASSWORD` 作为管理员密码，仅本机开发模式（`HOST=127.0.0.1` 且非 production）允许留空。请勿将 `.env`、数据目录或备份提交到版本库。
 
 ```powershell
 npm ci
@@ -16,7 +16,7 @@ npm run build
 npm start
 ```
 
-开发模式使用 `npm run dev`，自动打开浏览器。`.env.development` 中开发入口端口为 8001（`WEB_PORT`），`.env` 中后端为 8080（`PORT`），实际以环境变量为准。Docker 通过 `docker compose up -d --build` 启动，也可使用 `一键Docker启动.bat`。本机和 Docker 默认均只向本机开放。Docker 使用上海时区，直接运行时采用系统时区。同一数据目录只能启动一个实例（SQLite 独占锁）。
+开发模式使用 `npm run dev`，自动打开浏览器。`.env` 中后端端口为 8080（`PORT`）、开发入口端口为 8001（`WEB_PORT`，仅 dev 的 Vite 使用），实际以环境变量为准。Docker 通过 `docker compose up -d --build` 启动，也可使用 `一键Docker启动.bat`。本机和 Docker 默认均只向本机开放。Docker 使用上海时区，直接运行时采用系统时区。同一数据目录只能启动一个实例（SQLite 独占锁）。
 
 开发与验证命令：
 
@@ -190,7 +190,7 @@ npm run gen:demo    # 在上级目录生成示例数据（见文末）
 
 ## 常见问题
 
-- **端口在哪里改**：本地 `/api` 代理目标与后端默认端口读取 `.env` 的 `PORT`（Dockerfile 兜底 3001，当前 `.env` 为 8080），Vite 开发端口读取 `WEB_PORT`（Vite 兜底 8000，当前 `.env.development` 为 8001）。Docker 的端口映射与健康检查跟随 `PORT`，本地 dev 占用同端口时可用 `WEB_PUBLISH_PORT` 单独指定宿主机端口。
+- **端口在哪里改**：本地 `/api` 代理目标与后端默认端口读取 `.env` 的 `PORT`（Dockerfile 兜底 3001，当前 `.env` 为 8080），Vite 开发端口读取 `WEB_PORT`（Vite 兜底 8000，当前 `.env` 为 8001）。Docker 的端口映射与健康检查跟随 `PORT`，本地 dev 占用同端口时可用 `WEB_PUBLISH_PORT` 单独指定宿主机端口。
 - **忘记登录密码**：修改 `.env` 中的 `WEB_PASSWORD` 后重启服务；生产与 Docker 不可留空。
 - **考勤锁定后想改数据**：到「考勤管理 → 页面顶部 → 解锁月份」，确认解锁（无需填写原因），修改后重新核对并锁定；解锁后该月暂不可算薪。
 - **发送入口看不到「查看已发内容」**：仅发送成功且保存了邮件快照的记录才有该按钮，旧记录显示「旧记录未保存快照」；入口在「批次记录 → 批次明细」的最后一列。
