@@ -125,7 +125,6 @@ onBeforeUnmount(()=>modal.value?.close())
           <label>岗位<input type="text" v-model.trim="person.position" maxlength="50" placeholder="例如 财务专员"/></label>
           <label>入职日期
             <input type="date" v-model="person.hireDate" :disabled="!original || busy" :aria-label="'入职日期'"/>
-            <small v-if="!original">新增员工时自动记录为当天</small>
           </label>
           <label>离职日期
             <input type="date" v-model="person.leaveDate" :disabled="busy" aria-label="离职日期" :aria-invalid="!!issue('leaveDate')"/>

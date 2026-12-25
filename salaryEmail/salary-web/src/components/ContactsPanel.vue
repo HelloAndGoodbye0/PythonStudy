@@ -19,6 +19,8 @@ const query = ref('')
 const department = ref('')
 const status = ref('')
 const draft = ref<Contact>()
+/** 新增员工默认填充当天（北京时间），与后端自动记录的入职日期一致 */
+const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const managing = ref(false)
 const previous = ref<string>()
 const name = ref('')
@@ -144,7 +146,7 @@ function edit(c?:Contact) {
   error.value=message.value=''
   draft.value=c ? {...c,phone:c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码'] ?? '',
     position:c.position ?? c.extra?.['岗位'] ?? ''} :
-    {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true,leaveDate:''}
+    {id:'',empNo:'',name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true,hireDate:today(),leaveDate:''}
 }
 function save(continuePay=false, initialPassword?:string) {
   const person = draft.value
