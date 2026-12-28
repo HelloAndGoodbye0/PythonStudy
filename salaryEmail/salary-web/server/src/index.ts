@@ -9,8 +9,7 @@ import cookieParser from 'cookie-parser'
 import multer from 'multer'
 import { loadSettings, saveSettings, toView, MASK } from './config'
 import { EMAIL_RE, resolveEmails, review, fingerprint, subjectOf, requireApproved } from './review'
-import { store, period, statusKey, empNoKey, type LastStatus } from './store'
-import { formatBeijingTime } from '../../shared/beijingTime'
+import { auditContext, store, period, statusKey, empNoKey, type LastStatus } from './store'
 import { registerLeave } from './leave'
 import { registerOvertime } from './overtime'
 import { registerAttendance } from './attendance'
@@ -22,7 +21,6 @@ import { parseWorkbook, type ParseOptions } from './excel'
 import { payroll } from '../../shared/payroll'
 import { mainValue, renderHtml, renderText, validateStyle } from './render'
 
-import { initScheduler, runScheduled, saveSchedule, scheduleState } from './scheduler'
 import { createTransport, normalizeError, sendMail, splitAddresses, verifyConnection } from './mailer'
 import { changeEmployeePassword, verifyPassword, authEnabled, isLoggedIn, login, logout, requireAuth } from './auth'
 import type {
@@ -110,7 +108,7 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
   const job = makeJob(ids)
   Object.assign(job, { simulation, batchId: batch.id, period: period(batch) })
   active = job
-  const completion = (async () => {
+  void (async () => {
     const transport = simulation ? null : createTransport(s)
     try {
       for (const { emp, skip } of rows) {
@@ -217,7 +215,7 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
         }
       setTimeout(() => jobs.delete(job.id), 3600000).unref()
     })
-  return { job, completion }
+  return job
 }
 
 // ------------------------------------------------------------------ 路由
@@ -251,13 +249,18 @@ app.use(
         return res.status(409).json({ error: '发送中，暂不能修改或启动其他任务' })
       // 必须在请求进入时取路由：响应结束时 req.path 已恢复成带 /api 的完整路径
       const label = sensitiveAction(req.method, req.path)
-      const before = store.auditSequence()
-      res.on('finish', () => {
-        if (!label || before !== store.auditSequence()) return
-        const actor = res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local'
-        const failed = res.statusCode >= 400 ? ' · 失败（' + res.statusCode + '）' : ''
-        store.audit(actor, label + failed)
-      })
+      if (label) {
+        const { employeeId, role } = res.locals
+        const person = employeeId && store.contacts.find(c => c.id === employeeId)
+        const context = { recorded:false, role, empNo:person?.empNo, name:person?.name }
+        res.once('finish', () => {
+          if (context.recorded) return
+          const actor = employeeId || role || req.ip || 'local'
+          const failed = res.statusCode >= 400 ? ' · 失败（' + res.statusCode + '）' : ''
+          auditContext.run(context, () => store.audit(actor, label + failed))
+        })
+        return auditContext.run(context, next)
+      }
     }
     next()
   },
@@ -455,7 +458,6 @@ app.get('/api/employees', (_req, res) =>
     employees: summaries(),
     meta: {
       ...store.meta,
-      scheduled: scheduleState().nextRun,
       batch: store.batch,
       bcc: loadSettings().bcc,
       smtpReady: Boolean(loadSettings().smtpUser && loadSettings().smtpPass && loadSettings().smtpHost),
@@ -502,21 +504,10 @@ function makeJob(ids: string[]): Job {
   return job
 }
 
-/** 定时任务用：发给当前表里所有人，返回任务结果 */
-
-async function sendAll(): Promise<JobStatus> {
-  const { job, completion } = startJob(
-    store.employees.map((e) => e.id),
-    store.batch?.revision || '',
-  )
-  await completion
-  if (job.error) throw Error(job.error)
-  return job
-}
 app.post('/api/send', (req, res) => {
   const { ids, revision, force } = req.body
   if (!Array.isArray(ids)) throw Error('请选择人员')
-  const { job } = startJob(ids, revision, force === true)
+  const job = startJob(ids, revision, force === true)
   const recipients = new Map(store.employees.map(e=>[e.id,e.empNo || e.name]))
   const names = ids.map((id:string)=>recipients.get(id))
   store.audit(res.locals.employeeId || res.locals.role,(force===true?'强制重发':'启动发送')+' · '+ids.length+' 人 · '+names.slice(0,8).join('、')+(names.length>8?' 等 '+names.length+' 人':'')+' · 任务 '+job.id)
@@ -525,7 +516,7 @@ app.post('/api/send', (req, res) => {
 app.post('/api/simulate', (req, res) => {
   const { ids, revision, force } = req.body
   if (!Array.isArray(ids)) throw Error('请选择员工')
-  const { job } = startJob(ids, revision, force === true, true)
+  const job = startJob(ids, revision, force === true, true)
   res.json({ jobId: job.id })
 })
 app.get('/api/reports', (_req, res) => res.json(store.reports()))
@@ -558,7 +549,7 @@ app.post(
       })
       store.audit(
         res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local',
-        '发送测试工资条 ' + (emp.empNo ? emp.empNo + ' ' : '') + emp.name + '（仅发往发件邮箱 ' + s.smtpUser + '）',
+        '发送测试工资条 · ' + (emp.empNo || emp.name) + ' · 至发件账号（邮箱已隐藏）',
       )
       res.json({ ok: true })
     } finally {
@@ -629,11 +620,14 @@ app.get('/api/audit', (_req, res) => {
     // 旧记录把角色写在操作内容里，这里补出来
     const legacy = /^(admin|hr|finance|guest) [A-Z]+ \/\S+ \d{3}$/.exec(String(entry.action))?.[1]
     // 优先用写入时的快照，避免调岗后历史记录的角色被改写；旧记录确实无法判断就标注未知
-    const role = stored || legacy || 'unknown'
+    const known = Object.hasOwn(roleNames, raw) ? roleNames[raw] : undefined
+    const role = stored || legacy || (known ? raw : 'unknown')
     const name = entry.emp_name == null ? '' : String(entry.emp_name)
     const no = entry.emp_no == null ? '' : String(entry.emp_no)
-    const actor = name ? (no ? no + ' ' + name : name) : person ? person.empNo + ' ' + person.name : roleNames[raw] ?? raw
-    return { time: entry.time, actor, role, action: entry.action, batch: entry.batch }
+    const actor = name ? (no ? no + ' ' + name : name) : person ? person.empNo + ' ' + person.name : known ?? raw
+    // 旧日志里可能含有完整的测试收件地址，返回前也要脱敏。
+    const action = String(entry.action).replace(/[^\s@]+@[^\s@]+/g,'[邮箱已隐藏]')
+    return { time: entry.time, actor, role, action, batch: entry.batch }
   })
   res.json({ entries })
 })
@@ -650,36 +644,6 @@ app.get('/api/history/:id', (req, res) => {
     logs: store.batchLogs(req.params.id),
   })
 })
-
-// ------------------------------------------------------------------ 定时发送
-app.get('/api/schedule', (_req, res) => res.json(scheduleState()))
-
-app.put('/api/schedule', (req, res) => {
-  try {
-    if (req.body.enabled !== false) {
-      requireApproved(req.body.revision)
-      const { smtpUser, smtpPass, smtpHost } = loadSettings()
-      if (!smtpUser || !smtpPass || !smtpHost) throw Error('请先在邮件设置中配置发件邮箱，再启用预约')
-    }
-    res.json(saveSchedule(req.body ?? {}))
-  } catch (e: any) {
-    res.status(400).json({ error: e?.message ?? String(e) })
-  }
-})
-
-app.post(
-  '/api/schedule/run',
-  wrap(async (req, res) => {
-    requireApproved(req.body.revision)
-    const { smtpUser, smtpPass, smtpHost } = loadSettings()
-    if (!smtpUser || !smtpPass || !smtpHost) throw Error('请先在邮件设置中配置发件邮箱，再发送工资条')
-    const result = await runScheduled(
-      '手动',
-      res.locals.employeeId ? '员工 ' + res.locals.employeeId : res.locals.role || req.ip || 'local',
-    )
-    res.json({ ...scheduleState(), result })
-  }),
-)
 
 app.get('/api/job/:id', (req, res) => {
   const job = jobs.get(req.params.id) ?? store.report(req.params.id)
@@ -776,13 +740,12 @@ app.post('/api/employees/resolve', (req, res) => {
   const { warnings, unmatched } = resolveEmails(next, loadSettings())
   const changed = next.filter((employee, index) =>
     employee.email !== store.employees[index].email || employee.valid !== store.employees[index].valid)
-  const due = scheduleState().nextRun
   const token = crypto.createHash('sha256').update(JSON.stringify([
-    store.batch?.revision, due, changed.map(({ id, email, valid }) => [id, email, valid]),
+    store.batch?.revision, changed.map(({ id, email, valid }) => [id, email, valid]),
   ])).digest('hex')
   if (req.body?.confirmationToken !== undefined && req.body.confirmationToken !== token)
-    throw Error('收件邮箱或预约已变化，请重新匹配后确认')
-  if (changed.length && due && req.body?.confirmationToken !== token)
+    throw Error('收件邮箱或批次已变化，请重新匹配后确认')
+  if (changed.length && store.batch?.approved && req.body?.confirmationToken !== token)
     return res.json({ warnings, unmatched, changedCount: changed.length, confirmationToken: token })
   if (changed.length) {
     const updated = new Map(changed.map(employee => [employee.id, employee]))
@@ -797,7 +760,7 @@ app.post('/api/employees/resolve', (req, res) => {
       '',
     )
   }
-  res.json({ employees: summaries(), warnings, unmatched, changedCount: changed.length, appointmentCancelled: !!due && changed.length > 0 })
+  res.json({ employees: summaries(), warnings, unmatched, changedCount: changed.length })
 })
 
 // ------------------------------------------------------------------ 静态资源 / 错误处理
@@ -812,14 +775,6 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[error]', err?.message?.includes('金额') ? '工资金额校验失败，详情请在检查页查看' : err?.message || err)
   res.status(status).json({ error: err?.message || '服务器内部错误' })
 })
-
-// 启动定时发送（到点自动发给当前工资表里的所有人）
-initScheduler(sendAll)
-const st0 = scheduleState()
-if (st0.enabled)
-  console.log(
-    `预约发送已启用，下次 ${st0.nextRun ? formatBeijingTime(st0.nextRun) : '—'}（北京时间）`,
-  )
 
 export const server = app.listen(PORT, host, () => {
   console.log(`backend started: http://localhost:${PORT}`)

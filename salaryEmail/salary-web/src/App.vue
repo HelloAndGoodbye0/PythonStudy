@@ -4,7 +4,6 @@ import Icon from './components/Icon.vue'
 import HomePanel from './components/HomePanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import AuditPanel from './components/AuditPanel.vue'
-import { formatBeijingTime } from '../shared/beijingTime'
 import { api, type Batch } from './api'
 import type { CheckReport, EmployeeSummary } from '../shared/types'
 import LeavePanel from './components/LeavePanel.vue'
@@ -27,7 +26,6 @@ import AnnualLeaveQuota from './components/AnnualLeaveQuota.vue'
 import OvertimeConfig from './components/OvertimeConfig.vue'
 import BindEmailModal from './components/BindEmailModal.vue'
 import CheckPanel from './components/CheckPanel.vue'
-import SchedulePanel from './components/SchedulePanel.vue'
 
 const retryCount=ref(0)
 const stage=ref(1)
@@ -131,8 +129,6 @@ async function retry(ids:string[],batchId?:string){
 const dirty = ref(false)
 const smtpReady=ref(false)
 const preparing=ref(false)
-const scheduleOpen=ref(false)
-const scheduled=ref<string|null>(null)
 const problem=ref('')
 
 const batch = ref<Batch | null>(null)
@@ -274,7 +270,6 @@ async function loadEmployees() {
   batch.value = r.meta.batch
   if(stage.value===1&&batch.value?.month===workMonth.value&&(!targetRun.value||targetRun.value===batch.value.payrollId))step(2)
   if(!batch.value){step(1);sendIds.value=[]}
-  scheduled.value=r.meta.scheduled
   bcc.value = r.meta.bcc
   checkVersion.value++
   source.value = r.meta.source
@@ -334,14 +329,13 @@ async function onResolve() {
   try {
     let r = await api.resolveEmails()
     if (r.confirmationToken) {
-      if (!confirm(`${r.changedCount} 人的收件邮箱或邮箱状态有变化。应用后，本批次需要重新核对，当前预约也会取消。继续应用？`)) return
+      if (!confirm(`${r.changedCount} 人的收件邮箱或邮箱状态有变化。应用后，本批次需要重新核对。继续应用？`)) return
       r = await api.resolveEmails(r.confirmationToken)
     }
     if (r.changedCount) await loadEmployees()
     const result = r.changedCount ? `已更新 ${r.changedCount} 人的收件信息` : '收件邮箱无变化'
-    const appointment = r.appointmentCancelled ? '。原预约已取消，请重新预约' : ''
     const unmatched = r.unmatched ? `。仍有 ${r.unmatched} 人的邮箱待核对` : ''
-    notify(result + appointment + unmatched, r.unmatched ? 'err' : 'ok')
+    notify(result + unmatched, r.unmatched ? 'err' : 'ok')
   } catch (e: any) {
     notify(e.message, 'err')
   } finally {
@@ -350,7 +344,7 @@ async function onResolve() {
 }
 
 
-async function prepare(ids:string[]=[],approve=false){
+async function prepare(ids:string[]=[]){
   const b=batch.value
   if(!b||preparing.value)return
   problem.value=''
@@ -358,22 +352,16 @@ async function prepare(ids:string[]=[],approve=false){
     problem.value='未识别到工资月份，请回到薪资核算重新生成工资条。'
     return
   }
-  if(approve&&!confirm('确认本期全部员工的工资信息？此操作不会发送邮件。请在下一步设置预约时间。'))return
   preparing.value=true
   try{
     const list=[...ids]
     if(dirty.value){
-      if(b.approved&&!confirm('更改工资信息将取消原有预约，是否继续？'))return
+      if(b.approved&&!confirm('修改工资信息后需要重新确认批次，是否继续？'))return
       const saved=await api.batch({...b,approve:false})
       await loadEmployees()
       if(batch.value?.revision!==saved.revision) throw Error('工资条已变化，请重新选择工资条')
     }
-    const current=batch.value
-    if(!current)throw Error('请先选择工资条')
-    if(approve&&!current.approved){
-      await api.batch({revision:current.revision,approve:true})
-      await loadEmployees()
-    }
+    if(!batch.value)throw Error('请先选择工资条')
     if(list.length){sendIds.value=list;step(4)}
   }catch(e:any){
     problem.value=e.message
@@ -555,24 +543,6 @@ async function doLogout() {
         @bind="bindId = $event"
         @resolve="onResolve"
       />
-      <details class="card later" :open="scheduleOpen" @toggle="scheduleOpen=($event.target as HTMLDetailsElement).open">
-        <summary>预约发送全部员工（可选）<template v-if="scheduled"> · 已预约<span v-if="!scheduleOpen"> {{ formatBeijingTime(scheduled) }}（北京时间）</span></template></summary>
-        <p>预约按整张工资条发送，不使用上面的勾选名单。发件服务器已接受的邮件会自动跳过。</p>
-        <p v-if="!smtpReady">配置发件邮箱后才能预约。
-          <button v-if="role==='admin'" class="text-btn" @click="openSettings">去邮件设置 →</button>
-          <span v-else>请联系管理员配置。</span>
-        </p>
-        <button v-if="smtpReady&&(!batch.approved||dirty)" class="btn" @click="prepare([],true)">核对全员信息并设置预约</button>
-      <SchedulePanel
-        v-if="batch?.approved && !dirty"
-        :key="batch.revision"
-        :revision="batch.revision"
-        :smtp-ready="smtpReady"
-        @scheduled="scheduled=$event"
-        @done="onSent"
-        @error="notify($event, 'err')"
-      />
-      </details>
       </template>
       </template>
     <SendDialog :can-configure="role==='admin'"

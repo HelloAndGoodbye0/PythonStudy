@@ -309,6 +309,7 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   await call('payroll/review-setting',{enabled:false},403)
   assert.equal((await call('payroll/runs/'+generated.id)).canLock,true)
   await call(lockPath,revision(generated.id))
+  await download()
   cookie=adminSession
   assert.equal(store.payrollRun(generated.id).reviewer,contact.id)
   await setPerson({accessOverride:''})
@@ -350,6 +351,10 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.ok(audit.some(a=>a.action.includes('邮箱变更') && a.action.includes('P001')))
   assert.ok(audit.some(a=>a.action.includes('权限') && a.action.includes('finance')))
   assert.ok(audit.some(a=>a.action.includes('复核锁定') && a.actor.includes('P001')))
+  const downloads = audit.filter(a=>a.action.startsWith('导出工资条 '))
+  assert.equal(downloads.length,5)
+  assert.ok(downloads.some(a=>a.actor.includes('P001') && a.role==='finance' && /已锁定.*整月.*成功/.test(a.action)))
+  assert.ok(downloads.some(a=>a.role==='admin' && /个人.*P001.*成功/.test(a.action)))
   const lockedAudit = audit.find(a => a.action.includes('复核锁定'))
   assert.equal(lockedAudit.role, 'finance', '调岗后历史记录仍保留写入时的角色')
   assert.match(lockedAudit.actor, /^P001 /, '操作人应显示工号姓名快照')
@@ -365,16 +370,25 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.match(meta.source, /薪资管理系统/)
   assert.equal(meta.batch.month, '2026-11')
 
+  await setPerson({accessOverride:'finance'})
+  await call('auth/login',{username:contact.empNo,password:'onboarding-1234'})
+  await call('test-slip',{id:employees[0].id,revision:meta.batch.revision,to:process.env.SMTP_USER,confirmed:true})
+  assert.equal(sent,1)
+  sent=0 // 后续断言只计正式发送
+  cookie=adminSession
+  await setPerson({accessOverride:''})
+  const mailAudit=(await call('audit')).entries.filter(e=>e.action.includes('测试工资条'))
+  assert.equal(mailAudit.length,1)
+  assert.equal(mailAudit[0].role,'finance')
+  assert.ok(mailAudit[0].actor.includes(contact.empNo))
+  assert.ok(!JSON.stringify(mailAudit).includes(process.env.SMTP_USER))
   const check = await call('check')
   assert.equal(check.ok, true, JSON.stringify(check.issues))
   const approved = await call('batch', { revision: meta.batch.revision, approve: true })
-  // 在批次确认后变更生效月工资，手动发送与预约执行都需再次核对。
+  // 在批次确认后变更生效月工资，手动发送前需要再次核对。
   const snapshot=store.payrollProfiles().find(p=>p.employeeId===contact.id && p.effectiveFrom==='2026-11')
   await call('payroll/profiles',{employeeId:contact.id,effectiveFrom:'2026-11',method:'fixed',base:'9700'})
   await call('send',{ids:employees.map(e=>e.id),revision:approved.revision,force:true},400)
-  await call('schedule/run',{revision:approved.revision},400)
-  const {runScheduled}=await import('../server/src/scheduler.ts')
-  assert.match(await runScheduled('定时'),/暂停.*9700.00/)
   assert.equal(sent,0)
   store.savePayrollProfile(snapshot)
   const job = await call('send', {
@@ -467,7 +481,6 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.equal((await call('payroll/runs/' + generated.id)).status, 'locked')
   assert.ok((await call('audit')).entries.some(entry => entry.action.includes(latestDraft.id)))
   await call(path + '/use', {}, 400)
-  await call('schedule/run', { revision: approved.revision }, 400)
   await call('send', { revision: approved.revision, ids: [employees[0].id], force: true }, 400)
   await call('attendance/2026-11', { version: 1, action: 'unlock', reason: '复核' })
   await call('payroll/runs/' + newer.id + '/use', {}, 400)

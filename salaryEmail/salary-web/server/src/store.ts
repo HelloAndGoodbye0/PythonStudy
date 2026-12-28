@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { LeaveRequest, LeaveReviewer } from '../../shared/leave'
 import type { OvertimeRequest } from '../../shared/overtime'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,7 +15,6 @@ import type {
   Employee,
   LogEntry,
   MonthSnapshot,
-  Schedule,
   SendStatus,
   SentMail,
 } from '../../shared/types'
@@ -40,7 +40,6 @@ export interface Batch {
   version: number
   approved: boolean
   revision: string
-  due?: string
   fingerprint?: string
 }
 export const period = (b: Batch) => [b.month, b.type, b.version].join('/')
@@ -59,23 +58,8 @@ interface DB {
   contactsImportedAt: string | null
   source: string | null
   importedAt: string | null
-  /** 定时发送配置 */
-  schedule: Schedule | null
-  scheduleLastRun: string | null
-  scheduleLastResult: string | null
-  /** 已执行过的定时时间点（ISO），防止重启后重复发 */
-  scheduleRunKey: string | null
   /** 每月快照：{ '2026-10': {...} }，用于体检时和上一期对比 */
   snapshots: Record<string, MonthSnapshot>
-}
-
-export const DEFAULT_SCHEDULE: Schedule = {
-  enabled: false,
-  day: 10,
-  hour: 9,
-  minute: 0,
-  skipSent: true,
-  onError: 'abort',
 }
 
 const empty = (): DB => ({
@@ -88,10 +72,6 @@ const empty = (): DB => ({
   contactsImportedAt: null,
   source: null,
   importedAt: null,
-  schedule: null,
-  scheduleLastRun: null,
-  scheduleLastResult: null,
-  scheduleRunKey: null,
   snapshots: {},
 })
 
@@ -130,7 +110,6 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
     role TEXT, emp_no TEXT, emp_name TEXT
   );
   CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS runs(due TEXT NOT NULL, batch TEXT NOT NULL, result TEXT, PRIMARY KEY(batch, due));
   CREATE TABLE IF NOT EXISTS leave_pay_policies(month TEXT PRIMARY KEY,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS insurance_policies(month TEXT PRIMARY KEY,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS salary_profiles(
@@ -188,17 +167,9 @@ function restore() {
   if (row) db = JSON.parse(String(row.data))
   return !!row
 }
-if (sql.prepare('PRAGMA table_info(runs)').all().some(column => column.name === 'batch' && column.pk === 0)) {
-  transaction(() => sql.exec(`
-    CREATE TABLE runs_by_batch(due TEXT NOT NULL, batch TEXT NOT NULL, result TEXT, PRIMARY KEY(batch, due));
-    INSERT INTO runs_by_batch SELECT due, COALESCE(batch, ''), result FROM runs WHERE due IS NOT NULL;
-    DROP TABLE runs;
-    ALTER TABLE runs_by_batch RENAME TO runs;
-  `))
-}
 let editing = false
-/** 审计写入计数，用于判断一次请求是否已写入明细日志 */
-let auditWrites = 0
+// 只在同一请求内判断是否已有详细日志，避免并发操作相互覆盖。
+export const auditContext = new AsyncLocalStorage<{ recorded:boolean; role?:string; empNo?:string; name?:string }>()
 function persist(afterWrite?: () => void) {
   if (editing) return
   transaction(() => {
@@ -254,7 +225,7 @@ if (!restore()) {
     const old = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
     if (!Array.isArray(old?.employees) || !Array.isArray(old.logs) || !Array.isArray(old.contacts))
       throw Error('旧数据库格式异常，已停止迁移')
-    db = { ...empty(), ...old, schedule: null, batch: null }
+    db = { ...empty(), ...old, batch: null }
     if (db.source) db.source = fixMojibake(db.source)
     if (db.contactsSource) db.contactsSource = fixMojibake(db.contactsSource)
     if (db.employees.length) db.batch = draft(db.source || '')
@@ -269,6 +240,16 @@ if (!restore()) {
   }
   persist()
 }
+// 清除旧版工作区的预约字段，不改批次确认、发送历史或历史执行记录。
+const legacyKeys = ['schedule', 'scheduleLastRun', 'scheduleLastResult', 'scheduleRunKey'] as const
+const obsolete = legacyKeys.filter((key) => Object.hasOwn(db, key))
+const hasDue = db.batch && Object.hasOwn(db.batch, 'due')
+if (obsolete.length || hasDue) {
+  for (const key of obsolete) Reflect.deleteProperty(db, key)
+  if (db.batch) Reflect.deleteProperty(db.batch, 'due')
+  sql.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(db))
+}
+
 transaction(() => {
   for (const l of logs("WHERE json_extract(data,'$.status')='sending'"))
     record({ ...l, status: 'unknown', error: '服务中断，请核对发件箱' })
@@ -276,8 +257,7 @@ transaction(() => {
 function invalidate() {
   // Keep the exact confirmed recipients and salary details immutable in history.
   if (db.batch?.approved) db.batch = { ...db.batch, id: crypto.randomUUID() }
-  if (db.batch) Object.assign(db.batch, { approved: false, due: undefined, revision: crypto.randomUUID() })
-  db.schedule = { ...DEFAULT_SCHEDULE, ...db.schedule, enabled: false }
+  if (db.batch) Object.assign(db.batch, { approved: false, revision: crypto.randomUUID() })
 }
 function backup() {
   const dir = path.join(DATA_DIR, 'backups')
@@ -475,32 +455,22 @@ export const store = {
       .all()
   },
   audit(actor: string, action: string, batch = db.batch?.id || '') {
-    auditWrites++
+    const context = auditContext.getStore()
     // 快照操作人身份：之后调岗、改名都不影响这条历史记录
     const raw = String(actor)
     const id = raw.startsWith('员工 ') ? raw.slice(3) : raw
     const person = db.contacts.find((c) => c.id === id)
-    const role = person ? store.employeeRole(person) : roleNames[raw] ? raw : 'guest'
+    const role = context?.role ?? (person ? store.employeeRole(person) : Object.hasOwn(roleNames,raw) ? raw : 'guest')
     sql
       .prepare('INSERT INTO audit(time,actor,action,batch,role,emp_no,emp_name) VALUES(?,?,?,?,?,?,?)')
-      .run(new Date().toISOString(), actor, action, batch, role, person?.empNo ?? '', person?.name ?? roleNames[raw] ?? raw)
-  },
-  /** 审计写入次数：请求处理中已有明细日志时，兜底日志据此跳过 */
-  auditSequence() {
-    return auditWrites
+      .run(new Date().toISOString(), actor, action, batch, role, context?.empNo ?? person?.empNo ?? '',
+        context?.name ?? person?.name ?? (Object.hasOwn(roleNames,raw) ? roleNames[raw] : raw))
+    if (context) context.recorded=true
   },
   audits(limit = 1000) {
     return sql.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT ?').all(limit)
   },
   backup,
-  claim(due: string, batchId = db.batch?.id || '') {
-    return !!sql
-      .prepare('INSERT OR IGNORE INTO runs VALUES(?,?,?)')
-      .run(due, batchId, '执行中，异常中断请人工核对').changes
-  },
-  finish(due: string, result: string, batchId: string) {
-    sql.prepare('UPDATE runs SET result=? WHERE batch=? AND due=?').run(result, batchId, due)
-  },
   reconcileDelivery(batchId: string, logId: string, status: 'success' | 'failed', actor: string) {
     transaction(() => {
       const row = sql.prepare('SELECT data FROM deliveries WHERE id=? AND batch=?').get(logId, batchId)
@@ -620,32 +590,6 @@ export const store = {
     db.employees = []
     db.source = null
     db.importedAt = null
-    persist()
-  },
-
-  // ---------------- 定时发送 ----------------
-  get schedule(): Schedule {
-    return { ...DEFAULT_SCHEDULE, ...(db.schedule ?? {}) }
-  },
-  setSchedule(patch: Partial<Schedule>) {
-    db.schedule = { ...this.schedule, ...patch }
-    persist()
-    return db.schedule as Schedule
-  },
-  get scheduleLastRun() {
-    return db.scheduleLastRun
-  },
-  get scheduleLastResult() {
-    return db.scheduleLastResult
-  },
-  get scheduleRunKey() {
-    return db.scheduleRunKey
-  },
-  /** 记录一次定时执行结果；key 相同的时间点不会重复执行 */
-  setScheduleRun(p: { key?: string; result: string }) {
-    if (p.key) db.scheduleRunKey = p.key
-    db.scheduleLastRun = new Date().toISOString()
-    db.scheduleLastResult = p.result
     persist()
   },
 

@@ -491,9 +491,6 @@ table.grid tbody tr.picked{background:#eefaf6}
 .batch .toolbar label{display:flex;align-items:center;gap:7px}
 .batch details label{margin-top:8px}
 .batch .alerts{margin:8px 0}
-.later summary{font-size:15px;color:var(--text);font-weight:600}
-.later .card{padding:0;border:0;box-shadow:none}
-.later .card-head{margin-top:15px}
 .import-card.compact{padding:14px 20px}
 .compact .panel-head{float:right;margin:0 0 0 18px;min-height:58px}
 .compact .panel-head h3,.compact .drop img{display:none}

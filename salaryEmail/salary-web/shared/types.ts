@@ -253,29 +253,6 @@ export interface CheckReport {
   }
 }
 
-// ------------------------------------------------------------------ 定时发送
-export interface Schedule {
-  enabled: boolean
-  /** 每月几号执行；'last' = 每月最后一天 */
-  day: number | 'last'
-  hour: number
-  minute: number
-  /** 跳过已发送成功的人（避免重复打扰） */
-  skipSent: boolean
-  /** 体检不通过时：abort=取消发送，send=照常发送 */
-  onError: 'abort' | 'send'
-}
-
-export interface ScheduleState extends Schedule {
-  /** 下次运行时间（ISO），未启用为 null */
-  nextRun: string | null
-  lastRun: string | null
-  lastResult: string | null
-  running: boolean
-  /** 最近一次定时任务对应的发送任务 id，可用于查进度 */
-  jobId: string | null
-}
-
 export interface JobStatus {
   endedAt?: number
   batchId?: string

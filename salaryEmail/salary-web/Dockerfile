@@ -20,7 +20,7 @@ ENV NODE_ENV=production \
     PORT=3001 \
     TZ=Asia/Shanghai
 
-# 定时发送依赖容器内的本地时间，装一下时区数据
+# 统一工资月份、出勤和邮件日志的显示时区
 RUN apk add --no-cache tzdata && \
     cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     echo "Asia/Shanghai" > /etc/timezone

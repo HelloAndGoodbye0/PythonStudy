@@ -750,7 +750,7 @@ const customOverLimit = computed(() => action.value === 'resolve' && form.value.
               </template>
             </template>
             <p v-if="action === 'unlock'" class="alerts wide">
-              解锁后，本月已生成的工资条将暂停发送，预约发送也会受影响。重新锁定后，考勤内容相同可沿用原工资条，内容变化需重新核算。已发送邮件不会撤回。
+              解锁后，本月已生成的工资条将暂时无法发送。重新锁定后，考勤内容相同可沿用原工资条，内容变化需重新核算。已发送邮件不会撤回。
             </p>
           </div>
           <div v-if="error" class="alerts" role="alert">{{ error }}</div>

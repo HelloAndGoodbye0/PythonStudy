@@ -368,10 +368,12 @@ export function registerPayroll(app: Express) {
     const run = store.payrollRun(req.params.id)
     const employeeId = req.query.employeeId
     const target = run && typeof employeeId === 'string' ? run.rows.find((row) => row.employeeId === employeeId) : undefined
-    const scope = typeof employeeId === 'string' ? '个人 ' + (target ? target.empNo + ' ' + target.name : employeeId) : '整月'
-    const summary = (run ? run.month + ' V' + run.version + ' · ' : '') + scope
+    const scope = employeeId === undefined ? '整月' : '个人 ' + (target ? target.empNo + ' ' + target.name : '未匹配员工')
+    const state = run?.status === 'locked' ? '已锁定' : '草稿'
+    const summary = (run ? run.month + ' V' + run.version + ' · ' + state + ' · ' : '') + scope
     let recorded = false
     const record = (result: string) => {
+      if (recorded) return
       recorded = true
       store.audit(actor(res), '导出工资条 ' + summary + ' · ' + result, '')
     }
@@ -390,12 +392,14 @@ export function registerPayroll(app: Express) {
         return res.status(404).json({ error: '没有可导出的员工工资条' })
       }
       const bytes = await payrollWorkbook({ ...run, blocked: sourceIssue(run) }, rows)
-      record('成功 · ' + rows.length + ' 行')
+      res.once('finish', () => record('成功 · ' + rows.length + ' 行'))
+      res.once('close', () => record('失败（传输中断）'))
+      if (res.destroyed) return record('失败（传输中断）')
       res.set('Cache-Control', 'private, no-store')
         .attachment('payroll-' + run.month + '-V' + run.version + '-' + run.status + '.xlsx')
         .send(Buffer.from(bytes))
     } catch (error) {
-      if (!recorded) record('失败（' + (error as Error).message + '）')
+      record('失败（生成或发送文件异常）')
       next(error)
     }
   })

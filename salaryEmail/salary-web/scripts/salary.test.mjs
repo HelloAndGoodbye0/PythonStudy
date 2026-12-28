@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -8,6 +9,13 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 import nodemailer from 'nodemailer'
 const dir = mkdtempSync(join(tmpdir(), 'salary-test-'))
+// 在旧版审计表上启动，覆盖已有系统升级和旧邮箱展示。
+const prior = new DatabaseSync(join(dir, 'salary.sqlite'))
+prior.exec('CREATE TABLE audit(time TEXT, actor TEXT, action TEXT, batch TEXT)')
+const insert = prior.prepare('INSERT INTO audit VALUES(?,?,?,?)')
+insert.run('2026-01-01T10:00:00Z','127.0.0.1','测试工资条 demo 至 sender@example.org','')
+insert.run('2026-01-01T11:00:00Z','员工 old-id','finance POST /batch 200','')
+prior.close()
 Object.assign(process.env, {
   SALARY_DATA_DIR: dir,
   HOST: '127.0.0.1',
@@ -22,7 +30,9 @@ writeFileSync(
   JSON.stringify({
     employees: [],
     contacts: [],
-    schedule: { enabled: true },
+    schedule: { enabled: true, day: 1, hour: 9, minute: 0 },
+    scheduleRunKey: 'old-trigger',
+    scheduleLastRun: '2026-01-31T09:00:00+08:00',
     logs: [
       {
         id: 'old',
@@ -58,7 +68,6 @@ const { server } = await import('../server/src/index.ts')
 if (!server.listening) await once(server, 'listening')
 after(() => server.close())
 const { store } = await import('../server/src/store.ts')
-const { tick, nextRunAt } = await import('../server/src/scheduler.ts')
 const base = 'http://127.0.0.1:' + server.address().port + '/api/'
 let cookie = ''
 async function call(path, body, status = 200, method = body ? 'POST' : 'GET') {
@@ -96,7 +105,13 @@ const pay = '姓名,工号,邮箱,实发工资\n甲,001,a@example.org,1000'
 test('production login and migration', async () => {
   await call('employees', undefined, 401)
   await call('auth/login', { username:'admin', password: 'test-secret' })
-  assert.equal(store.schedule.enabled, false)
+  assert.ok(!('schedule' in store))
+  assert.equal(calls, 0)
+  // 工作中的 SQLite 使用独占锁，从测试实例刚启动的备份校验迁移结果。
+  const migrated = new DatabaseSync(join(dir, 'backups', store.backup()), { readOnly:true })
+  const data = JSON.parse(migrated.prepare('SELECT data FROM workspace WHERE id=1').get().data)
+  migrated.close()
+  assert.equal(Object.keys(data).some(key => key.startsWith('schedule')), false)
   assert.equal(store.logs[0].period, '2026-01/月度工资/1')
   assert.ok(existsSync(join(dir, 'db.json')))
   assert.ok(existsSync(join(dir, 'backups', store.backup())))
@@ -158,39 +173,34 @@ test('new period, unknown SMTP outcome, human reconciliation, partial rejection'
   assert.equal(store.logs[0].status, 'failed')
   assert.equal(calls, 3)
 })
-test('a due schedule can run once only, and editing invalidates it', async () => {
-  assert.equal(nextRunAt({ ...store.schedule, day: 'last', hour: 22, minute: 45 },
-    new Date('2026-01-31T14:45:00Z')).toISOString(), '2026-02-28T14:45:00.000Z')
+test('旧预约接口不可用，手动发送和收件邮箱复核仍可用', async () => {
   mode = 'ok'
   const req = await current()
-  await call('schedule', { ...req, enabled: true }, 200, 'PUT')
-  store.batch.due = new Date(Date.now() - 1000).toISOString()
-  await tick()
-  await tick()
-  assert.equal(calls, 4)
-  assert.equal(store.schedule.enabled, false)
-  assert.equal(store.claim(store.batch.due), false)
-  assert.equal(store.claim(store.batch.due, 'different-test-batch'), true)
-  assert.equal(store.claim(store.batch.due, 'different-test-batch'), false)
+  const before = calls
+  for (const [method, path] of [['GET', 'schedule'], ['PUT', 'schedule'], ['POST', 'schedule/run']]) {
+    const res = await fetch(base + path, {
+      method,
+      headers: { cookie, 'Content-Type':'application/json' },
+      body: method === 'GET' ? undefined : JSON.stringify({ ...req, enabled:true }),
+    })
+    assert.equal(res.status, 404)
+  }
+  assert.equal(calls, before)
+  assert.ok(!Object.hasOwn((await call('employees')).meta,'scheduled'))
   const id = store.batch.id
-  await call('schedule', { ...req, enabled: true }, 200, 'PUT')
-  const due = store.batch.due
+  await call('send',req)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, before + 1)
   assert.equal((await call('employees/resolve', {})).changedCount, 0)
-  assert.equal(store.batch.due, due)
   assert.equal(store.batch.revision, req.revision)
-  assert.equal(store.schedule.enabled, true)
-  // Simulate an old recipient that must be rematched while an appointment exists.
   store.employees[0].email = 'old-recipient@example.org'
   const proposal = await call('employees/resolve', {})
   assert.equal(proposal.changedCount, 1)
   assert.ok(proposal.confirmationToken)
   assert.equal(store.employees[0].email, 'old-recipient@example.org')
-  assert.equal(store.batch.due, due)
   await call('employees/resolve', { confirmationToken: 'stale' }, 400)
-  assert.equal(store.schedule.enabled, true)
   const applied = await call('employees/resolve', { confirmationToken: proposal.confirmationToken })
-  assert.equal(applied.appointmentCancelled, true)
-  assert.equal(store.schedule.enabled, false)
+  assert.equal(applied.changedCount,1)
   assert.equal(store.batch.approved, false)
   assert.notEqual(store.batch.id, id)
   assert.equal((await call('history/' + id)).logs[0].status, 'success')
@@ -294,6 +304,15 @@ test('style, preview and salary test recipient are enforced server-side',async()
   await call('test-slip',{...payload,to:'different@example.org'},400)
   await call('test-slip',{...payload,confirmed:false},400)
   await call('test-slip',payload)
+  const slips=(await call('audit')).entries.filter(e=>e.action.includes('测试工资条') && !e.action.includes('测试工资条 demo'))
+  assert.equal(slips.length,3)
+  assert.equal(slips.filter(e=>e.action.includes('失败')).length,2)
+  assert.ok(slips.every(e=>e.actor==='管理员' && e.role==='admin'))
+  assert.ok(!JSON.stringify(slips).includes('sender@example.org'))
+  const previous=(await call('audit')).entries.find(e=>e.action.includes('测试工资条 demo'))
+  assert.ok(previous && !previous.action.includes('sender@example.org'))
+  assert.equal(previous.role,'unknown')
+  assert.equal((await call('audit')).entries.find(e=>e.action==='finance POST /batch 200').role,'finance')
   assert.equal(lastMail.to,'sender@example.org')
   assert.equal(lastMail.bcc,undefined)
   assert.equal(lastMail.html,preview.html)

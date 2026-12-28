@@ -7,7 +7,7 @@ interface Rule {
 
 /**
  * 敏感操作的兜底标签。只有写接口会命中；已写入明细日志的请求会跳过这里，
- * 因此这里主要用于覆盖没有单独记录的操作（如设置、预约、单人补卡）。
+ * 因此这里主要用于覆盖没有单独记录的操作（如设置、单人补卡）。
  */
 const rules: Rule[] = [
   { method: ['PUT'], path: /^\/settings$/, label: '修改邮件设置' },
@@ -21,8 +21,6 @@ const rules: Rule[] = [
   { method: ['POST'], path: /^\/test-slip$/, label: '发送测试工资条' },
   { method: ['POST'], path: /^\/batch$/, label: '保存或确认工资批次' },
   { method: ['POST'], path: /^\/reconcile$/, label: '核对发送结果' },
-  { method: ['PUT'], path: /^\/schedule$/, label: '修改预约发送' },
-  { method: ['POST'], path: /^\/schedule\/run$/, label: '立即执行预约发送' },
   { method: ['POST'], path: /^\/job\/[^/]+\/cancel$/, label: '中止发送任务' },
   { method: ['DELETE'], path: /^\/contacts$/, label: '删除员工档案' },
   { method: ['POST'], path: /^\/contacts$/, label: '维护员工档案' },

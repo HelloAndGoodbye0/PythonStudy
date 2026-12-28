@@ -45,7 +45,7 @@ function apply(res: ImportResult) {
 
 async function upload(file: File) {
   if(loading.value) return
-  if(props.source&&!confirm('替换当前工资表将取消预约，原批次仍保留在历史中。继续导入吗？')) return
+  if(props.source&&!confirm('导入后会替换当前待发送名单，原批次仍保留在历史中。继续导入吗？')) return
   loading.value = true
   try {
     apply(await api.importFile(file))
@@ -70,7 +70,7 @@ function onPick(e: Event) {
 }
 
 async function clearData() {
-  if (!confirm('确认移除当前工作表并取消预约？历史批次、工资明细和发送日志仍会保留。')) return
+  if (!confirm('确认移除当前工作表？历史批次、工资明细和发送日志仍会保留。')) return
   await api.clear()
   headers.value = []
   warnings.value = []
@@ -101,7 +101,7 @@ async function clearData() {
         <p>新增收入放在「应发合计」前，新增扣款放在「减」与「实发总计」之间。「减」列留空，扣款填正数。</p>
         <p>模板不含邮箱列，请按工号匹配邮箱。还没有员工？<button class="text-btn" @click="emit('contacts')">先添加员工 →</button></p>
       </div>
-      <div v-else><p>更换后保留历史记录，取消当前预约。</p><button class="text-btn remove" @click="clearData">移除工作表</button></div>
+      <div v-else><p>历史批次和发送记录将保留。</p><button class="text-btn remove" @click="clearData">移除工作表</button></div>
     </div>
     <details v-if="headers.length" style="margin-top:12px">
       <summary>查看识别结果 · {{headers.length}} 列</summary>

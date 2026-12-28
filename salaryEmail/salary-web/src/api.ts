@@ -6,8 +6,6 @@ import type {
   ImportResult,
   JobStatus,
   LogEntry,
-  Schedule,
-  ScheduleState,
   SentMail,
   SettingsView,
   SyncState,
@@ -49,7 +47,6 @@ export interface AuditEntry {
   batch: string
 }
 export interface Meta {
-  scheduled: string | null
   smtpReady: boolean
   batch: Batch | null
   bcc: string
@@ -104,7 +101,7 @@ export const api = {
       body: JSON.stringify({ id, ...payload }),
     }),
   resolveEmails: (confirmationToken?: string) =>
-    req<{ warnings: string[]; unmatched: number; changedCount: number; confirmationToken?: string; appointmentCancelled?: boolean }>('/api/employees/resolve', {
+    req<{ warnings: string[]; unmatched: number; changedCount: number; confirmationToken?: string }>('/api/employees/resolve', {
       method: 'POST',
       body: JSON.stringify({ confirmationToken }),
     }),
@@ -162,15 +159,6 @@ export const api = {
 
   /** 发送前体检 */
   check: () => req<CheckReport>('/api/check'),
-
-  schedule: () => req<ScheduleState>('/api/schedule'),
-  saveSchedule: (body: Partial<Schedule> & { revision: string }) =>
-    req<ScheduleState>('/api/schedule', { method: 'PUT', body: JSON.stringify(body) }),
-  runSchedule: (revision: string) =>
-    req<ScheduleState & { result?: string }>('/api/schedule/run', {
-      method: 'POST',
-      body: JSON.stringify({ revision }),
-    }),
 
   /** 薪资管理系统 */
   payrollProgress:()=>req<{month:string;version:number;sent:number;issues:number;total:number}[]>('/api/payroll/progress'),

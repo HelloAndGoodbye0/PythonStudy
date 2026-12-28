@@ -30,7 +30,7 @@ services:
       SMTP_PASS: "${SMTP_PASS:-}"
 
     volumes:
-      # 设置、员工、发送日志、定时任务配置都在这，删容器不丢数据
+      # 设置、员工、发送日志都在这，删容器不丢数据
       - ./server/data:/app/server/data
       # 想用 Docker 托管数据卷（Windows 下更省心）就改成下面这行：
       # - salary-data:/app/server/data
