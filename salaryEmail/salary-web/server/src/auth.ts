@@ -1,13 +1,13 @@
 import crypto from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
 import { store } from './store'
-import type { DepartmentRole } from '../../shared/types'
+import type { EmployeeRole } from '../../shared/types'
 import { getSessionSecret, getWebPassword } from './config'
 
 const COOKIE = 'salary_sid'
 const MAX_AGE = 8 * 3600
 
-type Session = { role: 'admin' | DepartmentRole; employeeId?: string }
+type Session = { role: 'admin' | EmployeeRole; employeeId?: string }
 const adminPassword = getWebPassword()
 
 export function isManagementUsername(username: string) {

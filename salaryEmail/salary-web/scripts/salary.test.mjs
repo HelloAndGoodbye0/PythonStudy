@@ -102,6 +102,37 @@ async function approve() {
   return current()
 }
 const pay = '姓名,工号,邮箱,实发工资\n甲,001,a@example.org,1000'
+test('升级时迁移原部门权限，保留个人例外，重启后不会重新授权', () => {
+  const temp=mkdtempSync(join(tmpdir(),'employee-access-'))
+  const employees=[
+    {id:'f1',department:'财务部',active:true}, {id:'f2',department:'财务部',active:true},
+    {id:'h1',department:'人事部',active:false}, {id:'e1',department:'技术部',active:true},
+    {id:'f3',department:'财务部',active:true},
+  ]
+  writeFileSync(join(temp,'db.json'),JSON.stringify({employees:[],logs:[],contacts:employees}))
+  const priorDb = new DatabaseSync(join(temp,'salary.sqlite'))
+  priorDb.exec(`
+    CREATE TABLE department_access(department TEXT PRIMARY KEY,role TEXT NOT NULL);
+    INSERT INTO department_access VALUES ('财务部','finance'), ('人事部','hr');
+    CREATE TABLE employee_access(employee_id TEXT PRIMARY KEY,role TEXT NOT NULL);
+    INSERT INTO employee_access VALUES ('f2','employee'), ('f3','hr');
+  `)
+  priorDb.close()
+  const probe = `
+    import { store } from './server/src/store.ts'
+    const roles = store.contacts.map(c=>store.employeeRole(c))
+    console.log(JSON.stringify(roles))
+    store.setAccessOverride('f1','employee')
+  `
+  for(const expected of [['finance','employee','hr','employee','hr'],['employee','employee','hr','employee','hr']]){
+    const result=spawnSync(process.execPath,['--import','tsx','--input-type=module','-e',probe],{
+      env:{...process.env,SALARY_DATA_DIR:temp},encoding:'utf8'
+    })
+    assert.equal(result.status,0,result.stderr)
+    assert.ok(result.stdout.includes(JSON.stringify(expected)),result.stdout)
+  }
+})
+
 test('production login and migration', async () => {
   await call('employees', undefined, 401)
   await call('auth/login', { username:'admin', password: 'test-secret' })
@@ -1327,7 +1358,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     await call('contacts', {
       ...dir2.contacts.find(c => c.id === person.id), revision: dir2.revision, department: '年假财务测试部',
     })
-    await call('departments/access', { department: '年假财务测试部', role: 'finance' })
+    await setContactDates((await call('contacts')).contacts.find(c=>c.empNo==='Q001').id,{accessOverride:'finance'})
     await call('auth/login', { username: 'Q001', password: 'annual-leav1234' })
     assert.equal((await call('auth/state')).role, 'finance')
     await call('leave/quota-config', undefined, 403)
@@ -1337,7 +1368,7 @@ test('年假额度配置、入职日期、超额拦截与角色权限', async ()
     await call('leave/quota-config', saved, 403)
     await call('leave/quota/hire-date', { employeeId: person.id, hireDate: '2016-01-01' }, 403)
     cookie = adminCookie
-    await call('departments/access', { department: '年假财务测试部', role: 'hr' })
+    await setContactDates((await call('contacts')).contacts.find(c=>c.empNo==='Q001').id,{accessOverride:'hr'})
     await call('auth/login', { username: 'Q001', password: 'annual-leav1234' })
     assert.equal((await call('auth/state')).role, 'hr')
     assert.equal((await call('leave/quota-config')).revision, saved.revision)
@@ -1477,7 +1508,7 @@ test('人事可维护薪资档案但不能进入算薪与工资条发送', async
       active: true, email: 'hrp001@example.org', department: dept,
       initialPassword: 'hr-payroll-1234',
     })
-    await call('departments/access', { department: dept, role: 'hr' })
+    await setContactDates((await call('contacts')).contacts.find(c=>c.empNo==='HRP001').id,{accessOverride:'hr'})
     cookie = ''
     await call('auth/login', { username: 'HRP001', password: 'hr-payroll-1234' })
     assert.equal((await call('auth/state')).role, 'hr')
@@ -1523,7 +1554,7 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     const leavePayPolicy = await call('payroll/leave-pay', {
       rules: leaveTypes.map(type => ({ type, mode: 'paid', percent: 100, affectsFullAttendance: false })),
     })
-    await call('departments/access', { department: dept, role: 'finance' })
+    await setContactDates((await call('contacts')).contacts.find(c=>c.empNo==='SET001').id,{accessOverride:'finance'})
     cookie = ''
     await call('auth/login', { username: 'SET001', password: 'settings-pe1234' })
     assert.equal((await call('auth/state')).role, 'finance')
@@ -1534,7 +1565,7 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     await call('payroll/leave-pay', { ...leavePayPolicy, revision: 'stale' }, 403, 'POST')
     assert.equal((await call('payroll/leave-pay')).revision, leavePayPolicy.revision)
     cookie = adminCookie
-    await call('departments/access', { department: dept, role: 'hr' })
+    await setContactDates((await call('contacts')).contacts.find(c=>c.empNo==='SET001').id,{accessOverride:'hr'})
     cookie = ''
     await call('auth/login', { username: 'SET001', password: 'settings-pe1234' })
     assert.equal((await call('auth/state')).role, 'hr')

@@ -11,7 +11,6 @@ const emit = defineEmits<{save:[continuePay:boolean, initialPassword?:string]; c
 type LoginSettings = { enabled: boolean; username: string; defaultUsername: string; available: boolean; signInAlias?: string }
 const login = ref<LoginSettings>()
 const accessLabels = { employee:'普通员工', hr:'人事', finance:'财务' }
-const departmentAccess = computed(() => props.directory.departmentDefaults?.[person.value.department] ?? 'employee')
 const loginPassword = ref('')
 const loginBusy = ref(false)
 const loginError = ref('')
@@ -148,12 +147,11 @@ onBeforeUnmount(()=>modal.value?.close())
       <fieldset v-if="canManageLogin" :disabled="busy">
         <legend>系统权限</legend>
         <label>个人权限
-          <select :value="person.accessOverride || ''" @change="person.accessOverride = ($event.target as HTMLSelectElement).value as Contact['accessOverride']">
-            <option value="">跟随部门（{{ accessLabels[departmentAccess] }}）</option>
+          <select v-model="person.accessOverride" aria-label="个人权限">
             <option v-for="(label, code) in accessLabels" :key="code" :value="code">{{label}}</option>
           </select>
         </label>
-        <small>保存后生效 · {{ accessLabels[person.accessOverride || departmentAccess] }}{{person.accessOverride?'（调岗后保留个人设置）':'（随部门调整）'}}</small>
+        <small>保存后生效，调岗或修改部门名称不会改变个人权限。</small>
       </fieldset>
       <fieldset v-if="!original || (canManageLogin && (person.active || login?.enabled))" :disabled="busy || loginBusy">
         <legend>员工登录</legend>

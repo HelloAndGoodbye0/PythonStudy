@@ -8,7 +8,7 @@ import EmployeeEditor from './EmployeeEditor.vue'
 import Icon from './Icon.vue'
 import { api, req } from '../api'
 import type { LeaveReviewer } from '../../shared/leave'
-import type { DepartmentRole, Contact, Directory } from '../../shared/types'
+import type { EmployeeRole, Contact, Directory } from '../../shared/types'
 
 const emit = defineEmits<{ (e:'changed'):void; (e:'profile',id:string):void }>()
 const data = ref<Directory>({contacts:[], departments:[], revision:''})
@@ -86,37 +86,17 @@ const filtered = computed(() => {
     (!status.value || c.active === (status.value === 'active')) &&
     [c.name,c.empNo,c.department,c.phone,c.position,c.email].some(v=>v?.toLowerCase().includes(term)))
 })
-const departmentRoles = ref<Record<string, DepartmentRole>>({})
-const accessForm = ref<{ department: string; role: DepartmentRole }>()
-const roleLabels: Record<DepartmentRole, string> = { employee: '普通员工', hr: '人事', finance: '财务' }
-function editDepartmentAccess(department: string) {
-  reviewerForm.value = undefined
-  accessForm.value = { department, role: departmentRoles.value[department] ?? 'employee' }
-  error.value = message.value = ''
-}
-function saveDepartmentAccess() {
-  const values = accessForm.value
-  if (!values) return
-  run(async () => {
-    await req('/api/departments/access', { method: 'POST', body: JSON.stringify(values) })
-    data.value = await api.contacts()
-    await loadReviewers()
-    accessForm.value = undefined
-    message.value = '部门默认权限已保存，使用个人设置的员工不受影响'
-  })
-}
+const roleLabels: Record<EmployeeRole, string> = { employee: '普通员工', hr: '人事', finance: '财务' }
 const reviewers = ref<Record<string, LeaveReviewer>>({})
 const eligible = ref<string[]>([])
 const reviewerForm = ref<{ department: string; primary: string; backup: string }>()
 async function loadReviewers() {
   if (!props.canManageLogin) return
-  const result = await req<{ reviewers: Record<string, LeaveReviewer>; eligible: string[]; roles: Record<string, DepartmentRole> }>('/api/departments/reviewers')
+  const result = await req<{ reviewers: Record<string, LeaveReviewer>; eligible: string[] }>('/api/departments/reviewers')
   reviewers.value = result.reviewers
   eligible.value = result.eligible
-  departmentRoles.value = result.roles
 }
 function editReviewers(department: string) {
-  accessForm.value = undefined
   const configured = reviewers.value[department]
   const valid = (id?: string) => data.value.contacts.some(c => c.id === id && c.department === department && eligible.value.includes(c.id)) ? id! : ''
   reviewerForm.value = { department, primary: valid(configured?.primary), backup: valid(configured?.backup) }
@@ -144,7 +124,6 @@ watch([query,department,status],()=>page.value=1,{flush:'sync'})
 function close() {
   draft.value=undefined
   managing.value=false
-  accessForm.value=undefined
   reviewerForm.value=undefined
   previous.value=undefined
   name.value=''
@@ -167,12 +146,12 @@ function edit(c?:Contact) {
   draft.value=c ? {...c,phone:c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码'] ?? '',
     position:c.position ?? c.extra?.['岗位'] ?? ''} :
     {id:'',empNo:suggestEmpNo(data.value.contacts),name:'',department:department.value,email:'',phone:'',position:'',note:'',active:true,hireDate:today(),leaveDate:''}
+  if (props.canManageLogin) draft.value.accessOverride ??= 'employee'
 }
 function save(continuePay=false, initialPassword?:string) {
   const person = draft.value
   if(!person)return
   run(async()=>{
-    if (props.canManageLogin && !person.accessOverride) Object.assign(person,{accessOverride:''})
     const useEmployeeNumber = !!props.canManageLogin && person.active
     let result = await api.saveContact(person,data.value.revision,undefined,initialPassword,useEmployeeNumber)
     if(result.confirmRevision){
@@ -204,7 +183,6 @@ function changeDepartment(target?:string){
     if(department.value===original)department.value=remove?'':name.value.trim()
     previous.value=undefined
     reviewerForm.value=undefined
-    accessForm.value=undefined
     name.value=''
     await loadReviewers()
     message.value=remove?'已删除空部门':'部门已保存'
@@ -246,7 +224,7 @@ function changeDepartment(target?:string){
           <td class="who"><div class="identity"><span class="avatar" aria-hidden="true">{{c.name.slice(0,1)}}</span>
             <div><b>{{c.name}}</b><small>{{c.empNo||'待补工号'}}</small></div></div></td>
           <td class="unit">{{c.department||'待分配'}}<small>{{c.position ?? c.extra?.['岗位']}}</small>
-            <small v-if="canManageLogin">{{roleLabels[c.accessOverride || data.departmentDefaults?.[c.department] || 'employee']}} · {{c.accessOverride?'个人设置':'随部门'}}</small></td>
+            <small v-if="canManageLogin">{{roleLabels[c.accessOverride ?? 'employee']}}</small></td>
           <td class="phone">{{(c.phone ?? c.extra?.['手机号'] ?? c.extra?.['手机号码']) || '—'}}</td>
           <td class="mail">{{c.email||'—'}}</td>
           <td class="state"><span class="badge" :class="c.active?'success':'warn'">{{c.active?'在职':'已停用'}}</span></td>
@@ -297,27 +275,11 @@ function changeDepartment(target?:string){
             <div v-for="n in data.departments" :key="n">
               <div class="dept">
               <b>{{n}}</b><span class="mini muted">{{counts.get(n)||0}} 人</span><span class="spacer"/>
-              <span v-if="canManageLogin" class="badge">{{roleLabels[departmentRoles[n] ?? 'employee']}}</span>
               <span v-if="canManageLogin" class="mini muted">负责人 · {{reviewerName(n, reviewers[n]?.primary)||'未设置'}}</span>
-              <button v-if="canManageLogin" class="text-btn" :disabled="busy" @click="editDepartmentAccess(n)">默认权限</button>
               <button v-if="canManageLogin" class="text-btn" :disabled="busy" @click="editReviewers(n)">设置审批人</button>
               <button class="text-btn" :disabled="busy" @click="previous=n;name=n;error=message=''">改名</button>
               <button class="btn sm" :disabled="busy||counts.has(n)||!!previous" @click="changeDepartment(n)">删除</button>
               </div>
-              <form v-if="accessForm?.department===n" class="reviewer-form" @submit.prevent="saveDepartmentAccess">
-                <label class="field">部门登录权限
-                  <select v-model="accessForm.role" aria-label="部门登录权限">
-                    <option value="employee">普通员工</option>
-                    <option value="hr">人事</option>
-                    <option value="finance">财务</option>
-                  </select>
-                </label>
-                <p class="mini muted">仅影响跟随部门的员工。个人权限优先，可在编辑员工时单独设置。</p>
-                <div class="toolbar">
-                  <button class="btn primary sm" :disabled="busy">保存权限</button>
-                  <button type="button" class="btn sm" :disabled="busy" @click="accessForm=undefined">取消</button>
-                </div>
-              </form>
               <form v-if="reviewerForm?.department===n" class="reviewer-form" @submit.prevent="saveReviewers">
                 <label class="field">部门负责人
                   <select v-model="reviewerForm.primary" aria-label="部门负责人" @change="reviewerForm.primary===reviewerForm.backup && (reviewerForm.backup='')">

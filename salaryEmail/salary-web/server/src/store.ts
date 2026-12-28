@@ -9,7 +9,7 @@ import crypto from 'node:crypto'
 import { DATA_DIR } from './config'
 import { roleNames } from './audit'
 import type {
-  DepartmentRole,
+  EmployeeRole,
   Contact,
   ContactInput,
   Employee,
@@ -94,7 +94,6 @@ sql.exec(`PRAGMA locking_mode=EXCLUSIVE;
   PRAGMA synchronous=FULL;
   BEGIN EXCLUSIVE;
   CREATE TABLE IF NOT EXISTS leave_accounts(employee_id TEXT PRIMARY KEY, verifier TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS department_access(department TEXT PRIMARY KEY, role TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS leave_reviewers(department TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS leave_requests(id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS overtime_requests(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -240,6 +239,20 @@ if (!restore()) {
   }
   persist()
 }
+// 升级时将原部门授予的有效权限固化到个人。显式设置的普通员工也优先保留。
+if (sql.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='department_access'").get()) {
+  transaction(() => {
+    const previousRoles = new Map(sql.prepare('SELECT department,role FROM department_access').all()
+      .map(row => [row.department, row.role]))
+    const grant = sql.prepare('INSERT OR IGNORE INTO employee_access(employee_id,role) VALUES(?,?)')
+    for (const person of db.contacts) {
+      const role = previousRoles.get(person.department)
+      if (role === 'hr' || role === 'finance') grant.run(person.id, role)
+    }
+    // 保留旧配置备查，后续启动和部门改名不再应用。
+    sql.exec('ALTER TABLE department_access RENAME TO legacy_department_access')
+  })
+}
 // 清除旧版工作区的预约字段，不改批次确认、发送历史或历史执行记录。
 const legacyKeys = ['schedule', 'scheduleLastRun', 'scheduleLastResult', 'scheduleRunKey'] as const
 const obsolete = legacyKeys.filter((key) => Object.hasOwn(db, key))
@@ -301,18 +314,13 @@ export const store = {
         .run(id, verifier, loginName ?? null)
     } else sql.prepare('DELETE FROM leave_accounts WHERE employee_id=?').run(id)
   },
-  departmentRole(department: string): DepartmentRole {
-    const role = sql.prepare('SELECT role FROM department_access WHERE department=?').get(department)?.role
+  employeeRole(person: {id: string}): EmployeeRole {
+    const role = sql.prepare('SELECT role FROM employee_access WHERE employee_id=?').get(person.id)?.role
     return role === 'hr' || role === 'finance' ? role : 'employee'
   },
-  accessOverride(id:string) {
-    return sql.prepare('SELECT role FROM employee_access WHERE employee_id=?').get(id)?.role as DepartmentRole | undefined
-  },
-  employeeRole(person: {id:string;department:string}) {
-    return this.accessOverride(person.id) ?? this.departmentRole(person.department)
-  },
-  setAccessOverride(id:string,role?:DepartmentRole) {
-    if(role) sql.prepare('INSERT OR REPLACE INTO employee_access VALUES(?,?)').run(id,role)
+  setAccessOverride(id:string,role?:EmployeeRole) {
+    if (role && role !== 'employee')
+      sql.prepare('INSERT OR REPLACE INTO employee_access(employee_id, role) VALUES(?,?)').run(id,role)
     else sql.prepare('DELETE FROM employee_access WHERE employee_id=?').run(id)
   },
   reviewRequired() {
@@ -320,13 +328,6 @@ export const store = {
   },
   setReviewRequired(enabled:boolean) {
     sql.prepare("INSERT OR REPLACE INTO payroll_controls VALUES('review',?)").run(enabled?'1':'0')
-  },
-  departmentRoles(): Record<string, DepartmentRole> {
-    return Object.fromEntries(this.departments.map(department => [department, this.departmentRole(department)]))
-  },
-  saveDepartmentRole(department: string, role: DepartmentRole) {
-    if (role === 'employee') sql.prepare('DELETE FROM department_access WHERE department=?').run(department)
-    else sql.prepare('INSERT OR REPLACE INTO department_access VALUES (?,?)').run(department, role)
   },
   leaveReviewers(): Record<string, LeaveReviewer> {
     return Object.fromEntries(sql.prepare('SELECT * FROM leave_reviewers').all()
@@ -338,11 +339,8 @@ export const store = {
   renameDepartmentSettings(from: string, to?: string) {
     if (from === to) return
     const reviewer = this.leaveReviewers()[from]
-    const role = this.departmentRole(from)
-    this.saveDepartmentRole(from, 'employee')
     sql.prepare('DELETE FROM leave_reviewers WHERE department=?').run(from)
     if (!to) return
-    this.saveDepartmentRole(to, role)
     if (reviewer) this.saveLeaveReviewer(to, reviewer)
     for (const request of this.leaveRequests()) {
       if (request.department === from) this.saveLeaveRequest({ ...request, department: to })

@@ -26,7 +26,7 @@ const rules: Rule[] = [
   { method: ['POST'], path: /^\/contacts$/, label: '维护员工档案' },
   { method: ['POST'], path: /^\/contacts\/[^/]+\/login$/, label: '维护员工登录账号' },
   { method: ['POST'], path: /^\/departments$/, label: '维护部门' },
-  { method: ['POST'], path: /^\/departments\/(?:reviewers|access)$/, label: '维护部门审批设置' },
+  { method: ['POST'], path: /^\/departments\/reviewers$/, label: '维护部门审批设置' },
   { method: ['POST'], path: /^\/attendance\/([^/]+)\/import$/, label: (m) => '导入打卡记录 ' + m[1] },
   { method: ['POST'], path: /^\/attendance\/penalty-rules$/, label: '修改考勤异常扣款规则' },
   { method: ['POST'], path: /^\/attendance\/overtime-config$/, label: '修改加班时长规则' },

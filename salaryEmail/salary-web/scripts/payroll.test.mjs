@@ -832,12 +832,12 @@ test('工资表导出合并不同员工的动态列，收入扣款同名时各�
   assert.deepEqual(sheet.getRow(6).values.slice(4),[100,100,200,10,10,190])
 })
 
-test('个人账号跟随部门权限，调岗立即收回原权限', async () => {
+test('个人权限独立于部门，调岗保留且撤权立即生效', async () => {
   await call('auth/login', {username:'admin', password:'payroll-secret'})
-  const create = async (department, empNo) => {
+  const create = async (department, empNo, accessOverride) => {
     let directory = await call('contacts')
     directory = await call('departments', {revision:directory.revision, name:department})
-    const details = {revision:directory.revision, empNo, name:empNo, department, active:true, email:empNo+'@example.org'}
+    const details = {revision:directory.revision, empNo, name:empNo, department, accessOverride, active:true, email:empNo+'@example.org'}
     await call('contacts',{...details,initialPassword:'short'},400)
     directory = await call('contacts',{...details,initialPassword:'personal-te1234'})
     const employee = directory.contacts.find(c => c.empNo === empNo)
@@ -847,11 +847,15 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
     assert.equal(login.enabled,true)
     return employee
   }
-  const hr = await create('人事部', 'HR001')
-  const finance = await create('财务部', 'FIN001')
+  const hr = await create('人事部', 'HR001','hr')
+  const finance = await create('财务部', 'FIN001','finance')
   const admin = cookie
-  await call('departments/access',{department:'人事部',role:'hr'})
-  await call('departments/access',{department:'财务部',role:'finance'})
+  assert.equal('departmentDefaults' in (await call('contacts')),false)
+  assert.equal('roles' in (await call('departments/reviewers')),false)
+  const unchanged = await call('contacts')
+  await call('contacts',{...finance,revision:unchanged.revision,accessOverride:'admin'},400)
+  const removed = await fetch(base+'departments/access',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({department:'人事部',role:'finance'})})
+  assert.equal(removed.status,404)
 
   await call('auth/login',{username:'HR001',password:'personal-te1234'})
   const hrState = await call('auth/state')
@@ -859,10 +863,10 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   assert.equal(hrState.employeeId,hr.id)
   const directory = await call('contacts')
   await call('contacts',{...hr,department:'财务部',revision:directory.revision},403)
-  const onboarding = {revision:directory.revision, department:'技术部', empNo:'HR-NEW-001',
+  const onboarding = {revision:directory.revision, department:'财务部', empNo:'HR-NEW-001',
     name:'人事新增员工', active:true, email:'hr-new-001@example.org'}
   await call('contacts',onboarding,400)
-  await call('contacts',{...onboarding,department:'财务部',initialPassword:'hr-created-1234'},403)
+  await call('contacts',{...onboarding,accessOverride:'finance',department:'财务部',initialPassword:'hr-created-1234'},403)
   const hrCookie = cookie
   const created = await call('contacts',{...onboarding,initialPassword:'hr-created-1234'})
   const newEmployee = created.contacts.find(c=>c.empNo===onboarding.empNo)
@@ -870,7 +874,6 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   assert.equal((await call('auth/login',{username:onboarding.empNo,password:'hr-created-1234'})).ok,true)
   assert.equal((await call('auth/state')).role,'employee')
   cookie = hrCookie
-  await call('departments/access',{department:'人事部',role:'finance'},403)
   await call('payroll/runs',undefined,403)
   await call('history',undefined,403)
   await call('settings',undefined,403)
@@ -901,12 +904,17 @@ test('个人账号跟随部门权限，调岗立即收回原权限', async () =>
   assert.equal((await call('auth/state')).role,'employee')
   await call('payroll/runs',undefined,403)
   cookie=admin
-  const inherited=await call('contacts',{...finance,accessOverride:'',revision:limited.revision})
+  const assigned=await call('contacts',{...finance,accessOverride:'finance',revision:limited.revision})
+  await call('contacts',{...finance,department:'技术部',revision:assigned.revision})
+  const beforeRename = await call('contacts')
+  await call('departments',{revision:beforeRename.revision,previous:'财务部',name:'财务中心'})
   cookie=financeCookie
   assert.equal((await call('auth/state')).role,'finance')
+  await call('payroll/runs')
   cookie=admin
-  await call('contacts',{...finance,department:'技术部',revision:inherited.revision})
-  cookie = financeCookie
+  const latest=await call('contacts')
+  await call('contacts',{...finance,department:'技术部',accessOverride:'employee',revision:latest.revision})
+  cookie=financeCookie
   assert.equal((await call('auth/state')).role,'employee')
   await call('payroll/runs',undefined,403)
 })
