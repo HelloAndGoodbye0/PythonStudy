@@ -166,6 +166,7 @@ async function cancel() {
             <b v-else-if="job.unknown">请返回「工资条」，对照发件箱或服务器记录核实未知结果，再决定是否重发。</b>
             <b v-else-if="job.failed">请查看失败原因，修正后点击「核对并重发失败人员」。</b>
             <b v-else-if="job.error||job.done!==job.total||job.skipped">请核对下方明细，返回「工资条」选择仍需发送的员工。</b>
+            <b v-else-if="job.results.some(r => r.ok && r.error)">主收件人已提交，请查看下方密送异常明细。</b>
             <b v-else>发件服务器已接受本次邮件。可以保存报告或返回「工资条」，无需再次发送。</b>
           </div>
           <JobReport :job="job" retryable @retry="emit('retry', $event, job?.batchId)" />

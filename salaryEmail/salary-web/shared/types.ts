@@ -97,6 +97,7 @@ export interface SentMail {
   from: string
   to: string
   bcc: string[]
+  rejectedBcc?: string[]
   month: string
   type: string
   version: number

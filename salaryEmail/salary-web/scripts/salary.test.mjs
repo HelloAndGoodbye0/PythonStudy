@@ -185,6 +185,23 @@ test('stale approvals, concurrent sends, per-recipient recording and deduplicati
   await upload(pay)
   await call('send', await approve())
   assert.equal(calls, 1)
+  const resend = await current()
+  mode = 'bounce'
+  await call('send', { ...resend, force: true })
+  assert.equal(store.logs[0].status, 'failed')
+  mode = 'ok'
+  await call('send', resend)
+  assert.equal(calls, 2)
+})
+test('密送被拒时保留主收件人的成功结果', async () => {
+  const { sendMail } = await import('../server/src/mailer.ts')
+  const smtp = { sendMail: async () => ({
+    accepted: ['user@example.org', 'copy@example.org'], rejected: ['archive@example.org'], messageId: 'mock'
+  }) }
+  const result = await sendMail(smtp, {
+    from: { name: '', address: 'sender@example.org' }, to: 'user@example.org', bcc: ['copy@example.org', 'archive@example.org']
+  })
+  assert.deepEqual(result, { messageId: 'mock', rejectedBcc: ['archive@example.org'] })
 })
 test('new period, unknown SMTP outcome, human reconciliation, partial rejection', async () => {
   await upload(pay, 'import', '2026-11.csv')
@@ -202,7 +219,7 @@ test('new period, unknown SMTP outcome, human reconciliation, partial rejection'
   mode = 'bounce'
   await call('send', req)
   assert.equal(store.logs[0].status, 'failed')
-  assert.equal(calls, 3)
+  assert.equal(calls, 4)
 })
 test('旧预约接口不可用，手动发送和收件邮箱复核仍可用', async () => {
   mode = 'ok'
@@ -1562,6 +1579,7 @@ test('设置接口仅管理员与人事可读可写，财务与员工禁止', as
     await call('attendance/penalty-rules', { rules: original }, 403, 'POST')
     await call('attendance/overtime-config', undefined, 403)
     await call('leave/quota-config', undefined, 403)
+    await call('payroll/leave-pay/', leavePayPolicy, 403, 'POST')
     await call('payroll/leave-pay', { ...leavePayPolicy, revision: 'stale' }, 403, 'POST')
     assert.equal((await call('payroll/leave-pay')).revision, leavePayPolicy.revision)
     cookie = adminCookie

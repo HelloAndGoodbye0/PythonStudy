@@ -152,13 +152,16 @@ function startJob(ids: string[], revision: string, force = false, simulation = f
         store.record(log)
         for (let attempt = 0; ; attempt++) {
           try {
-            log.messageId = await sendMail(transport, mail)
+            const { messageId, rejectedBcc } = await sendMail(transport, mail)
+            log.messageId = messageId
+            if (rejectedBcc.length) log.error = '主收件人已提交，密送未被接受：' + rejectedBcc.join('、')
             log.status = 'success'
             log.sent = {
               subject,
               from: s.senderName ? `${s.senderName} <${s.smtpUser}>` : s.smtpUser,
               to: email,
-              bcc: mail.bcc,
+              bcc: mail.bcc.filter(address => !rejectedBcc.includes(address)),
+              rejectedBcc,
               month: batch.month,
               type: batch.type,
               version: batch.version,
@@ -378,7 +381,7 @@ app.post(
     const transport = createTransport(s)
     try {
       const subject = '【工资条系统】测试邮件'
-      await sendMail(transport, {
+      const { rejectedBcc } = await sendMail(transport, {
         from: { name: s.senderName, address: s.smtpUser },
         to,
         bcc: splitAddresses(s.bcc),
@@ -388,6 +391,7 @@ app.post(
           <p style="color:#666">如果你收到这封邮件，说明 SMTP 配置正确。</p></div>`,
         text: '如果你收到这封邮件，说明 SMTP 配置正确。',
       })
+      if (rejectedBcc.length) throw Error("测试邮件已提交，密送未被接受：" + rejectedBcc.join("、"))
       res.json({ ok: true })
     } finally {
       transport.close()

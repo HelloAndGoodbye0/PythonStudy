@@ -155,9 +155,9 @@ const selectedCount = computed(() => props.selected.length)
               <span
                 v-else-if="e.lastStatus === 'success'"
                 class="badge success"
-                :title="e.lastTime ? '发送时间 ' + new Date(e.lastTime).toLocaleString('zh-CN') : ''"
+                :title="e.lastError || (e.lastTime ? '发送时间 ' + new Date(e.lastTime).toLocaleString('zh-CN') : '')"
               >
-                已提交
+                {{ e.lastError ? "已提交，请核对" : "已提交" }}
               </span>
               <span
                 v-else-if="e.lastStatus === 'failed'"

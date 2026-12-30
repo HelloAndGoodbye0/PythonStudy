@@ -59,7 +59,10 @@ export async function sendMail(t: Transporter, o: SendOptions) {
   if (!result.accepted?.some((a: any) => String(a.address ?? a).toLowerCase() === o.to.toLowerCase())) {
     throw Object.assign(new Error('SMTP 未接受主收件人，请核对密送结果'), { rejectedMain: true })
   }
-  return String(result.messageId || '')
+  const rejectedBcc = (o.bcc ?? []).filter(address =>
+    !result.accepted.some((entry: any) => String(entry.address ?? entry).toLowerCase() === address.toLowerCase()),
+  )
+  return { messageId: String(result.messageId || ''), rejectedBcc }
 }
 
 export function normalizeError(e: any): string {

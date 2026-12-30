@@ -137,11 +137,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     /^\/payroll\/leave-pay(?:\/|$)/.test(req.path) ||
     (req.method === 'GET' && req.path === '/payroll/insurance')
   )) return next()
-  if (role === 'finance' && req.path === '/payroll/leave-pay' && req.method !== 'GET')
+  if (role === 'finance' && /^\/payroll\/leave-pay\/?$/i.test(req.path) && req.method !== 'GET')
     return res.status(403).json({ error: '仅管理员或人事可维护请假计薪规则' })
   if (
     role === 'finance' &&
-    ((req.method === 'GET' && (attendance && !/^\/attendance\/(?:penalty-rules|overtime-config)$/.test(req.path) || req.path === '/contacts')) ||
+    ((req.method === 'GET' && (attendance && !/^\/attendance\/(?:penalty-rules|overtime-config)\/?$/i.test(req.path) || req.path === '/contacts')) ||
       historyRead ||
       /^\/(?:payroll|employees|reports|template-fields|check|simulate|send|test-slip|batch|reconcile|job|logs)(?:\/|$)/.test(
         req.path,

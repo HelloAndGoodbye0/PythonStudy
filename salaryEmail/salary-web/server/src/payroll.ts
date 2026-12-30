@@ -207,6 +207,8 @@ export function registerPayroll(app: Express) {
   })
   app.get('/api/payroll/leave-pay', (_req, res) => res.json(store.globalLeavePayPolicy() ?? null))
   app.post('/api/payroll/leave-pay', (req, res) => {
+    if (res.locals.role !== 'admin' && res.locals.role !== 'hr')
+      return res.status(403).json({ error: '仅管理员或人事可维护请假计薪规则' })
     const { rules, revision } = req.body ?? {}
     const current = store.globalLeavePayPolicy()
     ensure(current?.revision === revision, '设置已更新，请刷新后重试')

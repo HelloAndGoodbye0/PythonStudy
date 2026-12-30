@@ -752,7 +752,14 @@ export const store = {
   lastStatusMap(): Map<string, LastStatus> {
     const map = new Map<string, LastStatus>()
     const put = (key: string, v: LastStatus) => {
-      if (key && !map.has(key)) map.set(key, v)
+      if (!key) return
+      const latest = map.get(key)
+      if (!latest) {
+        map.set(key, v)
+      } else if (latest.status === 'failed' && v.status === 'success') {
+        // 重发失败不撤销此前的成功记录。未知结果仍须人工核对。
+        map.set(key, { ...v, error: '本期已提交，最近一次重发失败。' + (latest.error ?? '') })
+      }
     }
     if (!db.batch) return map
     for (const l of logs('WHERE period=?', period(db.batch))) {

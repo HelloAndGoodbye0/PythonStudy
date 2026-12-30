@@ -19,7 +19,7 @@ function label(r: JobResultItem) {
       : r.ok
         ? props.job.simulation
           ? '模拟通过'
-          : '已提交'
+          : r.error ? '密送异常' : '已提交'
         : '失败'
 }
 const time = (n?: number) => (n ? new Date(n).toLocaleString('zh-CN') : '—')
