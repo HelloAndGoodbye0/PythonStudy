@@ -157,7 +157,7 @@ const selectedCount = computed(() => props.selected.length)
                 class="badge success"
                 :title="e.lastError || (e.lastTime ? '发送时间 ' + new Date(e.lastTime).toLocaleString('zh-CN') : '')"
               >
-                {{ e.lastError ? "已提交，请核对" : "已提交" }}
+                {{ e.lastError ? "已提交，请核对" : e.lastReconciledAt ? "已提交（人工核对）" : "已提交" }}
               </span>
               <span
                 v-else-if="e.lastStatus === 'failed'"

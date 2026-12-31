@@ -79,6 +79,7 @@ function summaries(): EmployeeSummary[] {
       total: mainValue(e),
       lastStatus: st?.status ?? null,
       lastError: st?.error,
+      lastReconciledAt: st?.reconciledAt,
       lastTime: st?.time,
       emailSource: e.emailSource ?? (e.email ? 'sheet' : 'none'),
     }

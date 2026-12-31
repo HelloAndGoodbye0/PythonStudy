@@ -355,7 +355,8 @@ onMounted(() => load())
                   >
                   <small v-if="e.log">{{ date(e.log.time) }}</small>
                 </td>
-                <td data-label="原因 / 邮件编号" class="wrap">{{ e.log?.error || e.log?.messageId || '—' }}</td>
+                <td data-label="原因 / 邮件编号" class="wrap"><div v-if="e.log?.reconciledAt">人工核对 {{ new Date(e.log.reconciledAt).toLocaleString('zh-CN') }}</div>
+                  {{ e.log?.error || e.log?.messageId || '—' }}</td>
                 <td data-label="操作 / 邮件内容" class="mail-cell">
                   <template v-if="e.log?.status === 'unknown'">
                     <button class="text-btn" :disabled="!!reconciling || busy" @click="reconcile(e.log, 'success')">已核实提交</button>

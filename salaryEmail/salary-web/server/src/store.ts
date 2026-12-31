@@ -24,7 +24,13 @@ import type { PenaltyRules } from '../../shared/attendancePenalty'
 
 const DB_FILE = path.join(DATA_DIR, 'db.json')
 
+// 两处统计均按从新到旧读取。只有明确失败的重发可以回溯到此前的成功。
+function useEarlierSuccess(latest: string | null, earlier: string | null) {
+  return latest === 'failed' && earlier === 'success'
+}
+
 export interface LastStatus {
+  reconciledAt?: string
   status: SendStatus
   error?: string
   time: string
@@ -477,7 +483,8 @@ export const store = {
       record({
         ...log,
         status,
-        error: '人工核对 ' + new Date().toISOString() + ' ' + (log.error || ''),
+        reconciledAt: new Date().toISOString(),
+        error: log.error,
       })
       this.audit(
         actor,
@@ -626,14 +633,18 @@ export const store = {
       WHERE json_array_length(a.data,'$.punches')>0 OR json_extract(a.data,'$.locked') IS NOT NULL
       ORDER BY a.period DESC`).all()
     const statuses=sql.prepare(`SELECT json_extract(data,'$.empNo') AS employee,
-      json_extract(data,'$.status') AS status FROM deliveries WHERE period=? ORDER BY rowid`)
+      json_extract(data,'$.status') AS status FROM deliveries WHERE period=? ORDER BY rowid DESC`)
     return periods.map(row=>{
       const month=String(row.month)
       const staff: {empNo:string}[]=row.staff?JSON.parse(String(row.staff)):[]
       const latest=new Map<string,string>()
       if(row.status==='locked'){
         for(const entry of statuses.all(month+'/月度工资/'+row.version)){
-          if(entry.employee)latest.set(String(entry.employee),String(entry.status))
+          if (!entry.employee) continue
+          const employee = String(entry.employee)
+          const status = String(entry.status)
+          const current = latest.get(employee)
+          if (!current || useEarlierSuccess(current, status)) latest.set(employee, status)
         }
       }
       const states=staff.map(person=>latest.get(person.empNo))
@@ -756,14 +767,19 @@ export const store = {
       const latest = map.get(key)
       if (!latest) {
         map.set(key, v)
-      } else if (latest.status === 'failed' && v.status === 'success') {
+      } else if (useEarlierSuccess(latest.status, v.status)) {
         // 重发失败不撤销此前的成功记录。未知结果仍须人工核对。
         map.set(key, { ...v, error: '本期已提交，最近一次重发失败。' + (latest.error ?? '') })
       }
     }
     if (!db.batch) return map
     for (const l of logs('WHERE period=?', period(db.batch))) {
-      const v: LastStatus = { status: l.status, error: l.error, time: l.time, sheet: l.sheet }
+      // 旧版把人工核对时间写入错误文本，保留对已有记录的识别。
+      const reconciledAt = l.reconciledAt ?? l.error?.match(/^人工核对 (\S+Z) /)?.[1]
+      const v: LastStatus = {
+        status: l.status, time: l.time, sheet: l.sheet, reconciledAt,
+        error: reconciledAt && l.status === 'success' ? undefined : l.error,
+      }
       put(statusKey(l), v)
       if (l.empNo) put(empNoKey(l.empNo), v)
     }

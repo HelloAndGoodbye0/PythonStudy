@@ -420,6 +420,22 @@ test('锁定出勤 → 生成工资条 → 调整锁定 → 载入发送', async
   assert.ok(stored.mail.text.length > 20)
   assert.ok(stored.mail.items.some((i) => i.key === '实发总计' && i.value === '8500.00'))
   assert.equal(stored.mail.version, 1)
+  const progress = async () => (await call('payroll/progress')).find(row => row.month === '2026-11')
+  const delivery = { ...sentLog, id: crypto.randomUUID(), status: 'failed', error: '重发失败' }
+  store.record(delivery)
+  assert.equal((await progress()).sent, 1)
+  assert.equal((await progress()).issues, 0)
+  assert.equal((await call('employees')).employees[0].lastStatus, 'success')
+  store.record({ ...delivery, status: 'unknown', error: '超时' })
+  assert.equal((await progress()).issues, 1)
+  assert.equal((await call('employees')).employees[0].lastStatus, 'unknown')
+  await call('reconcile', { batchId: delivery.batchId, logId: delivery.id, status: 'success' })
+  const confirmed = (await call('employees')).employees[0]
+  assert.equal(confirmed.lastStatus, 'success')
+  assert.ok(confirmed.lastReconciledAt)
+  assert.equal(confirmed.lastError, undefined)
+  assert.equal((await progress()).sent, 1)
+  assert.equal(store.logs[0].error, '超时')
   const path = 'payroll/runs/' + generated.id
   assert.equal(meta.batch.payrollId, generated.id)
   const events = (await call(path)).adjustmentsLog

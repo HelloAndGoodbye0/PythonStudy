@@ -44,6 +44,7 @@ export interface EmployeeSummary {
   total: string
   lastStatus: SendStatus
   lastError?: string
+  lastReconciledAt?: string
   /** 上次发送时间（用于提示） */
   lastTime?: string
   emailSource: EmailSource
@@ -109,6 +110,7 @@ export interface SentMail {
 }
 
 export interface LogEntry {
+  reconciledAt?: string
   id: string
   time: string
   period?: string
